@@ -5,7 +5,7 @@ export type ArchiveAttempt = {
   ciphertextSHA256?: string
 }
 
-export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string }
+export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string; protected?: boolean }
 
 export type StageArchive = { enabled: false; attempt: null; history: ArchiveHistoryEntry[] } |
   { enabled: true; history: ArchiveHistoryEntry[]; source: 'staged' | 'pangolin-sqlite' | 'pangolin-bundle'; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }
@@ -21,7 +21,9 @@ function validDate(value: unknown): value is string {
 }
 
 function isHistoryEntry(value: unknown): value is ArchiveHistoryEntry {
-  return object(value) && typeof value.stageId === 'string' && stagePattern.test(value.stageId) && attempt(value)
+  return object(value) && typeof value.stageId === 'string' && stagePattern.test(value.stageId) &&
+    (value.protected === undefined || typeof value.protected === 'boolean') &&
+    (value.protected !== true || (value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string')) && attempt(value)
 }
 
 function attempt(value: unknown): value is ArchiveAttempt {
@@ -36,6 +38,20 @@ export async function fetchStageArchive(method: 'GET' | 'POST', abort?: AbortSig
     method, credentials: 'same-origin', cache: 'no-store',
     headers: { Accept: 'application/json' }, signal: abort ? AbortSignal.any([abort, timeout]) : timeout,
   })
+  return readStageArchiveResponse(response)
+}
+
+export async function setArchiveProtection(entry: ArchiveHistoryEntry, protect: boolean): Promise<StageArchive> {
+  const response = await fetch(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/protection`, {
+    method: 'PUT', credentials: 'same-origin', cache: 'no-store',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ciphertextSHA256: entry.ciphertextSHA256, protect }),
+    signal: AbortSignal.timeout(8000),
+  })
+  return readStageArchiveResponse(response)
+}
+
+async function readStageArchiveResponse(response: Response): Promise<StageArchive> {
   const json: unknown = await response.json().catch(() => null)
   if (!response.ok) throw new Error(object(json) && typeof json.error === 'string' && json.error.length <= 240 ? json.error : 'The controller did not confirm the request.')
   if (!object(json)) throw new Error('The controller returned an invalid archive status.')

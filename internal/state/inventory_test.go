@@ -130,7 +130,7 @@ func TestRehearsalSchemaMigrationPreservesV2Inventory(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	_, err = s.db.ExecContext(t.Context(), "DROP TABLE stage_archive; DROP TABLE rehearsal_draft; PRAGMA user_version = 2")
+	_, err = s.db.ExecContext(t.Context(), "DROP TABLE stage_archive_protection; DROP TABLE stage_archive; DROP TABLE rehearsal_draft; PRAGMA user_version = 2")
 	if err := errors.Join(err, s.Close()); err != nil {
 		t.Fatal(err)
 	}

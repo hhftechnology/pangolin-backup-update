@@ -17,6 +17,7 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
   const { attempt, stageId, history } = await response.json()
   assert.equal(attempt.status, 'sealed')
   assert.match(attempt.ciphertextSHA256, /^[0-9a-f]{64}$/)
+  if (process.env.PABU_TEST_PROTECTION === '1') assert.equal(history.find(entry => entry.stageId === stageId)?.protected, true)
   assert.ok(history.some(entry => entry.stageId === stageId && entry.status === 'sealed' && entry.ciphertextSHA256 === attempt.ciphertextSHA256))
   assert.equal((await client('POST')).status, 409)
   console.log('PASS: archive ledger survived restart and rejected a duplicate')
@@ -59,6 +60,18 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
     const sealed = await (await client('GET')).json()
     assert.match(sealed.attempt.ciphertextSHA256, /^[0-9a-f]{64}$/)
     await page.waitForFunction(digest => document.body.innerText.includes(digest), {}, sealed.attempt.ciphertextSHA256)
+    if (process.env.PABU_TEST_PROTECTION === '1') {
+      const protect = 'Protect ' + config.stageId + '.age'
+      const unprotect = 'Remove protection for ' + config.stageId + '.age'
+      await page.locator(`button[aria-label="${protect}"]`).click()
+      await page.waitForSelector(`button[aria-label="${unprotect}"]`)
+      await page.locator(`button[aria-label="${unprotect}"]`).click()
+      await page.waitForSelector(`button[aria-label="${protect}"]`)
+      await page.locator(`button[aria-label="${protect}"]`).click()
+      await page.waitForSelector(`button[aria-label="${unprotect}"]`)
+      const protectedStatus = await (await client('GET')).json()
+      assert.equal(protectedStatus.history.find(entry => entry.stageId === config.stageId)?.protected, true)
+    }
     assert.equal(await page.$eval('html', element => element.scrollWidth <= element.clientWidth), true)
     assert.equal((await client('POST')).status, 409)
     assert.deepEqual(external, [])

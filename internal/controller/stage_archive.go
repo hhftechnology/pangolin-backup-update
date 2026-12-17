@@ -24,6 +24,7 @@ type StageArchiveOptions struct {
 type stageArchiveStore interface {
 	StageArchive(context.Context, string) (*state.StageArchive, error)
 	StageArchiveHistory(context.Context) ([]state.StageArchiveEntry, error)
+	SetStageArchiveProtection(context.Context, string, string, bool) error
 	ReserveStageArchive(context.Context, string, time.Time) error
 	FinishStageArchive(context.Context, string, string, time.Time) error
 }

@@ -20,7 +20,7 @@ import (
 
 const (
 	maxHistory    = 500
-	schemaVersion = 5
+	schemaVersion = 6
 	applicationID = 0x50414255 // PABU
 	openTimeout   = 5 * time.Second
 )
@@ -231,12 +231,21 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		`); err != nil {
 			return fmt.Errorf("add ciphertext digests to archive history: %w", err)
 		}
+		version = 5
+	}
+	if version == 5 {
+		if _, err := tx.ExecContext(ctx, archiveProtectionSchema); err != nil {
+			return fmt.Errorf("create archive protection schema: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 6"); err != nil {
+			return fmt.Errorf("mark archive protection schema: %w", err)
+		}
 	}
 	var inventoryTables int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive')").Scan(&inventoryTables); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive', 'stage_archive_protection')").Scan(&inventoryTables); err != nil {
 		return fmt.Errorf("verify inventory schema: %w", err)
 	}
-	if inventoryTables != 4 {
+	if inventoryTables != 5 {
 		return ErrIncompatibleSchema
 	}
 	var dangling int

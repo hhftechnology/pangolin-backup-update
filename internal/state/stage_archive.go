@@ -35,6 +35,7 @@ type StageArchive struct {
 type StageArchiveEntry struct {
 	ID string `json:"stageId"`
 	StageArchive
+	Protected bool `json:"protected,omitempty"`
 }
 
 func (s *Store) StageArchive(ctx context.Context, id string) (*StageArchive, error) {
@@ -53,11 +54,11 @@ type archiveScanner interface {
 	Scan(...any) error
 }
 
-func readArchiveRow(row archiveScanner) (StageArchiveEntry, error) {
+func readArchiveRow(row archiveScanner, extra ...any) (StageArchiveEntry, error) {
 	var value StageArchiveEntry
 	var started string
 	var finished, digest sql.NullString
-	if err := row.Scan(&value.ID, &value.Status, &started, &finished, &digest); err != nil {
+	if err := row.Scan(append([]any{&value.ID, &value.Status, &started, &finished, &digest}, extra...)...); err != nil {
 		return value, fmt.Errorf("read stage archive state: %w", err)
 	}
 	var err error
@@ -86,8 +87,9 @@ const StageArchiveHistoryLimit = 30
 // StageArchiveHistory is a bounded event list, not evidence that older files still exist.
 func (s *Store) StageArchiveHistory(ctx context.Context) (entries []StageArchiveEntry, resultErr error) {
 	rows, err := s.db.QueryContext(ctx, `
-	 SELECT stage_id, status, started_at, finished_at, ciphertext_sha256 FROM stage_archive
-	 ORDER BY rowid DESC LIMIT ?
+	 SELECT a.stage_id, a.status, a.started_at, a.finished_at, a.ciphertext_sha256,
+	   EXISTS(SELECT 1 FROM stage_archive_protection p WHERE p.stage_id = a.stage_id AND p.ciphertext_sha256 = a.ciphertext_sha256)
+	 FROM stage_archive a ORDER BY a.rowid DESC LIMIT ?
 	`, StageArchiveHistoryLimit)
 	if err != nil {
 		return nil, fmt.Errorf("read stage archive history: %w", err)
@@ -95,10 +97,12 @@ func (s *Store) StageArchiveHistory(ctx context.Context) (entries []StageArchive
 	defer func() { resultErr = errors.Join(resultErr, rows.Close()) }()
 	entries = make([]StageArchiveEntry, 0)
 	for rows.Next() {
-		entry, err := readArchiveRow(rows)
+		var protected bool
+		entry, err := readArchiveRow(rows, &protected)
 		if err != nil {
 			return nil, err
 		}
+		entry.Protected = protected
 		entries = append(entries, entry)
 	}
 	if err := rows.Err(); err != nil {
