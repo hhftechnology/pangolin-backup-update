@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hhftechnology/pangolin-backup-update/internal/serviceinventory"
 )
 
 func TestRehearsalUsesSourceStateAndRestoresUntouchedBytes(t *testing.T) {
@@ -88,5 +90,35 @@ func TestRehearsalUsesSourceStateAndRestoresUntouchedBytes(t *testing.T) {
 				t.Fatalf("unverified evidence: %+v %v", report, err)
 			}
 		})
+	}
+}
+
+func TestSQLiteScopeRequiresOneRunningPinnedSource(t *testing.T) {
+	source := "sha256:" + strings.Repeat("a", 64)
+	target := "sha256:" + strings.Repeat("b", 64)
+	item := serviceinventory.Service{Container: "pangolin", ContainerID: strings.Repeat("c", 64), State: "running", ImageID: source}
+	valid := serviceinventory.Report{Services: []serviceinventory.Service{item}}
+	got, err := buildSQLiteScope(valid, source, target)
+	if err != nil || got.SourceImage != previousImage || got.TargetImage != Image ||
+		got.SourceImageID != source || got.TargetImageID != target || got.ContainerID != item.ContainerID {
+		t.Fatalf("wrong scope: %+v, %v", got, err)
+	}
+	stopped := item
+	stopped.State = "exited"
+	for _, tc := range []struct {
+		items []serviceinventory.Service
+		from  string
+		to    string
+	}{
+		{nil, source, target},
+		{[]serviceinventory.Service{item, item}, source, target},
+		{[]serviceinventory.Service{stopped}, source, target},
+		{[]serviceinventory.Service{item}, target, source},
+		{[]serviceinventory.Service{item}, source, source},
+		{[]serviceinventory.Service{item}, source, "latest"},
+	} {
+		if _, err := buildSQLiteScope(serviceinventory.Report{Services: tc.items}, tc.from, tc.to); err == nil {
+			t.Error("accepted unsupported source or target")
+		}
 	}
 }

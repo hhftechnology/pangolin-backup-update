@@ -49,7 +49,7 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 	case "recheck-update":
 		return recheckUpdate(ctx, args[1:], out, serviceinventory.RunLocal)
 	case "rehearse-sqlite-update":
-		return rehearseSQLiteUpdate(ctx, args[1:], out, rescueboot.RehearseSQLiteUpdate)
+		return rehearseSQLiteUpdate(ctx, args[1:], out, rescueboot.ObserveSQLiteUpdate, rescueboot.RehearseSQLiteUpdate)
 	case "prepare-https-rescue":
 		return httpsRescueCommand(ctx, args[1:], out, false)
 	case "rehearse-https-rescue":

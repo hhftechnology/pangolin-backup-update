@@ -358,12 +358,26 @@ snapshot_fixture "$update_source" "$update_stage" "$pangolin_previous"
 "$binary" archive create --staged "$update_stage" --recipient-file "$lab/recipient" --output "$lab/pre-upgrade.age"
 update_archive_sha=$(sha256sum "$lab/pre-upgrade.age" | cut -d' ' -f1)
 phase=operator-sqlite-update-rehearsal
-"$binary" rehearse-sqlite-update --isolated-local-docker --source-version 1.28.2 --target-version 1.28.3 \
-  --archive "$lab/pre-upgrade.age" --identity-file "$lab/recovery" \
-  --expected-sha256 "$update_archive_sha" --account-sha256 "$(account_digest "$update_source/config/db/db.sqlite")" |
-  jq -e --arg archive "$update_archive_sha" --arg source "$pangolin_previous" --arg target "$pangolin" \
-  '.archiveSha256 == $archive and .sourceImage == $source and .targetImage == $target and .sourceBoot and .targetBoot and .rollbackBoot and .candidateUsedWorkingDatabase and .rollbackUsedFreshSnapshot and (.canApply|not)' >/dev/null
+jq -n --arg container "$name-app" '{containers: [$container]}' > "$lab/update-services.json"
+review_args=(rehearse-sqlite-update --isolated-local-docker --source-version 1.28.2 --target-version 1.28.3
+  --manifest "$lab/update-services.json" --review-dir "$lab/update-review"
+  --archive "$lab/pre-upgrade.age" --expected-sha256 "$update_archive_sha"
+  --account-sha256 "$(account_digest "$update_source/config/db/db.sqlite")")
+source_instance=$(docker container inspect --format '{{.Id}}' "$name-app")
+approved_sha=$("$binary" "${review_args[@]}" --preview |
+  jq -er --arg instance "$source_instance" 'select(.isolatedOnly and (.canApply|not) and .scope.containerId == $instance) | .reviewSha256 | select(test("^[0-9a-f]{64}$"))')
+"$binary" "${review_args[@]}" --approve "$approved_sha" --identity-file "$lab/recovery" |
+  jq -e --arg approved "$approved_sha" --arg archive "$update_archive_sha" --arg source "$pangolin_previous" --arg target "$pangolin" \
+  '.reviewSha256 == $approved and .archiveSha256 == $archive and .sourceImage == $source and .targetImage == $target and .sourceBoot and .targetBoot and .rollbackBoot and .candidateUsedWorkingDatabase and .rollbackUsedFreshSnapshot and (.canApply|not)' >/dev/null
+if "$binary" "${review_args[@]}" --approve "$approved_sha" --identity-file "$lab/recovery" > "$lab/replay-output" 2> "$lab/replay-error"; then
+  printf '%s\n' 'Unexpected success reusing the rehearsal approval.' >&2
+  exit 1
+fi
+test ! -s "$lab/replay-output"
+grep -q 'could not consume rehearsal approval' "$lab/replay-error"
+test "$(docker container inspect --format '{{.Id}} {{.State.Status}}' "$name-app")" = "$source_instance running"
 printf '%s\n' 'Operator command booted the candidate against the source working SQLite database and rolled back from untouched pre-upgrade bytes.'
+printf '%s\n' 'One-use approval matched the exact isolated plan; replay was rejected and the enrolled container stayed running unchanged.'
 phase=update-fixture-checkpoint
 "$binary" archive prepare-rescue --archive "$lab/pre-upgrade.age" --identity-file "$lab/recovery" \
   --expected-sha256 "$update_archive_sha" --destination "$update_candidate"
@@ -372,7 +386,6 @@ edge_id=$(docker container inspect --format '{{.Id}}' "$name-edge")
 source_image_id=$(docker container inspect --format '{{.Image}}' "$name-app")
 target_image_id=$(docker image inspect --format '{{.Id}}' "$pangolin")
 test "$source_image_id" != "$target_image_id"
-jq -n --arg container "$name-app" '{containers: [$container]}' > "$lab/update-services.json"
 jq -n --arg container "$name-app" --arg image "$pangolin" --arg imageId "$source_image_id" \
   '{targets:[{container:$container,expectedImageId:$imageId,targetImage:$image}]}' > "$lab/pinned-update.json"
 "$binary" service-inventory --local-docker --manifest "$lab/update-services.json" > "$lab/update-observed.json"

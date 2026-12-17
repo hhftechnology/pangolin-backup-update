@@ -89,12 +89,27 @@ and use a disposable Linux amd64 Docker host as a non-root operator.
 Use the independently recorded ciphertext SHA-256 and the SHA-256 of an
 existing account ID, not values derived from a candidate after it boots.
 
+Enroll only the exact running source container in a private manifest
+(`{"containers":["pangolin"]}`, mode 0600). In a trusted private parent directory,
+choose a new review directory for each rehearsal:
+
 ```sh
-pangolin-backup rehearse-sqlite-update --isolated-local-docker \
-  --source-version 1.28.2 --target-version 1.28.3 \
-  --archive ./pre-upgrade.age --identity-file ./recovery.identity \
-  --expected-sha256 "$BACKUP_SHA256" --account-sha256 "$ACCOUNT_ID_SHA256"
+review_args=(rehearse-sqlite-update --isolated-local-docker
+  --source-version 1.28.2 --target-version 1.28.3
+  --manifest ./inventory.json --review-dir ./sqlite-review-001
+  --archive ./pre-upgrade.age
+  --expected-sha256 "$BACKUP_SHA256" --account-sha256 "$ACCOUNT_ID_SHA256")
+pangolin-backup "${review_args[@]}" --preview
+# After reviewing the container ID, both pinned images, the archive and the account:
+pangolin-backup "${review_args[@]}" --approve "$REVIEW_SHA256" --identity-file ./recovery.identity
 ```
+
+Preview reads local Docker metadata and checks the encrypted backup fingerprint;
+it does not start containers or read the decryption key. The fingerprint expires
+after 15 minutes and cannot be reused. Execution rechecks the source container,
+local images and backup, then consumes approval before booting copies. A failed
+execution requires a new review directory. Keep the journal private and intact;
+a rehearsal approval is not a live-update approval.
 
 The command boots the source, then the candidate against the same working copy of the
 verified SQLite backup. Rollback boots the original image against untouched pre-update bytes
@@ -102,7 +117,7 @@ without candidate sidecars. Each temporary container uses generated config
 and no network. It checks application readiness and the existing account
 before and after boot, then removes the isolated container. It does not run
 archived Compose, install or roll back the live stack, prove HTTPS login or
-companion services, or grant approval. A failure returns no successful report.
+companion services, or grant permission to change the live stack. A failure returns no successful report.
 
 When automatic Pangolin release checks are enrolled, Activity records a
 redacted notice when a newer stable release is first found or the checker
