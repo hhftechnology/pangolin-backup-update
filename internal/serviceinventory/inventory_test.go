@@ -43,20 +43,21 @@ func TestOnlyEnrolledNamesAndApprovedFieldsAreReturned(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := "sha256:" + strings.Repeat("1", 64)
+	containerID := strings.Repeat("d", 64)
 	var calls []string
 	report, err := observe(t.Context(), names, func(_ context.Context, name string) ([]byte, error) {
 		calls = append(calls, name)
 		switch name {
 		case "pangolin":
-			return []byte(`{"name":"/pangolin","configuredImage":"docker.io/fosrl/pangolin:1.28.3","imageId":"` + id + `","state":"running"}`), nil
+			return []byte(`{"name":"/pangolin","containerId":"` + containerID + `","configuredImage":"docker.io/fosrl/pangolin:1.28.3","imageId":"` + id + `","state":"running"}`), nil
 		case "planned":
 			return nil, errors.New("unredacted Docker error content")
 		case "private-service":
-			return []byte(`{"name":"/unrelated","configuredImage":"registry.internal/unrelated:unstable","imageId":"` + id + `","state":"running"}`), nil
+			return []byte(`{"name":"/unrelated","containerId":"` + containerID + `","configuredImage":"registry.internal/unrelated:unstable","imageId":"` + id + `","state":"running"}`), nil
 		case "stopped":
-			return []byte(`{"name":"/stopped","configuredImage":"registry.example:5000/nested/org/service@sha256:` + strings.Repeat("b", 64) + `","imageId":"` + id + `","state":"exited"}`), nil
+			return []byte(`{"name":"/stopped","containerId":"` + containerID + `","configuredImage":"registry.example:5000/nested/org/service@sha256:` + strings.Repeat("b", 64) + `","imageId":"` + id + `","state":"exited"}`), nil
 		case "legacy":
-			return []byte(`{"name":"/legacy","configuredImage":"https://private:password@registry/name","imageId":"` + id + `","state":"created"}`), nil
+			return []byte(`{"name":"/legacy","containerId":"` + containerID + `","configuredImage":"https://private:password@registry/name","imageId":"` + id + `","state":"created"}`), nil
 		default:
 			t.Fatalf("unexpected attempt to inspect %s", name)
 			return nil, nil
@@ -67,7 +68,7 @@ func TestOnlyEnrolledNamesAndApprovedFieldsAreReturned(t *testing.T) {
 	}
 	result := report.Services
 	if len(result) != len(names) || result[0].State != "running" || result[0].ConfiguredImage != "docker.io/fosrl/pangolin:1.28.3" ||
-		result[0].ImageID != id || result[1].State != "unavailable" || result[2].State != "unavailable" ||
+		result[0].ImageID != id || result[0].ContainerID != containerID || result[1].State != "unavailable" || result[2].State != "unavailable" ||
 		result[3].State != "exited" || !strings.Contains(result[3].ConfiguredImage, "@sha256:") ||
 		result[4].Detail != "configured_image_reference_unrecognized" || result[4].ConfiguredImage != "" {
 		t.Fatalf("unexpected result %+v", result)
@@ -83,15 +84,17 @@ func TestOnlyEnrolledNamesAndApprovedFieldsAreReturned(t *testing.T) {
 	}
 }
 
-func TestProjectedOutputRequiresExactNameAndImmutableImageID(t *testing.T) {
+func TestProjectedOutputRequiresExactNameAndImmutableIDs(t *testing.T) {
+	containerID := strings.Repeat("d", 64)
 	for _, raw := range []string{
-		`{"name":"/pangolin","configuredImage":"pangolin:latest","imageId":"pangolin:latest","state":"running"}`,
-		`{"name":"/pangolin","configuredImage":"pangolin:latest","imageId":"sha256:` + strings.Repeat("f", 64) + `","state":"running","env":["SECRET"]}`,
-		`{"name":"/pangolin","configuredImage":"pangolin:latest","imageId":"sha256:` + strings.Repeat("f", 64) + `","state":"not-a-known-state"}`,
+		`{"name":"/pangolin","containerId":"` + containerID + `","configuredImage":"pangolin:latest","imageId":"pangolin:latest","state":"running"}`,
+		`{"name":"/pangolin","containerId":"` + containerID + `","configuredImage":"pangolin:latest","imageId":"sha256:` + strings.Repeat("f", 64) + `","state":"running","env":["SECRET"]}`,
+		`{"name":"/pangolin","containerId":"` + containerID + `","configuredImage":"pangolin:latest","imageId":"sha256:` + strings.Repeat("f", 64) + `","state":"not-a-known-state"}`,
+		`{"name":"/pangolin","containerId":"abcdef","configuredImage":"pangolin:latest","imageId":"sha256:` + strings.Repeat("f", 64) + `","state":"running"}`,
 		strings.Repeat("x", maxOutput+1),
 	} {
 		result := parseProjected("pangolin", []byte(raw))
-		if result.State != "unavailable" || result.ImageID != "" || result.ConfiguredImage != "" {
+		if result.State != "unavailable" || result.ImageID != "" || result.ContainerID != "" || result.ConfiguredImage != "" {
 			t.Fatalf("accepted malformed projection: %+v", result)
 		}
 	}

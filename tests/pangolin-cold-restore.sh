@@ -302,18 +302,25 @@ phase=source
 start_stack "$source" "$name-before"
 phase=read-only-service-inventory
 jq -n --arg container "$name-app" '{containers: [$container]}' > "$lab/services.json"
+container_id=$(docker container inspect --format '{{.Id}}' "$name-app")
 image_id=$(docker container inspect --format '{{.Image}}' "$name-app")
 "$binary" service-inventory --local-docker --manifest "$lab/services.json" | tee "$lab/observed-services.json" |
-  jq -e --arg container "$name-app" --arg image "$pangolin" --arg imageId "$image_id" \
-    '.services | length == 1 and .[0] == {container:$container,state:"running",configuredImage:$image,imageId:$imageId}' >/dev/null
+  jq -e --arg container "$name-app" --arg image "$pangolin" --arg imageId "$image_id" --arg containerId "$container_id" \
+    '.services | length == 1 and .[0] == {container:$container,containerId:$containerId,state:"running",configuredImage:$image,imageId:$imageId}' >/dev/null
 printf '%s\n' 'Read-only service inventory matched the exact enrolled container and local image ID.'
 phase=selective-update-preview
 jq -n --arg container "$name-app" --arg image "$pangolin" --arg imageId "$image_id" \
   '{targets:[{container:$container,expectedImageId:$imageId,targetImage:$image}]}' > "$lab/update-targets.json"
 "$binary" plan-update --inventory "$lab/observed-services.json" --targets "$lab/update-targets.json" |
-  jq -e '.dryRun and (.canApply|not) and (.changes|length == 1 and .[0].status == "unchanged")' >/dev/null
-test "$(docker container inspect --format '{{.Image}}' "$name-app")" = "$image_id"
-printf '%s\n' 'Selective update preview read the enrolled image identity without changing it.'
+  jq -e '.dryRun and (.canApply|not) and (has("planSha256")|not) and (.changes|length == 1 and .[0].status == "unchanged")' >/dev/null
+# This deliberately nonexistent target is parse-only; no image is fetched or started.
+fixture_target="docker.io/fosrl/pangolin:99.0.0@sha256:$(printf '%064d' 1)"
+jq -n --arg container "$name-app" --arg image "$fixture_target" --arg imageId "$image_id" \
+  '{targets:[{container:$container,expectedImageId:$imageId,targetImage:$image}]}' > "$lab/update-targets.json"
+"$binary" plan-update --inventory "$lab/observed-services.json" --targets "$lab/update-targets.json" |
+  jq -e '.dryRun and (.canApply|not) and (.planSha256 | test("^[0-9a-f]{64}$")) and (.changes[0].status == "review_required")' >/dev/null
+test "$(docker container inspect --format '{{.Id}} {{.Image}}' "$name-app")" = "$container_id $image_id"
+printf '%s\n' 'Selective update preview fingerprinted a proposal against the actual container and image identities without changing either.'
 phase=bootstrap
 setup_complete false
 admin=backup-fixture@fixture.test

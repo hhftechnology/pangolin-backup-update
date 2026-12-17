@@ -43,8 +43,7 @@ only from an already trusted operator host. Do not mount a Docker socket into
 the controller to run this command. No container is started, stopped, modified,
 or scanned outside the enrollment. The command never pulls or queries a
 registry. It returns each exact container's observed state, its configured
-image reference if recognized, and the local immutable image ID used by that
-container. Tags may be mutable; an image ID is not proof of a running binary's
+image reference if recognized, and the full local container and image IDs. Tags may be mutable; an image ID is not proof of a running binary's
 version nor a registry digest. Stopped containers remain labeled as such.
 Failed, missing, or mismatched observations are reported as unavailable.
 Output excludes raw Docker output, environment, and unrelated containers.
@@ -60,3 +59,11 @@ pangolin-backup plan-update --inventory observed-services.json --targets update-
 In the authenticated Overview, open **Pangolin releases**, choose the same two JSON files under **Selective update dry run**, then click **Preview changes**. The controller compares the selected data in memory after that click; it does not save the files or provide an apply action.
 
 The command does not touch Docker or contact a registry. It holds stopped, missing, unknown or changed source observations and cross-repository substitutions. It prints only selected services. A proposal is not approval and does not prove that a new version works with the source or its companions. Before any applied update, re-observe the live image IDs, verify exact version compatibility, and rehearse recovery and rollback from a verified backup of the same stack. This version cannot apply a plan.
+
+A complete dry run with at least one proposed change reports a versioned
+`planSha256` fingerprint in CLI/API output. It identifies the selected
+container instances, their current image references and IDs, and the pinned
+targets. Reordering the selection does not change it. Recreating a container
+under the same name does change it. Older inventories without full container
+IDs can still be previewed but cannot produce a fingerprint. A fingerprint is
+not an approval, an authenticated inventory, or a recovery proof.

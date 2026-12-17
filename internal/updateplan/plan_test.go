@@ -69,3 +69,67 @@ func TestPreviewIsSelectiveAndNeverGrantsApply(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanFingerprintBindsExactSelectionAndContainerInstance(t *testing.T) {
+	id := func(ch string) string { return strings.Repeat(ch, 64) }
+	current := "fosrl/pangolin:1.28.3@sha256:" + id("a")
+	next := "fosrl/pangolin:1.28.4@sha256:" + id("b")
+	a := serviceinventory.Service{Container: "pangolin-a", ContainerID: id("c"), State: "running", ConfiguredImage: current, ImageID: "sha256:" + id("e")}
+	b := serviceinventory.Service{Container: "pangolin-b", ContainerID: id("d"), State: "running", ConfiguredImage: current, ImageID: "sha256:" + id("e")}
+	ta := Target{Container: a.Container, ExpectedImageID: a.ImageID, TargetImage: next}
+	tb := Target{Container: b.Container, ExpectedImageID: b.ImageID, TargetImage: current}
+	fingerprint := func(services []serviceinventory.Service, targets ...Target) string {
+		t.Helper()
+		inventory, err := json.Marshal(serviceinventory.Report{Services: services})
+		if err != nil {
+			t.Fatal(err)
+		}
+		selection, err := json.Marshal(map[string][]Target{"targets": targets})
+		if err != nil {
+			t.Fatal(err)
+		}
+		preview, err := Build(inventory, selection)
+		if err != nil || preview.CanApply || !preview.DryRun {
+			t.Fatalf("invalid preview: %+v; %v", preview, err)
+		}
+		return preview.PlanSHA256
+	}
+	base := fingerprint([]serviceinventory.Service{a, b}, ta, tb)
+	if !digestPattern.MatchString("sha256:"+base) || base != fingerprint([]serviceinventory.Service{b, a}, tb, ta) {
+		t.Fatal("review fingerprint missing or sensitive to ordering")
+	}
+	ta.TargetImage = "docker.io/" + next
+	if base != fingerprint([]serviceinventory.Service{a, b}, ta, tb) {
+		t.Fatal("canonical alias changed fingerprint")
+	}
+	ta.TargetImage = "fosrl/pangolin:1.28.5@sha256:" + id("f")
+	if base == fingerprint([]serviceinventory.Service{a, b}, ta, tb) {
+		t.Fatal("changed target retained fingerprint")
+	}
+	ta.TargetImage = next
+	if base == fingerprint([]serviceinventory.Service{a, b}, ta) {
+		t.Fatal("changed selection retained fingerprint")
+	}
+	a.ContainerID = id("a")
+	if base == fingerprint([]serviceinventory.Service{a, b}, ta, tb) {
+		t.Fatal("same-name container replacement retained fingerprint")
+	}
+	for _, missing := range []string{"", "abc123", b.ContainerID} {
+		a.ContainerID = missing
+		if fingerprint([]serviceinventory.Service{a, b}, ta, tb) != "" {
+			t.Fatal("incomplete or repeated instance produced a fingerprint")
+		}
+	}
+	a.ContainerID = id("c")
+	a.ImageID = "sha256:" + id("f")
+	if fingerprint([]serviceinventory.Service{a, b}, ta, tb) != "" {
+		t.Fatal("drifted source produced a fingerprint")
+	}
+	ta.ExpectedImageID = a.ImageID
+	if base == fingerprint([]serviceinventory.Service{a, b}, ta, tb) {
+		t.Fatal("changed expected local image retained fingerprint")
+	}
+	if fingerprint([]serviceinventory.Service{a, b}, tb) != "" {
+		t.Fatal("no-op proposal produced a fingerprint")
+	}
+}

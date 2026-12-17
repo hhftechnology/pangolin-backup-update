@@ -3,9 +3,12 @@
 package updateplan
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/serviceinventory"
@@ -37,6 +40,7 @@ type Change struct {
 
 type Preview struct {
 	DryRun              bool     `json:"dryRun"`
+	PlanSHA256          string   `json:"planSha256,omitempty"`
 	CanApply            bool     `json:"canApply"`
 	Changes             []Change `json:"changes"`
 	RequiredBeforeApply []string `json:"requiredBeforeApply"`
@@ -101,7 +105,50 @@ func Build(inventoryJSON, targetJSON []byte) (Preview, error) {
 		}
 		result.Changes = append(result.Changes, entry)
 	}
+	// A fingerprint identifies what was reviewed, not who reviewed it, which
+	// host supplied it, whether a restore worked, or permission to apply it.
+	fingerprint, err := reviewFingerprint(result.Changes, byName)
+	if err != nil {
+		return Preview{}, err
+	}
+	result.PlanSHA256 = fingerprint
 	return result, nil
+}
+
+func reviewFingerprint(changes []Change, byName map[string]serviceinventory.Service) (string, error) {
+	type pin struct {
+		Name        string `json:"name"`
+		ContainerID string `json:"containerId"`
+		Source      string `json:"source"`
+		ImageID     string `json:"imageId"`
+		Target      string `json:"target"`
+	}
+	pins := make([]pin, 0, len(changes))
+	hasChange := false
+	seen := make(map[string]bool, len(changes))
+	for _, change := range changes {
+		instance := byName[change.Container].ContainerID
+		if !serviceinventory.ValidContainerID(instance) || seen[instance] ||
+			(change.Status != "review_required" && change.Status != "unchanged") {
+			return "", nil
+		}
+		seen[instance] = true
+		hasChange = hasChange || change.Status == "review_required"
+		pins = append(pins, pin{
+			Name: change.Container, ContainerID: instance, Source: change.SourceImage,
+			ImageID: change.SourceImageID, Target: change.TargetImage,
+		})
+	}
+	if !hasChange {
+		return "", nil
+	}
+	slices.SortFunc(pins, func(a, b pin) int { return strings.Compare(a.Name, b.Name) })
+	body, err := jsonv2.Marshal(pins)
+	if err != nil {
+		return "", errors.New("could not encode reviewed image identities")
+	}
+	sum := sha256.Sum256(append([]byte("pabu/update-plan/v1\x00"), body...))
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func image(ref string, requirePinned bool) (repository, canonical string, ok bool) {

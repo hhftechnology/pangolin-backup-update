@@ -20,11 +20,12 @@ const (
 	maxContainers    = 12
 	maxOutput        = 2048
 	socket           = "/var/run/docker.sock"
-	projection       = `{"name":{{json .Name}},"configuredImage":{{json .Config.Image}},"imageId":{{json .Image}},"state":{{json .State.Status}}}`
+	projection       = `{"name":{{json .Name}},"containerId":{{json .Id}},"configuredImage":{{json .Config.Image}},"imageId":{{json .Image}},"state":{{json .State.Status}}}`
 )
 
 var (
 	containerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$`)
+	instanceID    = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	idLike        = regexp.MustCompile(`^[a-fA-F0-9]{1,64}$`)
 	imageID       = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 	// Deliberately conservative: ordinary registry names (optionally with a
@@ -35,11 +36,15 @@ var (
 
 type Service struct {
 	Container       string `json:"container"`
+	ContainerID     string `json:"containerId,omitempty"`
 	State           string `json:"state"`
 	ConfiguredImage string `json:"configuredImage,omitempty"`
 	ImageID         string `json:"imageId,omitempty"`
 	Detail          string `json:"detail,omitempty"`
 }
+
+// ValidContainerID checks the full immutable Docker container identity.
+func ValidContainerID(id string) bool { return instanceID.MatchString(id) }
 
 type Report struct {
 	Services []Service `json:"services"`
@@ -153,17 +158,18 @@ func parseProjected(name string, value []byte) Service {
 	item := Service{Container: name, State: "unavailable"}
 	var data struct {
 		Name            string `json:"name"`
+		ContainerID     string `json:"containerId"`
 		ConfiguredImage string `json:"configuredImage"`
 		ImageID         string `json:"imageId"`
 		State           string `json:"state"`
 	}
 	if len(value) > maxOutput || jsonv2.Unmarshal(value, &data, jsonv2.RejectUnknownMembers(true)) != nil ||
-		data.Name != "/"+name || !imageID.MatchString(data.ImageID) {
+		data.Name != "/"+name || !imageID.MatchString(data.ImageID) || !ValidContainerID(data.ContainerID) {
 		return item
 	}
 	switch data.State {
 	case "created", "restarting", "running", "removing", "paused", "exited", "dead":
-		item.State, item.ImageID = data.State, data.ImageID
+		item.State, item.ImageID, item.ContainerID = data.State, data.ImageID, data.ContainerID
 	default:
 		return item
 	}
