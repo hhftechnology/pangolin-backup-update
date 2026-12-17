@@ -1,8 +1,11 @@
 package backup
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"strings"
 
@@ -64,28 +67,86 @@ func hybridRecipient(recipient string) (*age.HybridRecipient, error) {
 // VerifyEncrypted verifies age stream integrity and the backup manifest.
 // An age recipient key is public; decryption alone does not prove provenance.
 func VerifyEncrypted(src io.Reader, limits Limits, identity string) (Manifest, error) {
+	return VerifyEncryptedDigest(src, limits, identity, "")
+}
+
+// VerifyEncryptedDigest also checks a supplied SHA-256 of the encrypted file.
+func VerifyEncryptedDigest(src io.Reader, limits Limits, identity, expected string) (Manifest, error) {
 	if err := limits.validate(); err != nil {
 		return Manifest{}, err
 	}
-	r, err := openEncrypted(src, identity)
+	r, failure, err := openWithDigest(src, identity, expected)
 	if err != nil {
 		return Manifest{}, err
 	}
-	return Verify(r, limits)
+	m, err := Verify(r, limits)
+	return m, failure(err)
 }
 
 // RestoreEncrypted extracts to Restore's private sibling staging directory.
-// Restore verifies the inner archive and reads the decrypted stream to EOF
-// before publishing, which also requires age's authenticated final frame.
 func RestoreEncrypted(src io.Reader, destination string, limits Limits, identity string) (Manifest, error) {
+	return RestoreEncryptedDigest(src, destination, limits, identity, "")
+}
+
+// RestoreEncryptedDigest verifies the same byte stream it extracts before
+// publishing the new destination. There is no separate, racy check-then-open.
+func RestoreEncryptedDigest(src io.Reader, destination string, limits Limits, identity, expected string) (Manifest, error) {
 	if err := limits.validate(); err != nil {
 		return Manifest{}, err
 	}
-	r, err := openEncrypted(src, identity)
+	r, failure, err := openWithDigest(src, identity, expected)
 	if err != nil {
 		return Manifest{}, err
 	}
-	return Restore(r, destination, limits)
+	m, err := Restore(r, destination, limits)
+	return m, failure(err)
+}
+
+var ErrCiphertextDigestMismatch = errors.New("encrypted archive does not match the expected SHA-256")
+
+func openWithDigest(src io.Reader, identity, expected string) (io.Reader, func(error) error, error) {
+	if expected == "" {
+		r, err := openEncrypted(src, identity)
+		return r, func(err error) error { return err }, err
+	}
+	if len(expected) != sha256.Size*2 {
+		return nil, nil, errors.New("expected SHA-256 must be 64 lowercase hexadecimal characters")
+	}
+	want, err := hex.DecodeString(expected)
+	if err != nil || hex.EncodeToString(want) != expected {
+		return nil, nil, errors.New("expected SHA-256 must be 64 lowercase hexadecimal characters")
+	}
+	sum := sha256.New()
+	r, err := openEncrypted(io.TeeReader(src, sum), identity)
+	if err != nil {
+		return nil, nil, err
+	}
+	checked := &digestAtEOF{reader: r, sum: sum, expected: expected}
+	return checked, func(err error) error {
+		if checked.mismatch {
+			return ErrCiphertextDigestMismatch
+		}
+		return err
+	}, nil
+}
+
+type digestAtEOF struct {
+	reader   io.Reader
+	sum      hash.Hash
+	expected string
+	mismatch bool
+}
+
+func (r *digestAtEOF) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
+	// Age only returns EOF after authenticating its final frame and checking
+	// for trailing ciphertext. Verify and Restore require that EOF, including
+	// when readers buffer or gzip finishes before the encrypted stream ends.
+	if errors.Is(err, io.EOF) && hex.EncodeToString(r.sum.Sum(nil)) != r.expected {
+		r.mismatch = true
+		return n, ErrCiphertextDigestMismatch
+	}
+	return n, err
 }
 
 func openEncrypted(src io.Reader, identity string) (io.Reader, error) {

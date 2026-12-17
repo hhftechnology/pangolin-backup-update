@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"testing"
 
 	"filippo.io/age"
+	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
 	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
 )
 
@@ -107,6 +110,35 @@ func TestEncryptedArchiveCommands(t *testing.T) {
 	if err := run("archive", "verify", "--archive", archive, "--identity-file", identityFile); err != nil {
 		t.Fatal(err)
 	}
+	sum := sha256.Sum256(ciphertext)
+	digest := hex.EncodeToString(sum[:])
+	wrongDigest := strings.Repeat("0", 64)
+	if err := run("archive", "verify", "--archive", archive, "--identity-file", identityFile, "--expected-sha256", digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("archive", "verify", "--archive", archive, "--identity-file", identityFile, "--expected-sha256", wrongDigest); !errors.Is(err, backup.ErrCiphertextDigestMismatch) {
+		t.Fatalf("verified a different encrypted artifact: %v", err)
+	}
+	if err := run("archive", "restore", "--archive", archive, "--identity-file", identityFile, "--destination", target, "--expected-sha256", wrongDigest); !errors.Is(err, backup.ErrCiphertextDigestMismatch) ||
+		stdout.Len() != 0 {
+		t.Fatalf("accepted or reported a substituted archive: %v", err)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("digest mismatch published the target")
+	}
+	if err := run("archive", "verify", "--archive", archive, "--identity-file", identityFile, "--expected-sha256="); err == nil {
+		t.Fatal("empty supplied digest disabled verification")
+	}
+	tailed := filepath.Join(vault, "trailing.age")
+	if err := os.WriteFile(tailed, append(bytes.Clone(ciphertext), 0), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run("archive", "restore", "--archive", tailed, "--identity-file", identityFile, "--destination", target, "--expected-sha256", digest); err == nil {
+		t.Fatal("accepted a file with appended ciphertext")
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("appended ciphertext published the target")
+	}
 	if err := run("archive", "restore", "--archive", archive, "--identity-file", wrongFile, "--destination", target); err == nil ||
 		strings.Contains(err.Error(), wrong.String()) || stdout.Len() != 0 {
 		t.Fatal("failed restore was reported as successful or exposed credentials")
@@ -114,7 +146,7 @@ func TestEncryptedArchiveCommands(t *testing.T) {
 	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("failed restore created its final destination")
 	}
-	if err := run("archive", "restore", "--archive", archive, "--identity-file", identityFile, "--destination", target); err != nil {
+	if err := run("archive", "restore", "--archive", archive, "--identity-file", identityFile, "--destination", target, "--expected-sha256", digest); err != nil {
 		t.Fatal(err)
 	}
 	payload, err := os.ReadFile(filepath.Join(target, "fixture.txt"))

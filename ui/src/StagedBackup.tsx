@@ -10,7 +10,7 @@ const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeS
 
 function ArchiveDigest({ digest }: { digest: string }) {
   return <div className="min-w-0">
-    <Text color="subtle">Encrypted file SHA-256. Compare it with your off-host copy before running a restore.</Text>
+    <Text color="subtle">Encrypted file SHA-256. Pass this as --expected-sha256 when you verify or restore on the recovery host.</Text>
     <code className="block wrap-anywhere">{digest}</code>
   </div>
 }

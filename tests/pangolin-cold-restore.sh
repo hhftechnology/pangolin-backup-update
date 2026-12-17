@@ -325,13 +325,14 @@ func main() {
 GO
 go run "$lab/keygen.go" "$lab/recovery" "$lab/recipient"
 "$binary" archive create --staged "$staged" --recipient-file "$lab/recipient" --output "$lab/fixture.age"
-"$binary" archive verify --archive "$lab/fixture.age" --identity-file "$lab/recovery"
+expected_fixture=$(sha256sum "$lab/fixture.age" | cut -d' ' -f1)
+"$binary" archive verify --archive "$lab/fixture.age" --identity-file "$lab/recovery" --expected-sha256 "$expected_fixture"
 
 phase=cold-restore
 docker stop "$name-edge" "$name-app" >/dev/null
 docker rm "$name-edge" "$name-app" >/dev/null
 docker network rm "$name-before" >/dev/null
-"$binary" archive restore --archive "$lab/fixture.age" --identity-file "$lab/recovery" --destination "$restored"
+"$binary" archive restore --archive "$lab/fixture.age" --identity-file "$lab/recovery" --expected-sha256 "$expected_fixture" --destination "$restored"
 cmp "$source/config/tls/server.pem" "$restored/config/tls/server.pem"
 start_stack "$restored" "$name-after"
 setup_complete true
@@ -432,7 +433,8 @@ crowdsec_volume_io "$name-cs-source" '
 ' crowdsec "${crowd_files[@]}" | tar --no-same-owner --no-same-permissions -xf - -C "$tunnel_stage/crowdsec"
 docker rm "$name-crowdsec" >/dev/null
 "$binary" archive create --staged "$tunnel_stage" --recipient-file "$lab/recipient" --output "$lab/tunnel.age"
-"$binary" archive verify --archive "$lab/tunnel.age" --identity-file "$lab/recovery"
+expected_tunnel=$(sha256sum "$lab/tunnel.age" | cut -d' ' -f1)
+"$binary" archive verify --archive "$lab/tunnel.age" --identity-file "$lab/recovery" --expected-sha256 "$expected_tunnel"
 
 phase=newt-negative
 docker stop "$name-newt" >/dev/null
@@ -450,7 +452,7 @@ docker rm "$name-newt" >/dev/null
 docker stop "$name-tunnel-edge" "$name-gerbil" "$name-edge" "$name-app" >/dev/null
 docker rm "$name-tunnel-edge" "$name-gerbil" "$name-edge" "$name-app" >/dev/null
 docker network rm "$name-after" >/dev/null
-"$binary" archive restore --archive "$lab/tunnel.age" --identity-file "$lab/recovery" --destination "$final"
+"$binary" archive restore --archive "$lab/tunnel.age" --identity-file "$lab/recovery" --expected-sha256 "$expected_tunnel" --destination "$final"
 cmp -s "$tunnel_stage/config/tls/server.pem" "$final/config/tls/server.pem"
 cmp -s "$tunnel_stage/gerbil.key" "$final/gerbil.key"
 start_stack "$final" "$name-final"
