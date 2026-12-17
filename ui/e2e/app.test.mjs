@@ -74,7 +74,8 @@ before(async () => {
       if (scheduleMode === 'unavailable') { res.writeHead(503).end(); return }
       const status = scheduleMode === 'off' ? { enabled: false } : {
         enabled: true, atUtc: '02:15', nextUtc: '2026-12-18T02:15:00Z',
-        latest: { stageId: 'scheduled-pangolin-20261217', status: scheduleMode, startedAt: '2026-12-17T02:15:00Z' },
+        ...(scheduleMode === 'weekly' ? { atLocal: '03:25', timezone: 'America/New_York', weekday: 'Sunday' } : {}),
+        latest: { stageId: 'scheduled-pangolin-20261217', status: scheduleMode === 'weekly' ? 'sealed' : scheduleMode, startedAt: '2026-12-17T02:15:00Z' },
       }
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(status))
       return
@@ -575,6 +576,9 @@ test('Backups shows schedule off, sealed, unconfirmed and unavailable without of
   await refresh()
   await see('Daily at 02:15 UTC')
   await see('Sealed, not restore-tested')
+  scheduleMode = 'weekly'
+  await refresh()
+  await see('Weekly on Sunday at 03:25 America/New_York')
   scheduleMode = 'reserved'
   await refresh()
   await see('Not confirmed')

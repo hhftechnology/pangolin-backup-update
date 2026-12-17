@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
@@ -19,20 +20,52 @@ type scheduledArchiveStore interface {
 }
 
 type BackupSchedule struct {
-	at      time.Time
-	archive *stagedArchiveEndpoints
-	db      scheduledArchiveStore
+	at       time.Time
+	location *time.Location
+	weekday  *time.Weekday
+	archive  *stagedArchiveEndpoints
+	db       scheduledArchiveStore
 }
 
-func NewBackupSchedule(raw string) (*BackupSchedule, error) {
-	if raw == "" {
+type BackupScheduleOptions struct {
+	LegacyDailyUTC string
+	Time           string
+	Timezone       string
+	Weekday        string // Empty means daily; otherwise an English weekday name.
+}
+
+func NewBackupSchedule(options BackupScheduleOptions) (*BackupSchedule, error) {
+	if options == (BackupScheduleOptions{}) {
 		return nil, nil
 	}
-	at, err := time.Parse("15:04", raw)
-	if err != nil || at.Format("15:04") != raw {
-		return nil, errors.New("PABU_BACKUP_DAILY_UTC must be a 24-hour time (HH:MM UTC)")
+	if options.LegacyDailyUTC != "" {
+		if options.Time != "" || options.Timezone != "" || options.Weekday != "" {
+			return nil, errors.New("do not combine PABU_BACKUP_DAILY_UTC with the timezone-aware schedule settings")
+		}
+		options.Time, options.Timezone = options.LegacyDailyUTC, "UTC"
 	}
-	return &BackupSchedule{at: at}, nil
+	at, err := time.Parse("15:04", options.Time)
+	if err != nil || at.Format("15:04") != options.Time {
+		return nil, errors.New("backup schedule requires a 24-hour time (HH:MM)")
+	}
+	if options.Timezone == "" || options.Timezone == "Local" || len(options.Timezone) > 64 {
+		return nil, errors.New("PABU_BACKUP_TIMEZONE must name an explicit IANA time zone, such as UTC or Asia/Kolkata")
+	}
+	location, err := time.LoadLocation(options.Timezone)
+	if err != nil {
+		return nil, errors.New("PABU_BACKUP_TIMEZONE is not a recognized IANA time zone")
+	}
+	s := &BackupSchedule{at: at, location: location}
+	if options.Weekday != "" {
+		for day := time.Sunday; day <= time.Saturday; day++ {
+			if day.String() == options.Weekday {
+				s.weekday = &day
+				return s, nil
+			}
+		}
+		return nil, errors.New("PABU_BACKUP_WEEKDAY must be an English weekday name, such as Sunday")
+	}
+	return s, nil
 }
 
 func (s *BackupSchedule) configure(archive *stagedArchiveEndpoints) error {
@@ -41,29 +74,72 @@ func (s *BackupSchedule) configure(archive *stagedArchiveEndpoints) error {
 	}
 	db, ok := archive.db.(scheduledArchiveStore)
 	if !ok || archive.config.SQLiteSourceDirectory == "" {
-		return errors.New("daily backup schedule requires enrolled Pangolin SQLite or recovery bundle capture and durable archive state")
+		return errors.New("backup schedule requires enrolled Pangolin SQLite or recovery bundle capture and durable archive state")
 	}
 	s.archive, s.db = archive, db
 	return nil
 }
 
-func (s *BackupSchedule) slot(now time.Time) time.Time {
-	utc := now.UTC()
-	return time.Date(utc.Year(), utc.Month(), utc.Day(), s.at.Hour(), s.at.Minute(), 0, 0, time.UTC)
+func (s *BackupSchedule) calendarDay(now time.Time) time.Time {
+	y, m, d := now.In(s.location).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// slotOn returns the first physical occurrence of the selected local minute.
+// During a spring-forward gap there is no occurrence. Enumerating the zone
+// periods avoids time.Date's implementation-defined choice at DST boundaries.
+func (s *BackupSchedule) slotOn(day time.Time) time.Time {
+	if s.weekday != nil && day.Weekday() != *s.weekday {
+		return time.Time{}
+	}
+	wall := day.Add(time.Duration(s.at.Hour())*time.Hour + time.Duration(s.at.Minute())*time.Minute)
+	limit := wall.Add(36 * time.Hour)
+	var first time.Time
+	for sample := wall.Add(-36 * time.Hour); sample.Before(limit); {
+		local := sample.In(s.location)
+		_, offset := local.Zone()
+		candidate := wall.Add(-time.Duration(offset) * time.Second)
+		if candidate.In(s.location).Format("2006-01-02 15:04:05") == wall.Format("2006-01-02 15:04:05") &&
+			(first.IsZero() || candidate.Before(first)) {
+			first = candidate
+		}
+		_, end := local.ZoneBounds()
+		if end.IsZero() || !end.After(sample) {
+			break
+		}
+		sample = end
+	}
+	return first
 }
 
 func (s *BackupSchedule) dueID(now time.Time) string {
-	slot := s.slot(now)
-	if elapsed := now.Sub(slot); elapsed < 0 || elapsed >= scheduleGrace {
-		return ""
+	day := s.calendarDay(now)
+	for _, candidate := range []time.Time{day, day.AddDate(0, 0, -1)} {
+		slot := s.slotOn(candidate)
+		if elapsed := now.Sub(slot); !slot.IsZero() && elapsed >= 0 && elapsed < scheduleGrace {
+			return "scheduled-pangolin-" + candidate.Format("20060102")
+		}
 	}
-	return "scheduled-pangolin-" + slot.Format("20060102")
+	return ""
+}
+
+func (s *BackupSchedule) nextSlot(now time.Time) *time.Time {
+	day := s.calendarDay(now)
+	for i := 0; i <= 14; i++ {
+		if next := s.slotOn(day.AddDate(0, 0, i)); next.After(now) {
+			return &next
+		}
+	}
+	return nil
 }
 
 func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 	type response struct {
 		Enabled bool                     `json:"enabled"`
+		AtLocal string                   `json:"atLocal,omitempty"`
 		AtUTC   string                   `json:"atUtc,omitempty"`
+		Zone    string                   `json:"timezone,omitempty"`
+		Weekday string                   `json:"weekday,omitempty"`
 		NextUTC *time.Time               `json:"nextUtc,omitempty"`
 		Latest  *state.StageArchiveEntry `json:"latest,omitempty"`
 	}
@@ -76,15 +152,18 @@ func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusServiceUnavailable, "Could not read the latest scheduled archive")
 		return
 	}
-	now := time.Now()
-	next := s.slot(now)
-	if !next.After(now) {
-		next = next.AddDate(0, 0, 1)
+	result := response{Enabled: true, AtLocal: s.at.Format("15:04"), Zone: s.location.String(),
+		NextUTC: s.nextSlot(time.Now()), Latest: latest}
+	if s.location == time.UTC {
+		result.AtUTC = result.AtLocal // Retain the legacy UTC field.
 	}
-	respondJSON(w, http.StatusOK, response{Enabled: true, AtUTC: s.at.Format("15:04"), NextUTC: &next, Latest: latest})
+	if s.weekday != nil {
+		result.Weekday = s.weekday.String()
+	}
+	respondJSON(w, http.StatusOK, result)
 }
 
-// Run checks only today's slot; starting more than ten minutes late skips it.
+// Run checks only the current grace window; earlier slots are not replayed.
 // The reservation must be written before capture and is never replayed.
 func (s *BackupSchedule) Run(ctx context.Context) {
 	ticker := time.NewTicker(30 * time.Second)

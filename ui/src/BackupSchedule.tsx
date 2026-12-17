@@ -5,7 +5,9 @@ import { Card } from './yads/components/Card'
 import { Heading, Text } from './yads/components/Text'
 
 type Attempt = { stageId: string; status: 'reserved' | 'unconfirmed' | 'sealed'; startedAt: string }
-type Schedule = { enabled: false } | { enabled: true; atUtc: string; nextUtc: string; latest?: Attempt }
+type Schedule = { enabled: false } | { enabled: true; time: string; timezone: string; nextUtc?: string; weekday?: string; latest?: Attempt }
+
+const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
 function record(input: unknown): Record<string, unknown> | undefined {
   return input !== null && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : undefined
@@ -14,8 +16,15 @@ function record(input: unknown): Record<string, unknown> | undefined {
 function parseSchedule(input: unknown): Schedule {
   const value = record(input)
   if (value?.enabled === false) return { enabled: false }
-  if (value?.enabled !== true || typeof value.atUtc !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value.atUtc) ||
-    typeof value.nextUtc !== 'string' || !Number.isFinite(Date.parse(value.nextUtc))) throw new Error('Invalid backup schedule')
+  if (value?.enabled !== true) throw new Error('Invalid backup schedule')
+  const time = value.atLocal ?? value.atUtc
+  const timezone = value.timezone ?? (value.atLocal === undefined ? 'UTC' : undefined)
+  if (typeof time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) ||
+    typeof timezone !== 'string' || !/^[A-Za-z0-9_+/-]{1,64}$/.test(timezone) ||
+    (value.nextUtc !== undefined && (typeof value.nextUtc !== 'string' || !Number.isFinite(Date.parse(value.nextUtc)))) ||
+    (value.weekday !== undefined && (typeof value.weekday !== 'string' || !weekdays.includes(value.weekday)))) {
+    throw new Error('Invalid backup schedule')
+  }
   let latest: Attempt | undefined
   if (value.latest !== undefined) {
     const attempt = record(value.latest)
@@ -24,7 +33,7 @@ function parseSchedule(input: unknown): Schedule {
       (attempt.status !== 'reserved' && attempt.status !== 'unconfirmed' && attempt.status !== 'sealed')) throw new Error('Invalid scheduled attempt')
     latest = { stageId: attempt.stageId, status: attempt.status, startedAt: attempt.startedAt }
   }
-  return { enabled: true, atUtc: value.atUtc, nextUtc: value.nextUtc, latest }
+  return { enabled: true, time, timezone, nextUtc: value.nextUtc, weekday: value.weekday, latest }
 }
 
 export function BackupSchedule() {
@@ -45,15 +54,16 @@ export function BackupSchedule() {
   return <section aria-labelledby="backup-schedule-heading">
     <Card padding={4} className="max-w-240 gap-3 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Heading level={2} size="lg" id="backup-schedule-heading">Daily backup schedule</Heading>
+        <Heading level={2} size="lg" id="backup-schedule-heading">Backup schedule</Heading>
         <Button type="button" appearance="secondary" disabled={!result} onClick={() => { setResult(undefined); setRequest(value => value + 1) }}>Refresh schedule</Button>
       </div>
       <div role="status" className="flex flex-col items-start gap-2">
         {!result ? <Text>Loading backup schedule…</Text> :
           result === 'unavailable' ? <Text>Could not read the backup schedule.</Text> :
-          !result.enabled ? <><Badge>Off</Badge><Text>An administrator can enable daily capture on an enrolled controller.</Text></> : <>
-            <Badge>Daily at {result.atUtc} UTC</Badge>
-            <Text>Next regular slot: <time dateTime={result.nextUtc}>{new Date(result.nextUtc).toUTCString()}</time>.</Text>
+          !result.enabled ? <><Badge>Off</Badge><Text>An administrator can enable scheduled capture on an enrolled controller.</Text></> : <>
+            <Badge>{result.weekday ? `Weekly on ${result.weekday}` : 'Daily'} at {result.time} {result.timezone}</Badge>
+            {result.nextUtc ? <Text>Next regular slot: <time dateTime={result.nextUtc}>{new Date(result.nextUtc).toUTCString()}</time>.</Text>
+              : <Text>Next regular slot is not available.</Text>}
             {!result.latest ? <Text>No scheduled attempt recorded yet.</Text> : <>
               <Text>Latest scheduled attempt: {result.latest.stageId}.age</Text>
               <Badge>{result.latest.status === 'sealed' ? 'Sealed, not restore-tested' : 'Not confirmed'}</Badge>

@@ -118,7 +118,12 @@ func run(ctx context.Context) (result error) {
 			result = errors.Join(result, errors.New("could not close SQLite state"))
 		}
 	}()
-	schedule, err := controller.NewBackupSchedule(env("PABU_BACKUP_DAILY_UTC", ""))
+	schedule, err := controller.NewBackupSchedule(controller.BackupScheduleOptions{
+		LegacyDailyUTC: env("PABU_BACKUP_DAILY_UTC", ""),
+		Time:           env("PABU_BACKUP_TIME", ""),
+		Timezone:       env("PABU_BACKUP_TIMEZONE", ""),
+		Weekday:        env("PABU_BACKUP_WEEKDAY", ""),
+	})
 	if err != nil {
 		return err
 	}

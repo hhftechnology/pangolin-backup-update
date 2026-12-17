@@ -59,7 +59,7 @@ func TestScheduledArchiveSealsAndDoesNotReplayAfterRestart(t *testing.T) {
 	}()
 	makeSchedule := func(db *state.Store) *BackupSchedule {
 		t.Helper()
-		schedule, err := NewBackupSchedule("02:15")
+		schedule, err := NewBackupSchedule(BackupScheduleOptions{LegacyDailyUTC: "02:15"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -75,7 +75,7 @@ func TestScheduledArchiveSealsAndDoesNotReplayAfterRestart(t *testing.T) {
 	}
 	now := time.Date(2026, 12, 17, 2, 15, 0, 0, time.UTC)
 	schedule := makeSchedule(db)
-	if got := schedule.slot(now.In(time.FixedZone("UTC+05:30", 19800))); !got.Equal(now) {
+	if got := schedule.slotOn(schedule.calendarDay(now.In(time.FixedZone("UTC+05:30", 19800)))); !got.Equal(now) {
 		t.Fatalf("expected UTC slot, got %s", got)
 	}
 	const id = "scheduled-pangolin-20261217"
@@ -145,6 +145,17 @@ func TestScheduledArchiveSealsAndDoesNotReplayAfterRestart(t *testing.T) {
 		t.Fatalf("replayed interrupted archive: %v", err)
 	}
 
+	// After changing zones the next recorded local date can sort before an
+	// existing local date; status still reflects the last reservation.
+	const olderLocalDate = "scheduled-pangolin-20261216"
+	if err := reopened.ReserveStageArchive(t.Context(), olderLocalDate, now.AddDate(0, 0, 2)); err != nil {
+		t.Fatal(err)
+	}
+	entry, err = reopened.LatestScheduledArchive(t.Context())
+	if err != nil || entry == nil || entry.ID != olderLocalDate {
+		t.Fatalf("expected latest recorded attempt, not highest local date: entry=%+v err=%v", entry, err)
+	}
+
 	run, stop := context.WithCancel(t.Context())
 	stop()
 	schedule.Run(run)
@@ -152,7 +163,7 @@ func TestScheduledArchiveSealsAndDoesNotReplayAfterRestart(t *testing.T) {
 
 func TestBackupScheduleOffAndProtected(t *testing.T) {
 	for _, bad := range []string{"2:15", "24:00", "2:15 PM", "02:15Z"} {
-		if schedule, err := NewBackupSchedule(bad); err == nil || schedule != nil {
+		if schedule, err := NewBackupSchedule(BackupScheduleOptions{LegacyDailyUTC: bad}); err == nil || schedule != nil {
 			t.Fatalf("accepted %s", bad)
 		}
 	}

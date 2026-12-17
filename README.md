@@ -70,19 +70,29 @@ See [runtime and recovery verification](docs/runtime-status.md) for what runs, w
 
 Use the [tailnet-only Tailscale Serve setup and phone recovery checklist](docs/phone-recovery.md). A separate management host keeps the controller reachable even when Pangolin is down. No public controller port is needed.
 
-## Optional daily backups
+## Optional scheduled backups
 
-The scheduler is off by default. For an enrolled Pangolin SQLite capture or
-prepared recovery bundle, set `PABU_BACKUP_DAILY_UTC=02:15` in the controller
-environment and restart it. Use one controller per state database and vault.
-This is a UTC time, not the browser’s time zone. A controller starting within
-ten minutes of the scheduled time can take that day’s backup; missed windows
-are not backfilled. Scheduled archives appear in Backups and use the
-`scheduled-pangolin-YYYYMMDD.age` name. Keep the persistent state database;
-an interrupted or failed attempt is not automatically retried. “Sealed” means
-the encrypted file was written, not that a restore was tested. Archives are
-never pruned automatically; monitor vault space and manage retention separately.
-In bundle mode the enrolled prepared files must be kept current by the operator.
+Scheduling is off by default and requires enrolled Pangolin SQLite capture or a
+prepared recovery bundle. Use one controller per persistent state database and vault.
+
+- Legacy daily UTC: set `PABU_BACKUP_DAILY_UTC=02:15`.
+- Daily in a named zone: set `PABU_BACKUP_TIME=02:15` and
+  `PABU_BACKUP_TIMEZONE=Asia/Kolkata`.
+- Weekly: set those two variables and add `PABU_BACKUP_WEEKDAY=Sunday`
+  (use a full English weekday name).
+
+Restart the controller after configuring it. Do not combine the legacy variable
+with the named-zone variables. The schedule uses the configured zone, independent
+of the controller and browser time zones. A nonexistent local minute during a
+clock change is skipped. A repeated minute uses its first occurrence only.
+
+A controller starting within ten elapsed minutes of a slot can still run it.
+Missed windows are not backfilled. Archive names are
+`scheduled-pangolin-YYYYMMDD.age`, where the date is local to the configured
+schedule. That date is reserved in SQLite before capture and never run again
+after a reservation, including after a restart or an edit to a slot on the same
+local date. “Sealed” means the encrypted file was written, not restore-tested.
+Monitor vault space and keep the enrolled bundle staging files current.
 
 ## Secure transfer tools (dev)
 
