@@ -55,6 +55,9 @@ openssl x509 -req -in "$lab/server.csr" -CA "$lab/ca.pem" -CAkey "$lab/ca.key" \
   -days 1 -extfile "$lab/server.ext" -out "$source/config/tls/server.pem" >/dev/null 2>&1
 
 cat > "$source/config/config.yml" <<YAML
+# Pangolin 1.28.3 validates this endpoint even with no Gerbil service.
+gerbil:
+  base_endpoint: "$host"
 app:
   dashboard_url: "$origin"
   telemetry:
