@@ -38,7 +38,7 @@ cleanup() {
     done
   fi
   docker rm -f "$name-tunnel-edge" "$name-newt" "$name-origin" "$name-gerbil" "$name-edge" "$name-app" >/dev/null 2>&1 || true
-  docker network rm "$name-origin" "$name-before" "$name-after" >/dev/null 2>&1 || true
+  docker network rm "$name-origin" "$name-before" "$name-after" "$name-final" >/dev/null 2>&1 || true
   rm -rf -- "$lab"
   exit "$rc"
 }
@@ -136,6 +136,61 @@ login() {
     jq -e '.success and .data == null' >/dev/null
   docker exec "$name-app" grep -qi '^set-cookie:' /tmp/fixture-login-headers
 }
+snapshot_fixture() {
+  local directory=$1 stage=$2
+  "$binary" stage-pangolin-sqlite --compose-dir "$directory" --new-stage "$stage"
+  cp "$directory/config/config.yml" "$directory/config/edge.yml" "$stage/config/"
+  cp -r "$directory/config/tls" "$stage/config/tls"
+}
+start_gerbil() {
+  local network=$1 restored_key=${2:-} attempt
+  docker create --pull=never --name "$name-gerbil" --network "$network" --network-alias gerbil --network-alias "$relay" \
+    --cap-drop ALL --cap-add NET_ADMIN --security-opt no-new-privileges \
+    --tmpfs /run:rw,noexec,nosuid,nodev,mode=0700,size=1m "$gerbil" \
+    --reachableAt=http://gerbil:3004 --generateAndSaveKeyTo=/pabu-gerbil.key \
+    --remoteConfig=http://pangolin:3001/api/v1/ >/dev/null
+  # docker cp into a not-yet-started fixture gives the root-owned process its
+  # old key without mounting host state or granting extra read capabilities.
+  if [[ -n $restored_key ]]; then
+    docker cp "$restored_key" "$name-gerbil:/pabu-gerbil.key"
+  fi
+  docker start "$name-gerbil" >/dev/null
+  for ((attempt=0; attempt<30; attempt++)); do
+    if [[ $(docker exec "$name-gerbil" wg show wg0 listen-port 2>/dev/null || true) == 51820 ]]; then
+      return 0
+    fi
+    [[ $(docker inspect --format '{{.State.Running}}' "$name-gerbil") == true ]] || break
+    sleep 1
+  done
+  return 1
+}
+start_newt() {
+  local network=$1
+  docker create --pull=never --name "$name-newt" --network "$network" \
+    --user "$uid_gid" --cap-drop ALL --security-opt no-new-privileges \
+    --env-file "$lab/newt.env" --mount "type=bind,src=$lab/ca.pem,dst=/fixture-ca.pem,readonly" \
+    --mount "type=bind,src=$lab/newt-home,dst=/fixture-home" "$newt" >/dev/null
+  docker network connect "$name-origin" "$name-newt"
+  docker start "$name-newt" >/dev/null
+}
+start_tunnel_edge() {
+  docker run -d --pull=never --name "$name-tunnel-edge" --network "container:$name-gerbil" \
+    --user "$uid_gid" --cap-drop ALL --security-opt no-new-privileges "$traefik" \
+    --entrypoints.tcp-18081.address=:18081 --providers.http.endpoint=http://pangolin:3001/api/v1/traefik-config \
+    --providers.http.pollinterval=2s >/dev/null
+}
+wait_for_tunnel() {
+  local attempt
+  for ((attempt=0; attempt<30; attempt++)); do
+    if [[ $(docker exec "$name-app" curl -qfsS --max-time 2 http://gerbil:18081/pabu 2>/dev/null || true) == "$marker" ]]; then
+      return 0
+    fi
+    [[ $(docker inspect --format '{{.State.Running}}' "$name-newt") == true ]] || break
+    [[ $(docker inspect --format '{{.State.Running}}' "$name-tunnel-edge") == true ]] || break
+    sleep 1
+  done
+  return 1
+}
 
 phase=source
 start_stack "$source" "$name-before"
@@ -148,9 +203,7 @@ setup_complete true
 login
 
 phase=capture
-"$binary" stage-pangolin-sqlite --compose-dir "$source" --new-stage "$staged"
-cp "$source/config/config.yml" "$source/config/edge.yml" "$staged/config/"
-cp -r "$source/config/tls" "$staged/config/tls"
+snapshot_fixture "$source" "$staged"
 cat > "$lab/keygen.go" <<'GO'
 package main
 import (
@@ -188,21 +241,7 @@ docker run --rm --pull=never --network none --cap-drop ALL --cap-add NET_ADMIN \
   --security-opt no-new-privileges --entrypoint ip "$gerbil" link add dev pabu-probe type wireguard
 
 phase=restored-gerbil-registration
-docker run -d --pull=never --name "$name-gerbil" --network "$name-after" --network-alias gerbil --network-alias "$relay" \
-  --cap-drop ALL --cap-add NET_ADMIN --security-opt no-new-privileges \
-  --tmpfs /run:rw,noexec,nosuid,nodev,mode=0700,size=1m "$gerbil" \
-  --reachableAt=http://gerbil:3004 --generateAndSaveKeyTo=/run/pabu-gerbil.key \
-  --remoteConfig=http://pangolin:3001/api/v1/ >/dev/null
-gerbil_ready=false
-for ((attempt=0; attempt<30; attempt++)); do
-  if [[ $(docker exec "$name-gerbil" wg show wg0 listen-port 2>/dev/null || true) == 51820 ]]; then
-    gerbil_ready=true
-    break
-  fi
-  [[ $(docker inspect --format '{{.State.Running}}' "$name-gerbil") == true ]] || break
-  sleep 1
-done
-test "$gerbil_ready" = true
+start_gerbil "$name-after"
 printf '%s\n' 'Gerbil obtained its WireGuard configuration from restored Pangolin.'
 
 # A raw TCP resource needs no ACME or downloaded plugins. It still uses the
@@ -234,8 +273,10 @@ api "$origin/api/v1/pick-org-defaults" | jq -ce \
 printf '%s' '{"name":"PABU Newt site","type":"newt"}' |
   api -X PUT --data-binary @- "$origin/api/v1/org/pabu-fixture/site" > "$lab/site.json"
 site_id=$(jq -er '.data.siteId | numbers | select(. > 0)' "$lab/site.json")
+newt_id=$(jq -er '.data.newtId | strings | select(test("^[a-z0-9]+$"))' "$lab/site.json")
 jq -er '.data | select((.newtId|test("^[a-z0-9]+$")) and (.secret|test("^[a-z0-9]+$"))) | "NEWT_ID=" + .newtId, "NEWT_SECRET=" + .secret' "$lab/site.json" > "$lab/newt.env"
-printf 'PANGOLIN_ENDPOINT=%s\nSSL_CERT_FILE=/fixture-ca.pem\nHOME=/tmp\n' "$origin" >> "$lab/newt.env"
+printf 'PANGOLIN_ENDPOINT=%s\nSSL_CERT_FILE=/fixture-ca.pem\nHOME=/fixture-home\n' "$origin" >> "$lab/newt.env"
+mkdir "$lab/newt-home"
 resource_id=$(printf '%s' '{"name":"PABU private origin","mode":"tcp","proxyPort":18081}' |
   api -X PUT --data-binary @- "$origin/api/v1/org/pabu-fixture/resource" |
   jq -er '.data.resourceId | numbers | select(. > 0)')
@@ -244,26 +285,22 @@ jq -n --argjson siteId "$site_id" --arg ip "$target_ip" '{siteId:$siteId,ip:$ip,
   jq -e '.success and (.data.internalPort > 0)' >/dev/null
 
 phase=newt-traffic
-docker create --pull=never --name "$name-newt" --network "$name-after" \
-  --user "$uid_gid" --cap-drop ALL --security-opt no-new-privileges \
-  --env-file "$lab/newt.env" --mount "type=bind,src=$lab/ca.pem,dst=/fixture-ca.pem,readonly" "$newt" >/dev/null
-docker network connect "$name-origin" "$name-newt"
-docker start "$name-newt" >/dev/null
-docker run -d --pull=never --name "$name-tunnel-edge" --network "container:$name-gerbil" \
-  --user "$uid_gid" --cap-drop ALL --security-opt no-new-privileges "$traefik" \
-  --entrypoints.tcp-18081.address=:18081 --providers.http.endpoint=http://pangolin:3001/api/v1/traefik-config \
-  --providers.http.pollinterval=2s >/dev/null
-tunnel_ready=false
-for ((attempt=0; attempt<30; attempt++)); do
-  if [[ $(docker exec "$name-app" curl -qfsS --max-time 2 http://gerbil:18081/pabu 2>/dev/null || true) == "$marker" ]]; then
-    tunnel_ready=true
-    break
-  fi
-  [[ $(docker inspect --format '{{.State.Running}}' "$name-newt") == true ]] || break
-  [[ $(docker inspect --format '{{.State.Running}}' "$name-tunnel-edge") == true ]] || break
-  sleep 1
-done
-test "$tunnel_ready" = true
+start_newt "$name-after"
+start_tunnel_edge
+wait_for_tunnel
+
+phase=tunnel-capture
+tunnel_stage=$lab/tunnel-staged
+final=$lab/tunnel-restored
+snapshot_fixture "$restored" "$tunnel_stage"
+docker cp "$name-gerbil:/pabu-gerbil.key" "$tunnel_stage/gerbil.key"
+chmod 600 "$tunnel_stage/gerbil.key"
+test -s "$tunnel_stage/gerbil.key"
+relay_public_key=$(docker exec "$name-gerbil" wg show wg0 public-key)
+test -n "$relay_public_key"
+"$binary" archive create --staged "$tunnel_stage" --recipient-file "$lab/recipient" --output "$lab/tunnel.age"
+"$binary" archive verify --archive "$lab/tunnel.age" --identity-file "$lab/recovery"
+
 phase=newt-negative
 docker stop "$name-newt" >/dev/null
 test "$(docker exec "$name-origin" curl -qfsS --max-time 2 http://127.0.0.1:18080/pabu)" = "$marker"
@@ -272,3 +309,25 @@ if docker exec "$name-app" curl -qfsS --max-time 3 http://gerbil:18081/pabu >/de
   exit 1
 fi
 printf '%s\n' 'The origin responded through Pangolin-managed Traefik, Gerbil and Newt; direct access and the stopped-Newt request both failed.'
+
+phase=tunnel-cold-restore
+# The remote origin and its existing Newt credentials and local state stay
+# independent. The entire old gateway and its network are removed first.
+docker rm "$name-newt" >/dev/null
+docker stop "$name-tunnel-edge" "$name-gerbil" "$name-edge" "$name-app" >/dev/null
+docker rm "$name-tunnel-edge" "$name-gerbil" "$name-edge" "$name-app" >/dev/null
+docker network rm "$name-after" >/dev/null
+"$binary" archive restore --archive "$lab/tunnel.age" --identity-file "$lab/recovery" --destination "$final"
+cmp -s "$tunnel_stage/config/tls/server.pem" "$final/config/tls/server.pem"
+start_stack "$final" "$name-final"
+setup_complete true
+login
+api "$origin/api/v1/site/$site_id" | jq -e --arg id "$newt_id" \
+  '.success and .data.type == "newt" and .data.newtId == $id' >/dev/null
+start_gerbil "$name-final" "$final/gerbil.key"
+test "$(docker exec "$name-gerbil" wg show wg0 public-key)" = "$relay_public_key"
+phase=existing-newt-reconnect
+start_newt "$name-final"
+start_tunnel_edge
+wait_for_tunnel
+printf '%s\n' 'Cold recovery retained the Gerbil key and original Newt site, and restored trusted HTTPS login and the pre-backup tunnel route without re-enrollment.'
