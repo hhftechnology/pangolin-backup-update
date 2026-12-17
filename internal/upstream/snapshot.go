@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 )
 
 const snapshotMax = 8192
 const snapshotLifetime = 2 * time.Hour
 
+var snapshotDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var snapshotName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,126}$`)
 var errInvalidSnapshot = errors.New("service release snapshot is invalid or unavailable")
 
@@ -26,11 +28,13 @@ type Snapshot struct {
 }
 
 type SnapshotService struct {
-	Name          string `json:"name"`
-	Component     string `json:"component,omitempty"`
-	ConfiguredTag string `json:"configuredTag,omitempty"`
-	StableTag     string `json:"stableTag,omitempty"`
-	Status        string `json:"status"`
+	Name           string `json:"name"`
+	Component      string `json:"component,omitempty"`
+	ConfiguredTag  string `json:"configuredTag,omitempty"`
+	StableTag      string `json:"stableTag,omitempty"`
+	Status         string `json:"status"`
+	LocalPinState  string `json:"localPinState,omitempty"`
+	LocalPinDigest string `json:"localPinDigest,omitempty"`
 }
 
 func ValidSnapshotPath(path string) bool {
@@ -41,7 +45,8 @@ func ValidSnapshotPath(path string) bool {
 func makeSnapshot(report ServiceReport) Snapshot {
 	out := Snapshot{Schema: 1, ObservedAt: report.ObservedAt.UTC(), Services: make([]SnapshotService, 0, len(report.Services))}
 	for _, service := range report.Services {
-		row := SnapshotService{Name: service.Container, Component: service.Component, ConfiguredTag: service.VersionTag, Status: service.Status}
+		row := SnapshotService{Name: service.Container, Component: service.Component, ConfiguredTag: service.VersionTag, Status: service.Status,
+			LocalPinState: service.LocalPinState, LocalPinDigest: service.LocalPinDigest}
 		if service.State == "unavailable" {
 			row.Status = "observation_unavailable"
 		}
@@ -65,6 +70,19 @@ func (s Snapshot) valid() bool {
 		names[item.Name] = true
 		switch item.Component {
 		case "", "Pangolin", "Gerbil", "Newt", "Traefik", "CrowdSec":
+		default:
+			return false
+		}
+		switch item.LocalPinState {
+		case "matched":
+			if !strings.HasPrefix(item.LocalPinDigest, "sha256:") ||
+				!snapshotDigest.MatchString(strings.TrimPrefix(item.LocalPinDigest, "sha256:")) || item.Component == "" || item.ConfiguredTag == "" {
+				return false
+			}
+		case "", "not_pinned", "not_confirmed", "unavailable", "observation_changed":
+			if item.LocalPinDigest != "" {
+				return false
+			}
 		default:
 			return false
 		}

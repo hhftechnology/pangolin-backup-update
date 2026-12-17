@@ -45,7 +45,7 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 	case "service-inventory":
 		return serviceInventory(ctx, args[1:], out)
 	case "discover-updates":
-		return discoverUpdates(ctx, args[1:], out, serviceinventory.RunLocal, upstream.CheckServices)
+		return discoverUpdates(ctx, args[1:], out, observeUpdateServices, upstream.CheckServices)
 	case "plan-update":
 		return planUpdate(ctx, args[1:], out)
 	case "recheck-update":

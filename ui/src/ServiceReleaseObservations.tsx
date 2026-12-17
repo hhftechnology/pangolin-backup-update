@@ -15,8 +15,17 @@ const labels = {
   observation_unavailable: 'Container could not be observed',
 } as const
 
+const pinLabels = {
+  matched: 'Configured digest matches local image metadata',
+  not_pinned: 'Only a tag was configured',
+  not_confirmed: 'Configured digest not confirmed locally',
+  unavailable: 'Local image metadata unavailable',
+  observation_changed: 'The container changed during the check',
+} as const
+
 type Row = {
   name: string; status: keyof typeof labels; component?: string; configuredTag?: string; stableTag?: string;
+  localPinState?: keyof typeof pinLabels; localPinDigest?: string;
 }
 type Observation = { state: 'loading' | 'off' | 'waiting' | 'unavailable' } |
   { state: 'stale'; observedAt: string } | { state: 'fresh'; observedAt: string; services: Row[] }
@@ -28,6 +37,9 @@ function isRow(value: unknown): value is Row {
   return isRecord(value) && typeof value.name === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,126}$/.test(value.name) &&
     typeof value.status === 'string' && Object.hasOwn(labels, value.status) &&
     (value.component === undefined || typeof value.component === 'string' && value.component.length <= 12) &&
+    (value.localPinState === undefined || typeof value.localPinState === 'string' && Object.hasOwn(pinLabels, value.localPinState)) &&
+    (value.localPinState === 'matched' ? typeof value.localPinDigest === 'string' && /^sha256:[a-f0-9]{64}$/.test(value.localPinDigest) :
+      value.localPinDigest === undefined) &&
     [value.configuredTag, value.stableTag].every(tag => tag === undefined ||
       typeof tag === 'string' && tag.length <= 63 && /^v?\d+\.\d+\.\d+$/.test(tag))
 }
@@ -85,6 +97,11 @@ export function ServiceReleaseObservations() {
           {service.configuredTag && <Text color="subtle">Configured tag: {service.configuredTag}</Text>}
           {service.stableTag && <Text color="subtle">Latest stable: {service.stableTag}</Text>}
           <Badge>{labels[service.status]}</Badge>
+          {service.localPinState && <Text>{pinLabels[service.localPinState]}.</Text>}
+          {service.localPinDigest && <details className="min-w-0">
+            <summary className="cursor-pointer">Locally observed digest</summary>
+            <code className="block wrap-anywhere">{service.localPinDigest}</code>
+          </details>}
         </li>)}
       </ul>}
     </div>

@@ -24,8 +24,9 @@ try {
   const refresh = () => page.locator('button::-p-text(Refresh observed services)').click()
   const report = {
     schema: 1, observedAt: new Date().toISOString(), services: [
-      { name: 'lab-pangolin', component: 'Pangolin', configuredTag: '1.28.2', stableTag: '1.28.3', status: 'update_available' },
-      { name: 'lab-traefik', component: 'Traefik', configuredTag: '3.8.2', status: 'release_unavailable' },
+      { name: 'lab-pangolin', component: 'Pangolin', configuredTag: '1.28.2', stableTag: '1.28.3', status: 'update_available',
+        localPinState: 'matched', localPinDigest: 'sha256:' + 'a'.repeat(64) },
+      { name: 'lab-traefik', component: 'Traefik', configuredTag: '3.8.2', status: 'release_unavailable', localPinState: 'not_pinned' },
     ],
   }
   async function publish(input) {
@@ -35,10 +36,13 @@ try {
   await publish(report)
   await refresh()
   await page.waitForFunction(() => document.body.innerText.includes('Configured tag: 1.28.2') &&
-    document.body.innerText.includes('Official release unavailable'))
+    document.body.innerText.includes('Official release unavailable') &&
+    document.body.innerText.includes('Configured digest matches local image metadata') &&
+    document.body.innerText.includes('Only a tag was configured'))
   assert.equal(await page.$eval('html', element => element.scrollWidth <= element.clientWidth), true)
   await page.evaluate(() => document.getElementById('service-release-observations')?.scrollIntoView({ block: 'center' }))
   if (process.env.PABU_OBSERVATIONS_CAPTURE) {
+    await page.locator('summary::-p-text(Locally observed digest)').click()
     await page.screenshot({ path: process.env.PABU_OBSERVATIONS_CAPTURE, type: 'webp', quality: 90 })
   }
   await publish({ ...report, observedAt: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString() })

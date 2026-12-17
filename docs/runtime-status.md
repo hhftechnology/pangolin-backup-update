@@ -210,3 +210,12 @@ Acknowledgment means the configured HTTPS receiver replied successfully;
 it does not prove downstream delivery. An unconfirmed attempt is not
 automatically replayed. Viewing this status never contacts the receiver,
 and no destination address, token, or configuration is shown.
+
+Add `--verify-image-pins` to an explicit host-side `discover-updates` run
+to compare a stable `tag@sha256:…` against local Docker metadata for the
+enrolled container's immutable image ID. Use the same or newer controller
+when publishing these extra fields in a snapshot. A matched pin identifies
+an exact digest observed locally for the same official repository. A
+plain tag, unavailable metadata, or a changed container is not a matched
+pin. The collector makes no image pulls, does not run a command inside
+the service, and does not certify the running binary or approve updates.

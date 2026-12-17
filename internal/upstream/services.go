@@ -13,13 +13,15 @@ import (
 // ServiceRelease is an advisory about a configured image tag on a currently
 // observed container. A tag is not proof of the binary's running version.
 type ServiceRelease struct {
-	Container  string  `json:"container"`
-	Component  string  `json:"component,omitempty"`
-	ImageID    string  `json:"imageId,omitempty"`
-	VersionTag string  `json:"versionTag,omitempty"`
-	State      string  `json:"state"`
-	Status     string  `json:"status"`
-	Release    *Report `json:"release,omitempty"`
+	Container      string  `json:"container"`
+	Component      string  `json:"component,omitempty"`
+	ImageID        string  `json:"imageId,omitempty"`
+	VersionTag     string  `json:"versionTag,omitempty"`
+	State          string  `json:"state"`
+	Status         string  `json:"status"`
+	Release        *Report `json:"release,omitempty"`
+	LocalPinState  string  `json:"localPinState,omitempty"`
+	LocalPinDigest string  `json:"localPinDigest,omitempty"`
 }
 
 type ServiceReport struct {
@@ -41,17 +43,30 @@ var officialImages = map[string]officialRelease{
 }
 
 func officialImage(reference string) (officialRelease, string, bool) {
+	repo, tag := splitOfficialRef(reference)
+	upstream, ok := officialImages[repo]
+	return upstream, tag, ok
+}
+
+// OfficialStableRepository allows local pin checks for only known stable
+// image references, without resolving, pulling or inspecting any tag.
+func OfficialStableRepository(reference string) (string, bool) {
+	repo, tag := splitOfficialRef(reference)
+	_, ok := officialImages[repo]
+	return repo, ok && ValidInstalled(tag)
+}
+
+func splitOfficialRef(reference string) (repo, tag string) {
 	tagged, _, _ := strings.Cut(reference, "@")
-	tag := ""
 	// A colon in a registry address is not a version tag.
 	if i := strings.LastIndexByte(tagged, ':'); i > strings.LastIndexByte(tagged, '/') {
 		tagged, tag = tagged[:i], tagged[i+1:]
 	}
-	if tagged == "traefik" || tagged == "docker.io/traefik" {
-		tagged = "library/traefik"
+	repo = strings.TrimPrefix(tagged, "docker.io/")
+	if repo == "traefik" {
+		repo = "library/traefik"
 	}
-	upstream, ok := officialImages[strings.TrimPrefix(tagged, "docker.io/")]
-	return upstream, tag, ok
+	return repo, tag
 }
 
 // CheckServices is bounded by the allowlisted components. It observes no
@@ -71,7 +86,8 @@ func checkServices(ctx context.Context, client *http.Client, inventory servicein
 	}
 	cache := make(map[string]lookup)
 	for _, service := range inventory.Services {
-		item := ServiceRelease{Container: service.Container, ImageID: service.ImageID, State: service.State}
+		item := ServiceRelease{Container: service.Container, ImageID: service.ImageID, State: service.State,
+			LocalPinState: service.LocalPin.State, LocalPinDigest: service.LocalPin.Digest}
 		source, version, known := officialImage(service.ConfiguredImage)
 		item.Component = source.component
 		switch {

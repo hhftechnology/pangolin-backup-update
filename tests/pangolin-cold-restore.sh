@@ -446,17 +446,18 @@ printf '%s\n' 'Read-only service inventory matched the exact enrolled container 
 jq -n --arg app "$name-app" --arg edge "$name-edge" '{containers:[$app,$edge]}' > "$lab/service-releases.json"
 mkdir -m 0700 "$lab/release-observations"
 observation_path=$lab/release-observations/services.json
-"$binary" discover-updates --local-docker --manifest "$lab/service-releases.json" --snapshot-output "$observation_path" |
+"$binary" discover-updates --local-docker --manifest "$lab/service-releases.json" --verify-image-pins --snapshot-output "$observation_path" |
   jq -e '(.canApply|not) and (.services | length == 2 and
     .[0].component == "Pangolin" and .[0].versionTag == "1.28.3" and
     .[1].component == "Traefik" and .[1].versionTag == "3.8.2" and
-    all(.[]; .state == "running" and (.imageId | startswith("sha256:"))))' >/dev/null
+    all(.[]; .state == "running" and (.imageId | startswith("sha256:")) and .localPinState == "matched" and (.localPinDigest | test("^sha256:[0-9a-f]{64}$"))))' >/dev/null
 printf '%s\n' 'Discovered both running service tags from Docker without requiring operator version input.'
 test "$(stat -c %a "$observation_path")" = 600
 jq -e '(.schema == 1) and (.observedAt | type == "string") and
   (.services | length == 2 and .[0].configuredTag == "1.28.3" and .[1].configuredTag == "3.8.2" and
     all(.[]; (has("imageId") or has("containerId") or has("releaseURL")) | not))' "$observation_path" >/dev/null
 printf '%s\n' 'Published exact enrolled service tags from real Docker to a redacted private snapshot.'
+printf '%s\n' 'Both pinned official repository digests matched Docker metadata by immutable local image ID; no images were pulled by discovery.'
 
 phase=selective-update-preview
 jq -n --arg container "$name-app" --arg image "$pangolin" --arg imageId "$image_id" \

@@ -1,6 +1,6 @@
 // Package serviceinventory projects a few local Docker fields for explicitly
-// enrolled names. It does not enumerate containers, inspect image metadata,
-// connect to a registry, or expose environment or arbitrary inspect data.
+// enrolled names. It does not enumerate containers, connect to a registry, or
+// expose environment or arbitrary inspect data.
 package serviceinventory
 
 import (
@@ -35,12 +35,13 @@ var (
 )
 
 type Service struct {
-	Container       string `json:"container"`
-	ContainerID     string `json:"containerId,omitempty"`
-	State           string `json:"state"`
-	ConfiguredImage string `json:"configuredImage,omitempty"`
-	ImageID         string `json:"imageId,omitempty"`
-	Detail          string `json:"detail,omitempty"`
+	Container       string   `json:"container"`
+	ContainerID     string   `json:"containerId,omitempty"`
+	State           string   `json:"state"`
+	ConfiguredImage string   `json:"configuredImage,omitempty"`
+	ImageID         string   `json:"imageId,omitempty"`
+	Detail          string   `json:"detail,omitempty"`
+	LocalPin        LocalPin `json:"-"`
 }
 
 // ValidContainerID checks the full immutable Docker container identity.
@@ -72,7 +73,17 @@ func enrollment(raw []byte) ([]string, error) {
 
 // RunLocal requires Linux's explicit conventional local Docker socket and a
 // trusted system Docker CLI. It ignores the caller's Docker context and env.
-func RunLocal(ctx context.Context, manifest []byte) (_ Report, resultErr error) {
+func RunLocal(ctx context.Context, manifest []byte) (Report, error) {
+	return runLocal(ctx, manifest, nil)
+}
+
+// RunLocalWithPins also checks the RepoDigests of explicitly observed images.
+// official must select only supported canonical Docker Hub repositories.
+func RunLocalWithPins(ctx context.Context, manifest []byte, official func(string) (string, bool)) (Report, error) {
+	return runLocal(ctx, manifest, official)
+}
+
+func runLocal(ctx context.Context, manifest []byte, official func(string) (string, bool)) (_ Report, resultErr error) {
 	names, err := enrollment(manifest)
 	if err != nil {
 		return Report{}, err
@@ -101,22 +112,37 @@ func RunLocal(ctx context.Context, manifest []byte) (_ Report, resultErr error) 
 			resultErr = errors.Join(resultErr, errors.New("could not clean private Docker CLI settings"))
 		}
 	}()
-	return observe(ctx, names, func(ctx context.Context, name string) ([]byte, error) {
+	containers := func(ctx context.Context, name string) ([]byte, error) {
 		return probe(ctx, docker, dir, name)
-	})
+	}
+	report, err := observe(ctx, names, containers)
+	if err != nil || official == nil {
+		return report, err
+	}
+	images := func(ctx context.Context, id string) ([]byte, error) {
+		if !imageID.MatchString(id) {
+			return nil, errors.New("invalid immutable local image identity")
+		}
+		return probeDocker(ctx, docker, dir, "image", imageProjection, id)
+	}
+	return addLocalPins(ctx, report, official, containers, images)
 }
 
 func probe(ctx context.Context, docker, settings, name string) ([]byte, error) {
+	return probeDocker(ctx, docker, settings, "container", projection, name)
+}
+
+func probeDocker(ctx context.Context, docker, settings, kind, template, name string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, docker, "--config", settings, "--host=unix://"+socket,
-		"container", "inspect", "--format", projection, "--", name)
+		kind, "inspect", "--format", template, "--", name)
 	cmd.Env = []string{"HOME=" + settings, "PATH=/usr/bin:/bin", "LANG=C"}
 	cmd.WaitDelay = 500 * time.Millisecond
 	var output boundedOutput
 	cmd.Stdout, cmd.Stderr = &output, io.Discard
 	if err := cmd.Run(); err != nil || output.truncated {
-		return nil, errors.New("local container observation unavailable")
+		return nil, errors.New("local Docker observation unavailable")
 	}
 	return output.data, nil
 }
