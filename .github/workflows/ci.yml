@@ -1,0 +1,111 @@
+name: Verify Pangolin Backup
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Go format, vet, race and coverage
+        run: |
+          set -euo pipefail
+          bad=$(gofmt -l cmd internal)
+          test -z "$bad" || { printf '%s\n' "$bad"; exit 1; }
+          go vet ./...
+          go test -race -count=1 -shuffle=on -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out
+      - uses: golangci/golangci-lint-action@d583c34f0599d37dbac4a198b9c83201be380893 # v9.3.0
+        with:
+          version: v2.16.0
+      - name: Go vulnerability scan
+        run: |
+          set -euo pipefail
+          tool_path="$RUNNER_TEMP/go-bin"
+          GOBIN="$tool_path" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$tool_path/govulncheck" ./...
+      - name: Linux amd64 and arm64 cross-builds
+        run: |
+          set -euo pipefail
+          for architecture in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$architecture" go build -trimpath -o "$RUNNER_TEMP/pabu-$architecture" ./cmd/pangolin-backup
+          done
+      - name: UI build and dependency scan
+        working-directory: ui
+        run: |
+          set -euo pipefail
+          npm ci
+          npm audit --audit-level=high
+          npm run build
+      - name: Chromium navigation and accessibility
+        working-directory: ui
+        run: |
+          set -euo pipefail
+          export CHROME_EXECUTABLE="$(command -v google-chrome)"
+          npm test
+      - name: Container end-to-end with isolated localhost listener
+        run: |
+          set -euo pipefail
+          image=pangolin-backup-update-restore:ci
+          fixture=$(mktemp -d)
+          name="pabu-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          volume="$name-state"
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm "$volume" >/dev/null 2>&1 || true; rm -rf -- "$fixture"' EXIT
+          openssl rand -hex 32 > "$fixture/operator_token"
+          chmod 644 "$fixture/operator_token"
+          docker build -t "$image" .
+          docker run -d --name "$name" --read-only --cap-drop ALL --security-opt=no-new-privileges \
+            --mount "type=bind,src=$fixture/operator_token,dst=/run/secrets/operator_token,readonly" \
+            --mount "type=volume,src=$volume,dst=/data" \
+            -p 127.0.0.1::8080 "$image"
+          origin="http://$(docker port "$name" 8080/tcp)"
+          anonymous=
+          for attempt in $(seq 1 40); do
+            anonymous=$(curl -q -s -o /dev/null -w '%{http_code}' --max-time 2 "$origin/" || true)
+            if [ "$anonymous" = 401 ]; then break; fi
+            sleep .25
+          done
+          test "$anonymous" = 401
+          credentials="operator:$(cat "$fixture/operator_token")"
+          curl -qfsS --max-time 5 -u "$credentials" "$origin/" | grep -q '<title>'
+          curl -qfsS --max-time 5 -u "$credentials" "$origin/api/v1/overview" |
+            jq -e '.project == "pangolin" and .backupDirectory == "/data/backups"'
+          export PABU_TEST_ORIGIN="$origin" PABU_TEST_OPERATOR_FILE="$fixture/operator_token"
+          export CHROME_EXECUTABLE="$(command -v google-chrome)"
+          node ui/e2e/controller-smoke.mjs
+          docker restart "$name" >/dev/null
+          curl -qfsS --retry 5 --retry-connrefused --max-time 5 -u "$credentials" "$origin/api/v1/overview" |
+            jq -e '.project == "pangolin-e2e"'
+          curl -qfsS --max-time 5 -u "$credentials" "$origin/api/v1/activity" |
+            jq -e '.entries | length == 1'
+      - name: Scan the exact built container
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        with:
+          image-ref: pangolin-backup-update-restore:ci
+          format: table
+          exit-code: '1'
+          scanners: vuln
+          severity: HIGH,CRITICAL

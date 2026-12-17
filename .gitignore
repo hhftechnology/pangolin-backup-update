@@ -1,0 +1,7 @@
+/ui/node_modules/
+/ui/dist/
+/ui/coverage/
+/ui/screenshots/
+/.secrets/
+/data/
+/coverage.out

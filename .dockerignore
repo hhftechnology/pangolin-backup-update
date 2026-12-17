@@ -1,0 +1,14 @@
+**
+!go.mod
+!go.sum
+!cmd/
+!cmd/**
+!internal/
+!internal/**
+!ui/
+!ui/**
+ui/node_modules
+ui/dist
+ui/.env*
+ui/coverage
+ui/screenshots

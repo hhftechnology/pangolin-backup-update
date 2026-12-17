@@ -1,0 +1,178 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"mime"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"path/filepath"
+	"regexp"
+
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
+)
+
+var projectPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+var controlPattern = regexp.MustCompile(`[[:cntrl:]]`)
+
+func ValidProject(project string) bool { return projectPattern.MatchString(project) }
+
+func ValidBackupDirectory(directory string) bool {
+	return len(directory) <= 512 && filepath.IsAbs(directory) &&
+		filepath.Clean(directory) == directory && directory != "/" &&
+		!controlPattern.MatchString(directory)
+}
+
+type SettingsStore interface {
+	Get(context.Context) (state.Settings, error)
+	Put(context.Context, state.Settings) (bool, error)
+	History(context.Context, int) ([]state.Entry, error)
+}
+
+type settingsEndpoints struct {
+	defaults Overview
+	origin   string
+	db       SettingsStore
+}
+
+func WithSettings(web fs.FS, defaults Overview, token, origin string, db SettingsStore) (http.Handler, error) {
+	if db == nil {
+		return nil, errors.New("settings store required")
+	}
+	if origin != "" && !validOrigin(origin) {
+		return nil, errors.New("PABU_PUBLIC_ORIGIN must be a canonical HTTPS origin or a loopback HTTP origin")
+	}
+	return handler(web, defaults, token, &settingsEndpoints{defaults: defaults, origin: origin, db: db})
+}
+
+func (e *settingsEndpoints) effective(saved state.Settings) Overview {
+	result := e.defaults
+	if !result.ProjectLocked && saved.Project != "" {
+		result.Project = saved.Project
+	}
+	if !result.BackupDirectoryLocked && saved.BackupDirectory != "" {
+		result.BackupDirectory = saved.BackupDirectory
+	}
+	return result
+}
+
+func (e *settingsEndpoints) overview(w http.ResponseWriter, r *http.Request) {
+	settings, err := e.db.Get(r.Context())
+	if err != nil {
+		problem(w, http.StatusServiceUnavailable, "Could not load saved settings")
+		return
+	}
+	respondJSON(w, http.StatusOK, e.effective(settings))
+}
+
+func (e *settingsEndpoints) activity(w http.ResponseWriter, r *http.Request) {
+	entries, err := e.db.History(r.Context(), 100)
+	if err != nil {
+		problem(w, http.StatusServiceUnavailable, "Could not load activity")
+		return
+	}
+	if entries == nil {
+		entries = []state.Entry{}
+	}
+	respondJSON(w, http.StatusOK, struct {
+		Entries []state.Entry `json:"entries"`
+	}{entries})
+}
+
+func (e *settingsEndpoints) put(w http.ResponseWriter, r *http.Request) {
+	origin := e.origin
+	if origin == "" && loopbackHost(r.Host) {
+		origin = "http://" + r.Host
+		if r.TLS != nil {
+			origin = "https://" + r.Host
+		}
+	}
+	if origins := r.Header.Values("Origin"); origin == "" || len(origins) != 1 || origins[0] != origin {
+		problem(w, http.StatusForbidden, "Settings can only be changed from the configured controller origin")
+		return
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		problem(w, http.StatusUnsupportedMediaType, "Expected application/json")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	fields := struct {
+		Project         string `json:"project"`
+		BackupDirectory string `json:"backupDirectory"`
+	}{}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&fields); err != nil {
+		problem(w, http.StatusBadRequest, "Invalid settings payload")
+		return
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		problem(w, http.StatusBadRequest, "Invalid settings payload")
+		return
+	}
+	if !ValidProject(fields.Project) || !ValidBackupDirectory(fields.BackupDirectory) {
+		problem(w, http.StatusBadRequest, "Use a lowercase Compose project name and a normalized absolute backup directory")
+		return
+	}
+	stored, err := e.db.Get(r.Context())
+	if err != nil {
+		problem(w, http.StatusServiceUnavailable, "Could not load saved settings")
+		return
+	}
+	current := e.effective(stored)
+	if (current.ProjectLocked && fields.Project != current.Project) ||
+		(current.BackupDirectoryLocked && fields.BackupDirectory != current.BackupDirectory) {
+		problem(w, http.StatusConflict, "An environment-managed value cannot be changed")
+		return
+	}
+	next := stored
+	if !current.ProjectLocked && fields.Project != current.Project {
+		next.Project = fields.Project
+	}
+	if !current.BackupDirectoryLocked && fields.BackupDirectory != current.BackupDirectory {
+		next.BackupDirectory = fields.BackupDirectory
+	}
+	if next != stored {
+		if _, err := e.db.Put(r.Context(), next); err != nil {
+			problem(w, http.StatusServiceUnavailable, "Could not save settings")
+			return
+		}
+	}
+	respondJSON(w, http.StatusOK, e.effective(next))
+}
+
+func validOrigin(value string) bool {
+	u, err := url.Parse(value)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" ||
+		u.RawQuery != "" || u.Fragment != "" || value != u.Scheme+"://"+u.Host {
+		return false
+	}
+	return u.Scheme == "https" || u.Scheme == "http" && loopbackHost(u.Host)
+}
+
+func loopbackHost(host string) bool {
+	name, _, err := net.SplitHostPort(host)
+	if err != nil {
+		name = host
+	}
+	if name == "localhost" {
+		return true
+	}
+	if name == "[::1]" {
+		name = "::1"
+	}
+	addr, err := netip.ParseAddr(name)
+	return err == nil && addr.IsLoopback()
+}
+
+func problem(w http.ResponseWriter, status int, message string) {
+	respondJSON(w, status, struct {
+		Error string `json:"error"`
+	}{message})
+}
