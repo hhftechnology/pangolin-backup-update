@@ -5,89 +5,34 @@
   <p><a href="#run-the-dev-preview">Run the dev preview</a> · <a href="docs/architecture.md">Architecture</a> · <a href="https://github.com/hhftechnology/pangolin-backup-update/releases">Releases</a> · <a href="https://forum.hhf.technology/">HHF community</a></p>
 </div>
 
-> **Development branch.** This is a clean rewrite in progress, not a replacement you can deploy for production recovery yet. This preview runs the authenticated YADS dashboard, VPS and DNS inventory, rehearsal planning, Settings, Activity, and safety guide. Optional staged archive creation seals an operator-prepared copy into a private vault. Live snapshot capture, backup scheduling, provider writes, CrowdSec migration, and automated upgrade are not enabled.
+> **Development branch.** This is a clean rewrite in progress, not a replacement you can deploy for production recovery yet. This preview runs the authenticated YADS dashboard, VPS and DNS inventory, rehearsal planning, Settings, Activity, and safety guide. Optional staged archive creation seals an operator-prepared copy into a private vault. Automatic capture from live hosts, backup scheduling, provider writes, CrowdSec migration, and automated upgrade are not enabled in the controller.
+
+## Screenshots from a running test deployment
+
+These captures show the authenticated Go controller with its real SQLite state, not the simulated design preview. In the isolated test deployment, Pangolin 1.28.3 ran while its SQLite database was staged. The controller sealed that snapshot, and a separate process verified and restored the resulting archive. The Backups screen still says **Sealed, not restore-tested** because the controller did not perform or record that separate restore.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/overview.webp">
-  <img src="docs/screenshots/light/overview.webp" alt="Dev preview of Pangolin Backup and Move showing controller version, Compose project and backup directory">
+  <img src="docs/screenshots/light/overview.webp" alt="Running Pangolin Backup and Move test controller">
 </picture>
 
-<details>
-  <summary>Settings, activity, safety guide, and mobile navigation</summary>
+| Controller screen | Light | Dark |
+| --- | --- | --- |
+| Overview | [View](docs/screenshots/light/overview.webp) | [View](docs/screenshots/dark/overview.webp) |
+| Hosts & DNS | [View](docs/screenshots/light/hosts.webp) | [View](docs/screenshots/dark/hosts.webp) |
+| Backups | [View](docs/screenshots/light/backups.webp) | [View](docs/screenshots/dark/backups.webp) |
+| Rehearsal | [View](docs/screenshots/light/rehearsal.webp) | [View](docs/screenshots/dark/rehearsal.webp) |
+| Activity | [View](docs/screenshots/light/activity.webp) | [View](docs/screenshots/dark/activity.webp) |
+| Settings | [View](docs/screenshots/light/settings.webp) | [View](docs/screenshots/dark/settings.webp) |
+| Do’s & Don’ts | [View](docs/screenshots/light/guide.webp) | [View](docs/screenshots/dark/guide.webp) |
 
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/settings.webp">
-    <img src="docs/screenshots/light/settings.webp" alt="Controller settings with Compose project locked by the environment">
-  </picture>
+**Phone-width browser captures:** [Overview](docs/screenshots/mobile/overview.webp) · [Navigation](docs/screenshots/mobile/menu.webp) · [Backup review](docs/screenshots/mobile/backup-review.webp) · [Sealed backup](docs/screenshots/mobile/backups.webp) · [Rehearsal](docs/screenshots/mobile/rehearsal.webp). These are not a physical-phone recovery test.
 
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/activity.webp">
-    <img src="docs/screenshots/light/activity.webp" alt="Controller activity showing a settings update and no secret values">
-  </picture>
-
-  <img src="docs/screenshots/light/guide.webp" alt="Do’s and don’ts for rehearsing safe Pangolin backups and migration">
-  <img src="docs/screenshots/mobile/menu.webp" alt="Native YADS mobile menu" width="380">
-
-</details>
+See the [real isolated cold-recovery test](https://github.com/hhftechnology/pangolin-backup-update/actions/runs/50064575187) for Pangolin/Traefik, Gerbil/Newt reconnection and CrowdSec deny/allow evidence. The test does not enable production cutover, scheduled backups or automated upgrades in the UI.
 
 ## VPS and domain setup
 
 Use [Hosts & DNS setup](docs/host-and-domain-setup.md) to enroll an SSH identity, map A/AAAA records across domains, and run independent provider and resolver checks. Saved inventory does not provision a VPS or change DNS.
-
-## Kiri design preview: all screens
-
-These 29 screenshots show the isolated, fake-data Kiri preview. The preview simulates actions; it cannot manage a live Pangolin stack, SSH host, DNS record, or notification channel. The application and container above remain the real controller.
-
-| Screen | Light | Dark |
-| --- | --- | --- |
-| Overview | [![Overview in light mode](docs/screenshots/demo/light/overview.webp)](docs/screenshots/demo/light/overview.webp) | [![Overview in dark mode](docs/screenshots/demo/dark/overview.webp)](docs/screenshots/demo/dark/overview.webp) |
-| Backups | [![Backups in light mode](docs/screenshots/demo/light/backups.webp)](docs/screenshots/demo/light/backups.webp) | [![Backups in dark mode](docs/screenshots/demo/dark/backups.webp)](docs/screenshots/demo/dark/backups.webp) |
-| Jobs | [![Jobs in light mode](docs/screenshots/demo/light/jobs.webp)](docs/screenshots/demo/light/jobs.webp) | [![Jobs in dark mode](docs/screenshots/demo/dark/jobs.webp)](docs/screenshots/demo/dark/jobs.webp) |
-| Hosts & DNS | [![Hosts & DNS in light mode](docs/screenshots/demo/light/hosts.webp)](docs/screenshots/demo/light/hosts.webp) | [![Hosts & DNS in dark mode](docs/screenshots/demo/dark/hosts.webp)](docs/screenshots/demo/dark/hosts.webp) |
-| Move | [![Move in light mode](docs/screenshots/demo/light/move.webp)](docs/screenshots/demo/light/move.webp) | [![Move in dark mode](docs/screenshots/demo/dark/move.webp)](docs/screenshots/demo/dark/move.webp) |
-| Updates | [![Updates in light mode](docs/screenshots/demo/light/updates.webp)](docs/screenshots/demo/light/updates.webp) | [![Updates in dark mode](docs/screenshots/demo/dark/updates.webp)](docs/screenshots/demo/dark/updates.webp) |
-| Notifications | [![Notifications in light mode](docs/screenshots/demo/light/notifications.webp)](docs/screenshots/demo/light/notifications.webp) | [![Notifications in dark mode](docs/screenshots/demo/dark/notifications.webp)](docs/screenshots/demo/dark/notifications.webp) |
-| Activity | [![Activity in light mode](docs/screenshots/demo/light/activity.webp)](docs/screenshots/demo/light/activity.webp) | [![Activity in dark mode](docs/screenshots/demo/dark/activity.webp)](docs/screenshots/demo/dark/activity.webp) |
-| Settings | [![Settings in light mode](docs/screenshots/demo/light/settings.webp)](docs/screenshots/demo/light/settings.webp) | [![Settings in dark mode](docs/screenshots/demo/dark/settings.webp)](docs/screenshots/demo/dark/settings.webp) |
-| Do’s & Don’ts | [![Do’s & Don’ts in light mode](docs/screenshots/demo/light/guide.webp)](docs/screenshots/demo/light/guide.webp) | [![Do’s & Don’ts in dark mode](docs/screenshots/demo/dark/guide.webp)](docs/screenshots/demo/dark/guide.webp) |
-
-### Simulated workflows and mobile
-
-**New backup verified and restore rehearsed in demo**
-
-[![New backup verified and restore rehearsed in demo](docs/screenshots/demo/flow/01-backup-rehearsed.webp)](docs/screenshots/demo/flow/01-backup-rehearsed.webp)
-
-**Synthetic destination preflight checks passed**
-
-[![Synthetic destination preflight checks passed](docs/screenshots/demo/flow/02-host-preflight.webp)](docs/screenshots/demo/flow/02-host-preflight.webp)
-
-**Porkbun fake DNS delta and explicit confirmation**
-
-[![Porkbun fake DNS delta and explicit confirmation](docs/screenshots/demo/flow/03-confirm-cutover.webp)](docs/screenshots/demo/flow/03-confirm-cutover.webp)
-
-**Simulated cutover only; no DNS changed**
-
-[![Simulated cutover only; no DNS changed](docs/screenshots/demo/flow/04-cutover-complete.webp)](docs/screenshots/demo/flow/04-cutover-complete.webp)
-
-**Selective update recorded after verified backup**
-
-[![Selective update recorded after verified backup](docs/screenshots/demo/flow/05-safe-update.webp)](docs/screenshots/demo/flow/05-safe-update.webp)
-
-**Demo audit trail for backup, preflight, cutover, upgrade**
-
-[![Demo audit trail for backup, preflight, cutover, upgrade](docs/screenshots/demo/flow/06-activity-after-actions.webp)](docs/screenshots/demo/flow/06-activity-after-actions.webp)
-
-**Mobile baseline with native navigation pill**
-
-[![Mobile baseline with native navigation pill](docs/screenshots/demo/mobile/01-overview.webp)](docs/screenshots/demo/mobile/01-overview.webp)
-
-**Native bottom-sheet menu**
-
-[![Native bottom-sheet menu](docs/screenshots/demo/mobile/02-open-navigation.webp)](docs/screenshots/demo/mobile/02-open-navigation.webp)
-
-**Mobile navigation to the simulated migration workflow**
-
-[![Mobile navigation to the simulated migration workflow](docs/screenshots/demo/mobile/03-move.webp)](docs/screenshots/demo/mobile/03-move.webp)
 
 ## Run the dev preview
 
