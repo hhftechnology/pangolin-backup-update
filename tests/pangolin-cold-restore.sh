@@ -26,6 +26,12 @@ cleanup() {
   if (( rc != 0 )); then
     printf 'Cold restore did not pass; phase: %s\n' "$phase" >&2
     docker inspect --format '{{.Name}} {{.State.Status}} exit={{.State.ExitCode}}' "$name-app" "$name-edge" 2>/dev/null || true
+    # Never emit raw logs: the first clean boot can print a setup token.
+    for service in "$name-app" "$name-edge"; do
+      markers=$(docker logs --tail 100 "$service" 2>&1 | grep -Eo \
+        'EACCES|EPERM|ENOENT|EADDRINUSE|ECONNREFUSED|SQLITE_[A-Z_]+|MODULE_NOT_FOUND|Cannot find module|Invalid configuration file|Permission denied|Read-only file system|[Uu]nknown field|Failed to start|Failed to fetch|command not found|/app/([a-zA-Z0-9_.-]+/){0,5}[a-zA-Z0-9_.-]+' | sort -u || true)
+      printf '%s startup markers: %s\n' "$service" "${markers:-none}" >&2
+    done
   fi
   docker rm -f "$name-edge" "$name-app" >/dev/null 2>&1 || true
   docker network rm "$name-before" "$name-after" >/dev/null 2>&1 || true
@@ -124,6 +130,7 @@ login() {
 
 phase=source
 start_stack "$source" "$name-before"
+phase=bootstrap
 setup_complete false
 admin=backup-fixture@fixture.test
 printf 'Aa1!%s' "$(openssl rand -hex 24)" > "$lab/password"
