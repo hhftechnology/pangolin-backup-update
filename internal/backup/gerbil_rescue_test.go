@@ -30,7 +30,7 @@ func TestRelayRecoveryRequiresMatchingWireGuardIdentity(t *testing.T) {
 }
 func TestOptionalRelayStaysOnInternalNetworkAndDoesNotPublishPorts(t *testing.T) {
 	relay := RescueRelay{Hostname: "relay.fixture.test"}
-	raw, err := httpsRescueCompose("pangolin.fixture.test", "1000:1000", &relay)
+	raw, err := httpsRescueCompose("pangolin.fixture.test", "1000:1000", HTTPSRescueProfile{Relay: &relay})
 	if err != nil {
 		t.Fatal(err)
 	}

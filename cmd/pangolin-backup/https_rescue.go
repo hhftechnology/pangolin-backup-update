@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -27,11 +28,12 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 	secretFile := f.String("server-secret-file", "", "private file containing the original Pangolin server secret")
 	identity := f.String("identity-file", "", "private recovery identity file")
 	digest := f.String("expected-sha256", "", "independently recorded ciphertext SHA-256")
-	var dest, account string
+	var dest, account, newtFile string
 	var allowDocker bool
 	if boot {
 		f.BoolVar(&allowDocker, "isolated-local-docker", false, "permit boot on a disposable local Docker host")
 		f.StringVar(&account, "account-sha256", "", "independently recorded preexisting account ID SHA-256")
+		f.StringVar(&newtFile, "newt-fixture-file", "", "private JSON with the existing isolated Newt ID and secret")
 	} else {
 		f.StringVar(&dest, "destination", "", "new project directory in a private parent")
 	}
@@ -75,7 +77,16 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 				return errors.New("could not read the trusted rehearsal CA file")
 			}
 		}
-		report, err := rescueboot.RunHTTPS(ctx, reader, profile, ca, key, *digest, account)
+		var newt *rescueboot.NewtFixtureCredential
+		if newtFile != "" {
+			var credential rescueboot.NewtFixtureCredential
+			raw, err := readBounded(newtFile, true, 512)
+			if err != nil || jsonv2.Unmarshal(raw, &credential, jsonv2.RejectUnknownMembers(true)) != nil {
+				return errors.New("expected a private, bounded Newt fixture file with id and secret")
+			}
+			newt = &credential
+		}
+		report, err := rescueboot.RunHTTPS(ctx, reader, profile, ca, key, *digest, account, newt)
 		if err != nil {
 			return err
 		}

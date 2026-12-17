@@ -31,12 +31,13 @@ var rescueServerSecret = regexp.MustCompile(`^[A-Za-z0-9_+/=-]{16,256}$`)
 var rescueHostnameLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 type HTTPSRescueProfile struct {
-	Origin       string
-	BaseDomain   string
-	LeafSHA256   string
-	ServerSecret string
-	Roots        *x509.CertPool
-	Relay        *RescueRelay
+	Origin        string
+	BaseDomain    string
+	LeafSHA256    string
+	ServerSecret  string
+	Roots         *x509.CertPool
+	Relay         *RescueRelay
+	FixtureMarker string
 }
 
 // PrepareHTTPSRescue builds only an isolated rehearsal project. It never uses
@@ -125,6 +126,10 @@ func validateHTTPSRescueProfile(profile HTTPSRescueProfile) (string, error) {
 		if _, err := decodeWireGuardKey(profile.Relay.PublicKey); err != nil {
 			return "", errors.New("relay rehearsal requires the original relay public key")
 		}
+	}
+	if profile.FixtureMarker != "" && (!rescueMarkerPattern.MatchString(profile.FixtureMarker) ||
+		profile.Relay == nil || profile.Roots == nil || origin.Port() != "8443") {
+		return "", errors.New("the Newt marker rehearsal requires the isolated :8443 HTTPS profile, trusted CA, and original relay")
 	}
 	return origin.Hostname(), nil
 }
@@ -234,6 +239,9 @@ server:
 flags:
   require_email_verification: false
 `, relayHost, profile.Origin, profile.BaseDomain, profile.ServerSecret, profile.Origin)
+	if profile.FixtureMarker != "" {
+		pangolin += "  allow_raw_resources: true\n"
+	}
 	apiRule := fmt.Sprintf("Host(\x60%s\x60) && PathPrefix(\x60/api/v1\x60)", hostname)
 	uiRule := fmt.Sprintf("Host(\x60%s\x60)", hostname)
 	edge := fmt.Sprintf(`http:
@@ -262,7 +270,7 @@ tls:
     - certFile: "/rehearsal/tls/server.pem"
       keyFile: "/rehearsal/tls/server.key"
 `, apiRule, uiRule)
-	layout, err := httpsRescueCompose(hostname, fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid()), profile.Relay)
+	layout, err := httpsRescueCompose(hostname, fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid()), profile)
 	if err != nil {
 		return err
 	}
@@ -291,7 +299,7 @@ func writeRescueFile(name string, body []byte) error {
 	return errors.Join(err, f.Sync(), f.Close())
 }
 
-func httpsRescueCompose(hostname, uid string, relay *RescueRelay) ([]byte, error) {
+func httpsRescueCompose(hostname, uid string, profile HTTPSRescueProfile) ([]byte, error) {
 	service := func(image, mount string, aliases []string) map[string]any {
 		return map[string]any{
 			"image": image, "pull_policy": "never", "user": uid,
@@ -305,17 +313,18 @@ func httpsRescueCompose(hostname, uid string, relay *RescueRelay) ([]byte, error
 	edge := service(TraefikRescueImage, "./edge:/rehearsal:ro", []string{hostname})
 	edge["command"] = []string{"--entrypoints.secure.address=:8443", "--providers.file.filename=/rehearsal/dynamic.yml"}
 	services := map[string]any{"pangolin": app, "traefik": edge}
-	if relay != nil {
+	if profile.Relay != nil {
 		app["healthcheck"] = map[string]any{
 			"test":     []string{"CMD", "curl", "-qfsS", "--max-time", "2", "--noproxy", "*", "http://127.0.0.1:3000/api/v1/"},
 			"interval": "1s", "timeout": "3s", "retries": 30,
 		}
-		services["gerbil"] = gerbilRescueService(*relay)
+		services["gerbil"] = gerbilRescueService(*profile.Relay)
 	}
-	spec := map[string]any{
-		"services": services,
-		"networks": map[string]any{"rehearsal": map[string]bool{"internal": true}},
+	networks := map[string]any{"rehearsal": map[string]bool{"internal": true}}
+	if profile.FixtureMarker != "" {
+		addNewtFixture(services, networks, uid, profile.Origin, profile.FixtureMarker)
 	}
+	spec := map[string]any{"services": services, "networks": networks}
 	data, err := json.MarshalIndent(spec, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("encode generated rehearsal project: %w", err)

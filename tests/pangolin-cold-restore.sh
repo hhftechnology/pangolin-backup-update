@@ -554,9 +554,9 @@ printf '%s\n' 'Gerbil obtained its WireGuard configuration from restored Pangoli
 # real Pangolin Traefik configuration provider and the actual WireGuard peer.
 phase=isolated-origin
 docker pull --quiet "$newt" >/dev/null
-docker network create --internal "$name-origin" >/dev/null
+docker network create --internal --subnet 172.30.238.0/28 "$name-origin" >/dev/null
 marker="pabu-tunnel-$(openssl rand -hex 16)"
-docker run -d --pull=never --name "$name-origin" --network "$name-origin" \
+docker run -d --pull=never --name "$name-origin" --network "$name-origin" --ip 172.30.238.4 \
   --user "$uid_gid" --cap-drop ALL --security-opt no-new-privileges \
   -e "PABU_MARKER=$marker" --entrypoint node "$pangolin" -e \
   'require("http").createServer((req,res)=>{ if (req.url === "/pabu") res.end(process.env.PABU_MARKER); else { res.statusCode=404; res.end(); } }).listen(18080,"0.0.0.0")' >/dev/null
@@ -736,3 +736,19 @@ test "$changed" = true
 test "$(docker exec "$name-app" curl -qfsS --noproxy '*' --max-time 5 --cacert /fixture-ca.pem \
   --connect-to "$host:8443:crowdsec-guard:8443" "$origin/pabu")" = "$marker"
 printf '%s\n' 'Recovered CrowdSec enforced the archived deny on the trusted HTTPS Newt route, admitted unlisted traffic and applied a fresh decision without blocking an unlisted client.'
+
+phase=operator-newt-tunnel-rehearsal
+# Free the fixture's fixed marker subnet before testing the product-generated
+# sandbox. The recovered stack itself is never used as the marker target.
+docker stop "$name-newt" "$name-origin" >/dev/null
+docker rm "$name-newt" "$name-origin" >/dev/null
+docker network rm "$name-origin" >/dev/null
+jq -ce '.data | {id:.newtId, secret:.secret}' "$lab/site.json" > "$lab/private-newt.json"
+"$binary" rehearse-https-rescue --isolated-local-docker --source-version 1.28.3 \
+  --archive "$lab/tunnel.age" --identity-file "$lab/recovery" --server-secret-file "$lab/server-secret" \
+  --expected-sha256 "$expected_tunnel" --origin "$origin" --base-domain fixture.test \
+  --leaf-sha256 "$leaf_sha" --ca-file "$lab/ca.pem" --account-sha256 "$expected_account" \
+  --relay-hostname "$relay" --relay-public-key "$relay_public_key" --newt-fixture-file "$lab/private-newt.json" |
+  jq -e --arg archive "$expected_tunnel" '.archiveSha256 == $archive and .setupComplete and .relayVerified and .tunnelVerified and (.canCutOver|not)' >/dev/null
+test -z "$(docker ps -aq --filter 'label=com.docker.compose.project' --filter 'name=pabu-https-')"
+printf '%s\n' 'Operator rehearsal verified the exact isolated marker through the existing Newt identity; direct access and the stopped-Newt path failed.'

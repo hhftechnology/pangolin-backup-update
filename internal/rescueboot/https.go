@@ -29,13 +29,14 @@ type HTTPSReport struct {
 	SetupComplete  bool   `json:"setupComplete"`
 	AccountPresent bool   `json:"accountPresent"`
 	RelayVerified  bool   `json:"relayVerified,omitempty"`
+	TunnelVerified bool   `json:"tunnelVerified,omitempty"`
 	CanCutOver     bool   `json:"canCutOver"`
 }
 
 // RunHTTPS regenerates the pinned private profile in-process. It never runs
 // an operator-supplied Compose file or publishes a host port. Account evidence
 // comes from the verified database, not from a login or a browser session.
-func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescueProfile, ca []byte, identity, digest, account string) (_ HTTPSReport, resultErr error) {
+func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescueProfile, ca []byte, identity, digest, account string, newt *NewtFixtureCredential) (_ HTTPSReport, resultErr error) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() == 0 {
 		return HTTPSReport{}, errors.New("HTTPS rescue boot requires a non-root Linux amd64 operator on a disposable local Docker host")
 	}
@@ -43,6 +44,13 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 		return HTTPSReport{}, errors.New("trusted archive and account ID SHA-256 values are required")
 	}
 	profile.Roots = nil
+	profile.FixtureMarker = ""
+	if newt != nil {
+		if profile.Relay == nil || len(ca) == 0 || !newt.valid() {
+			return HTTPSReport{}, errors.New("the Newt rehearsal requires the original relay, trusted CA and a valid private fixture credential")
+		}
+		profile.FixtureMarker = strings.ToLower(rand.Text())
+	}
 	if len(ca) != 0 {
 		profile.Roots = x509.NewCertPool()
 		if len(ca) > 64<<10 || !profile.Roots.AppendCertsFromPEM(ca) {
@@ -124,6 +132,11 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 			return HTTPSReport{}, err
 		}
 	}
+	if newt != nil {
+		if err := rehearseNewt(ctx, compose, *newt, ca, profile.FixtureMarker); err != nil {
+			return HTTPSReport{}, err
+		}
+	}
 	if _, err := compose(ctx, 20*time.Second, nil, "stop", "--timeout", "6"); err != nil {
 		return HTTPSReport{}, errors.New("could not stop the isolated HTTPS project for its database check")
 	}
@@ -131,7 +144,7 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 		return HTTPSReport{}, err
 	}
 	return HTTPSReport{
-		ArchiveSHA256: digest, LeafSHA256: profile.LeafSHA256, Origin: profile.Origin, SetupComplete: true, AccountPresent: true, RelayVerified: profile.Relay != nil,
+		ArchiveSHA256: digest, LeafSHA256: profile.LeafSHA256, Origin: profile.Origin, SetupComplete: true, AccountPresent: true, RelayVerified: profile.Relay != nil, TunnelVerified: newt != nil,
 	}, nil
 }
 

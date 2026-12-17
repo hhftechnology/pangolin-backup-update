@@ -113,3 +113,19 @@ anything. The launcher transfers the key into Gerbil’s private in-memory files
 The boot command checks the live relay's matching WireGuard identity and
 listener in addition to HTTPS readiness. It still does not start or reconnect
 a Newt peer, prove tunnel routing, or restore CrowdSec.
+
+The optional `--newt-fixture-file` adds a narrow, offline tunnel proof to
+`rehearse-https-rescue`. Use a private mode-0600 JSON file with the existing
+isolated site's `id` and `secret`; it never registers a new site or contacts
+a real origin. This fixture needs the unchanged HTTPS origin on port 8443,
+the independently trusted CA, and the verified relay above. The archived
+configuration must already contain a raw TCP route from port 18081 to Newt's
+private target 172.30.238.4:18080. The fixed private subnet
+172.30.238.0/28 must be free on the disposable Docker engine.
+
+The launcher starts a synthetic HTTP origin on that private address,
+creates a fresh marker, and confirms it is not directly reachable from
+Pangolin before staging the Newt credential in container memory. The
+rehearsal passes only if the archived route relays the exact marker and fails
+again after Newt stops. It does not connect to the real backend, verify other
+routes, or restore CrowdSec.
