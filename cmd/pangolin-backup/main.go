@@ -118,10 +118,15 @@ func run(ctx context.Context) (result error) {
 			result = errors.Join(result, errors.New("could not close SQLite state"))
 		}
 	}()
+	schedule, err := controller.NewBackupSchedule(env("PABU_BACKUP_DAILY_UTC", ""))
+	if err != nil {
+		return err
+	}
 	handler, err := controller.WithSettings(root.FS(), controller.Overview{
 		Version: version, Project: project, BackupDirectory: directory,
 		ProjectLocked: projectLocked, BackupDirectoryLocked: backupDirectoryLocked,
 	}, token, origin, db, controller.InventoryOptions{
+		BackupSchedule: schedule,
 		StageArchive: controller.StageArchiveOptions{
 			ID: env("PABU_ARCHIVE_STAGE_ID", ""), StageDirectory: env("PABU_ARCHIVE_STAGE_DIRECTORY", ""),
 			SQLiteSourceDirectory: env("PABU_ARCHIVE_SQLITE_SOURCE_DIRECTORY", ""),
@@ -148,6 +153,18 @@ func run(ctx context.Context) (result error) {
 	listener, err := net.ListenTCP("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
+	}
+	if schedule != nil {
+		scheduleCtx, cancelSchedule := context.WithCancel(ctx)
+		scheduleDone := make(chan struct{})
+		go func() {
+			defer close(scheduleDone)
+			schedule.Run(scheduleCtx)
+		}()
+		defer func() {
+			cancelSchedule()
+			<-scheduleDone
+		}()
 	}
 	slog.Info("controller listening", "address", listener.Addr().String(), "origin_configured", origin != "", "version", version)
 	exit := make(chan error, 1)

@@ -70,6 +70,20 @@ See [runtime and recovery verification](docs/runtime-status.md) for what runs, w
 
 Use the [tailnet-only Tailscale Serve setup and phone recovery checklist](docs/phone-recovery.md). A separate management host keeps the controller reachable even when Pangolin is down. No public controller port is needed.
 
+## Optional daily backups
+
+The scheduler is off by default. For an enrolled Pangolin SQLite capture or
+prepared recovery bundle, set `PABU_BACKUP_DAILY_UTC=02:15` in the controller
+environment and restart it. Use one controller per state database and vault.
+This is a UTC time, not the browser’s time zone. A controller starting within
+ten minutes of the scheduled time can take that day’s backup; missed windows
+are not backfilled. Scheduled archives appear in Backups and use the
+`scheduled-pangolin-YYYYMMDD.age` name. Keep the persistent state database;
+an interrupted or failed attempt is not automatically retried. “Sealed” means
+the encrypted file was written, not that a restore was tested. Archives are
+never pruned automatically; monitor vault space and manage retention separately.
+In bundle mode the enrolled prepared files must be kept current by the operator.
+
 ## Secure transfer tools (dev)
 
 See the [staged archive, independent recovery, and read-only SSH preflight guide](docs/secure-transfer.md). The tools require an already-consistent snapshot and a separately enrolled helper. They do not yet stop services, migrate a live VPS, or write DNS.

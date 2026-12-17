@@ -32,6 +32,7 @@ type stagedArchiveEndpoints struct {
 	config   StageArchiveOptions
 	settings *settingsEndpoints
 	db       stageArchiveStore
+	slot     chan struct{}
 }
 
 type stageArchiveResponse struct {
@@ -45,11 +46,11 @@ type stageArchiveResponse struct {
 
 func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts StageArchiveOptions) (*stagedArchiveEndpoints, error) {
 	archiveDB, _ := db.(stageArchiveStore)
-	e := &stagedArchiveEndpoints{settings: settings, db: archiveDB}
+	e := &stagedArchiveEndpoints{settings: settings, db: archiveDB, slot: make(chan struct{}, 1)}
 	if opts == (StageArchiveOptions{}) {
 		return e, nil
 	}
-	if !state.ValidStageID(opts.ID) || !validArchiveDirectories(opts) ||
+	if !state.ValidStageID(opts.ID) || state.IsScheduledArchiveID(opts.ID) || !validArchiveDirectories(opts) ||
 		backup.ValidateRecipient(opts.Recipient) != nil || settings.origin == "" {
 		return nil, errors.New("staged archive requires a stage ID, disjoint private stage and vault, a public hybrid age recipient, and the configured controller origin; SQLite capture also requires an independent, canonical Linux source directory; a prepared stack stage must be separate and requires SQLite capture")
 	}
@@ -158,6 +159,13 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 		problem(w, http.StatusServiceUnavailable, "The approved source, stage, or vault is no longer available")
 		return
 	}
+	select {
+	case e.slot <- struct{}{}:
+		defer func() { <-e.slot }()
+	default:
+		problem(w, http.StatusConflict, "Another archive is being captured")
+		return
+	}
 	if err := e.db.ReserveStageArchive(r.Context(), e.config.ID, time.Now()); err != nil {
 		if errors.Is(err, state.ErrStageArchiveExists) {
 			problem(w, http.StatusConflict, "This stage already has an attempt. Check its recorded result and the vault before trying another stage")
@@ -170,7 +178,7 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 	// not cancel it or encourage a duplicate. A stopped process still leaves
 	// the reservation unconfirmed.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
-	digest, err := e.publish(ctx)
+	digest, err := e.publish(ctx, e.config.ID)
 	cancel()
 	if err != nil {
 		digest = ""
@@ -187,7 +195,7 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 	e.respond(w, cleanup)
 }
 
-func (e *stagedArchiveEndpoints) publish(ctx context.Context) (_ string, resultErr error) {
+func (e *stagedArchiveEndpoints) publish(ctx context.Context, id string) (_ string, resultErr error) {
 	limits := backup.Limits{MaxBytes: maxStagedArchiveBytes, MaxFiles: 1000}
 	stage := e.config.StageDirectory
 	if e.config.SQLiteSourceDirectory != "" {
@@ -206,6 +214,6 @@ func (e *stagedArchiveEndpoints) publish(ctx context.Context) (_ string, resultE
 			return "", err
 		}
 	}
-	return backup.PublishEncryptedWithDigest(ctx, stage, filepath.Join(e.config.VaultDirectory, e.config.ID+".age"),
+	return backup.PublishEncryptedWithDigest(ctx, stage, filepath.Join(e.config.VaultDirectory, id+".age"),
 		limits, e.config.Recipient)
 }

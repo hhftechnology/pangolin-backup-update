@@ -31,6 +31,7 @@ let browser
 let origin
 let updateMode = 'fresh'
 let updatePayload
+let scheduleMode = 'off'
 let overviewMode = 'ok'
 let unblock
 
@@ -67,6 +68,15 @@ before(async () => {
           : updateMode === 'error' ? { state: 'error' }
             : { state: updateMode, report: { latest: '2.0.0', tag: 'v2.0.0', status: 'update_available' }, checkedAt: '2026-12-17T00:00:00Z' }
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result))
+      return
+    }
+    if (req.url === '/api/v1/backup-schedule') {
+      if (scheduleMode === 'unavailable') { res.writeHead(503).end(); return }
+      const status = scheduleMode === 'off' ? { enabled: false } : {
+        enabled: true, atUtc: '02:15', nextUtc: '2026-12-18T02:15:00Z',
+        latest: { stageId: 'scheduled-pangolin-20261217', status: scheduleMode, startedAt: '2026-12-17T02:15:00Z' },
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(status))
       return
     }
     if (req.url === '/api/v1/overview') {
@@ -553,4 +563,22 @@ test('Pangolin release checker uses operator input and distinguishes fresh, stal
   await check()
   await see('Could not reach the controller to check for updates.')
   assert.equal(await page.$eval('main', el => el.innerText.includes('Matches latest stable')), false)
+}))
+
+test('Backups shows schedule off, sealed, unconfirmed and unavailable without offering a write', () => withPage(async page => {
+  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+  await page.click('[aria-label="Main navigation"] a[href="#backups"]')
+  const see = text => page.waitForFunction(value => document.querySelector('section[aria-labelledby="backup-schedule-heading"]')?.innerText.includes(value), {}, text)
+  const refresh = () => page.locator('::-p-aria([name="Refresh schedule"][role="button"])').click()
+  await see('Off')
+  scheduleMode = 'sealed'
+  await refresh()
+  await see('Daily at 02:15 UTC')
+  await see('Sealed, not restore-tested')
+  scheduleMode = 'reserved'
+  await refresh()
+  await see('Not confirmed')
+  scheduleMode = 'unavailable'
+  await refresh()
+  await see('Could not read the backup schedule')
 }))

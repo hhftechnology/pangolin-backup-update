@@ -21,6 +21,7 @@ import { Settings } from './Settings'
 import { Activity } from './Activity'
 import { readOverview, type ControllerOverview } from './controller'
 
+const BackupSchedule = lazy(() => import('./BackupSchedule').then(module => ({ default: module.BackupSchedule })))
 const HostsDns = lazy(() => import('./HostsDns').then(module => ({ default: module.HostsDns })))
 
 const Rehearsal = lazy(() => import('./Rehearsal').then(module => ({ default: module.Rehearsal })))
@@ -259,7 +260,7 @@ function App() {
             <div className="motion-safe:animate-fade-in"><HostsDns section={hash === '#hosts/vps' ? 'vps' : hash === '#hosts/domains' ? 'domains' : undefined} /></div>
           </Suspense>}
           {route.hash === '#backups' && <Suspense fallback={<Text role="status">Loading backups…</Text>}>
-            <StagedBackup />
+            <div className="flex flex-col gap-4"><StagedBackup /><BackupSchedule /></div>
           </Suspense>}
           {route.hash === '#rehearsal' && <Suspense fallback={<Text role="status">Loading rehearsal…</Text>}>
             <Rehearsal />
