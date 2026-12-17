@@ -4,19 +4,19 @@ import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
 import { Link } from './yads/components/Link'
+import { Input } from './yads/components/Input/Input'
 import { Heading, Text } from './yads/components/Text'
 import { focusRing } from './yads/lib/focus'
-import { InventoryError, readInventory, readRehearsal, saveRehearsal, type Inventory, type RehearsalDraft } from './hosts-dns-api'
+import { InventoryError, literalAddress, observationRecent, observeDNS, readInventory, readRehearsal, saveRehearsal, type DNSObservation, type Inventory, type RehearsalDraft } from './hosts-dns-api'
 
 const blockerText: Readonly<Record<string, string>> = {
   source_and_destination_preflight_required: 'Verify both SSH identities and the destination’s capacity and port ownership.',
   authoritative_dns_required: 'Verify live DNS delegation and the current records before planning a change.',
   verified_restore_required: 'Restore and verify the application, certificates, routes, Newt and enabled protection in an isolated lab.',
   cutover_not_available: 'This draft cannot execute a cutover.',
-  destination_address_family_missing: 'The destination has no saved address for at least one selected record family.',
   record_already_points_to_candidate: 'At least one selected record already points to the candidate address.',
-  manual_dns_record: 'At least one selected record requires manual DNS review.',
-  sibling_address_record_not_selected: 'A selected hostname has another address family outside this draft.',
+  manual_dns_record: 'Porkbun and other providers are check-only. An operator must apply any DNS changes there manually.',
+  sibling_address_record_not_selected: 'An AAAA record stays unchanged. IPv6 clients may still reach the old host; review it before cutover.',
 }
 const controlClass = 'min-h-10 w-full min-w-0 rounded-input border border-input-border bg-input-background px-2 ' + focusRing.join(' ')
 
@@ -27,6 +27,17 @@ export function Rehearsal() {
   const [source, setSource] = useState(0)
   const [destination, setDestination] = useState(0)
   const [ids, setIds] = useState<number[]>([])
+  const [ipv4, setIPv4] = useState('')
+  const [checking, setChecking] = useState<number>()
+  const [checkError, setCheckError] = useState('')
+  const [observations, setObservations] = useState<Record<number, DNSObservation>>({})
+  const [now, setNow] = useState(Date.now)
+  const hasObservations = Object.keys(observations).length > 0
+  useEffect(() => {
+    if (!hasObservations) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [hasObservations])
   const [busy, setBusy] = useState(false)
   const [conflict, setConflict] = useState(false)
   const [problem, setProblem] = useState('')
@@ -41,7 +52,8 @@ export function Rehearsal() {
       setDraft(prior)
       setSource(next.hosts.find(h => h.id === prior?.selection.sourceId && h.role !== 'destination')?.id ?? 0)
       setDestination(next.hosts.find(h => h.id === prior?.selection.destinationId && h.role !== 'source')?.id ?? 0)
-      setIds(next.domains.filter(d => d.hostId === prior?.selection.sourceId && prior.selection.domainIds.includes(d.id)).map(d => d.id))
+      setIPv4(prior?.selection.destinationIpv4 ?? '')
+      setIds(next.domains.filter(d => d.recordType === 'A' && d.hostId === prior?.selection.sourceId && prior.selection.domainIds.includes(d.id)).map(d => d.id))
     }, () => { if (!controller.signal.aborted) setLoadError(true) })
     return () => controller.abort()
   }, [generation])
@@ -51,6 +63,8 @@ export function Rehearsal() {
     setInventory(undefined)
     setConflict(false)
     setProblem('')
+    setCheckError('')
+    setObservations({})
     setGeneration(value => value + 1)
   }
 
@@ -58,16 +72,52 @@ export function Rehearsal() {
   const sourceOptions = inventory?.hosts.filter(h => h.role !== 'destination') ?? []
   const destinationOptions = inventory?.hosts.filter(h => h.role !== 'source' && h.id !== source &&
     h.ip !== selectedSource?.ip && h.hostKeyFingerprint !== selectedSource?.hostKeyFingerprint) ?? []
-  const records = inventory?.domains.filter(d => d.hostId === source) ?? []
+  const records = inventory?.domains.filter(d => d.hostId === source && d.recordType === 'A') ?? []
+  const targetValid = literalAddress(ipv4.trim()) && !ipv4.includes(':')
+  const showDNSEvidence = (id: number) => {
+    const evidence = observations[id]
+    if (!evidence) return null
+    if (!observationRecent(evidence.observedAt, now)) return <Text color="subtle">DNS check not current. Run it again for a current result.</Text>
+    const message = evidence.status === 'match' ? 'Current source IPv4 observed' :
+      evidence.status === 'multiple' ? 'Multiple addresses returned' :
+      evidence.status === 'not_found' ? 'No A answer returned' : 'A answer differs from the expected source IPv4'
+    return <Text color="subtle">{message} · {new Date(evidence.observedAt).toLocaleTimeString()}</Text>
+  }
+
+  async function checkDNS(id: number) {
+    if (!draft || draft.stale || checking !== undefined || busy) return
+    setChecking(id)
+    setCheckError('')
+    setObservations(previous => { const next = { ...previous }; delete next[id]; return next })
+    try {
+      const before = await readRehearsal(AbortSignal.timeout(8000))
+      if (!before || before.stale || before.revision !== draft.revision) {
+        throw new Error('The draft changed. Reload it before checking DNS.')
+      }
+      const evidence = await observeDNS(id)
+      const after = await readRehearsal(AbortSignal.timeout(8000))
+      if (!after || after.stale || after.revision !== draft.revision) {
+        throw new Error('The draft changed during this check. Reload it before relying on a result.')
+      }
+      setNow(Date.now())
+      setObservations(previous => ({ ...previous, [id]: evidence }))
+    } catch (err) {
+      setCheckError(err instanceof Error ? err.message : 'Could not complete the optional DNS check.')
+    } finally {
+      setChecking(undefined)
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy || conflict || !selectedSource || !destinationOptions.some(h => h.id === destination) || ids.length === 0) return
+    if (busy || checking !== undefined || conflict || !targetValid || !selectedSource || !destinationOptions.some(h => h.id === destination) || ids.length === 0) return
     setBusy(true)
     setProblem('')
     try {
-      const saved = await saveRehearsal({ expectedRevision: draft?.revision ?? 0, sourceId: source, destinationId: destination, domainIds: ids })
+      const saved = await saveRehearsal({ expectedRevision: draft?.revision ?? 0, sourceId: source, destinationId: destination, domainIds: ids, destinationIpv4: ipv4.trim() })
       setDraft(saved)
+      setObservations({})
+      setCheckError('')
       requestAnimationFrame(() => result.current?.focus())
     } catch (err) {
       if (err instanceof InventoryError && err.status === 409) setConflict(true)
@@ -81,7 +131,8 @@ export function Rehearsal() {
   return <div className="flex max-w-240 flex-col gap-4">
     <Card padding={4} className="gap-2 sm:p-6">
       <Heading level={2} size="xl">Plan a VPS rehearsal</Heading>
-      <Text color="subtle">Choose the exact machines and DNS records to review. Saving a draft never contacts a VPS or changes DNS.</Text>
+      <Text color="subtle">This release can only replace the IPv4 target of an existing A record. Default Pangolin URLs and hostnames stay unchanged; domain migration is not available.</Text>
+      <Text color="subtle">Saving a draft never contacts a VPS or changes DNS.</Text>
       <div><Link href="#hosts">Manage hosts and domains</Link></div>
     </Card>
     {loadError ? <Card className="gap-3">
@@ -95,7 +146,7 @@ export function Rehearsal() {
             <label className="flex min-w-0 flex-col gap-1">
               <Text render={<span />} weight="semibold">Source VPS</Text>
               <select className={controlClass} value={source} disabled={busy} onChange={event => {
-                setSource(Number(event.target.value)); setDestination(0); setIds([])
+                setSource(Number(event.target.value)); setDestination(0); setIPv4(''); setIds([])
               }}>
                 <option value={0}>Choose source…</option>
                 {sourceOptions.map(h => <option key={h.id} value={h.id}>{h.name} · {h.ip}</option>)}
@@ -104,15 +155,21 @@ export function Rehearsal() {
             <label className="flex min-w-0 flex-col gap-1">
               <Text render={<span />} weight="semibold">Destination VPS</Text>
               <select className={controlClass} value={destinationOptions.some(h => h.id === destination) ? destination : 0}
-                disabled={busy || !source} onChange={event => setDestination(Number(event.target.value))}>
+                disabled={busy || !source} onChange={event => { setDestination(Number(event.target.value)); setIPv4('') }}>
                 <option value={0}>Choose destination…</option>
                 {destinationOptions.map(h => <option key={h.id} value={h.id}>{h.name} · {h.ip}</option>)}
               </select>
             </label>
           </div>
+          <label className="flex min-w-0 flex-col gap-1">
+            <Text render={<span />} weight="semibold">Destination public IPv4</Text>
+            <Input value={ipv4} maxLength={15} inputMode="decimal" spellCheck={false} autoComplete="off" disabled={busy}
+              onChange={event => setIPv4(event.target.value)} />
+            <Text render={<span />} color="subtle">Enter the public address that serves Pangolin, not its SSH or Tailnet address.</Text>
+          </label>
           <fieldset className="min-w-0" disabled={busy}>
-            <legend><Text render={<span />} weight="semibold">Source DNS records</Text></legend>
-            {!records.length ? <Text color="subtle">{source ? 'No DNS records are mapped to this source.' : 'Choose a source to see its DNS records.'}</Text> :
+            <legend><Text render={<span />} weight="semibold">Existing A records</Text></legend>
+            {!records.length ? <Text color="subtle">{source ? 'No A records are mapped to this source.' : 'Choose a source to see its existing A records.'}</Text> :
               <ul className="grid gap-2 pt-2 sm:grid-cols-2">
                 {records.map(d => <li key={d.id} className="min-w-0">
                   <label className="flex min-h-10 items-start gap-2 rounded-input border border-input-border p-2">
@@ -125,7 +182,7 @@ export function Rehearsal() {
           </fieldset>
           {problem && <Banner type="danger" title={problem} />}
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={busy || conflict || !source || !destinationOptions.some(h => h.id === destination) || !ids.length}>
+            <Button type="submit" disabled={busy || checking !== undefined || !targetValid || conflict || !source || !destinationOptions.some(h => h.id === destination) || !ids.length}>
               {busy ? 'Saving…' : 'Save rehearsal draft'}
             </Button>
             {conflict && <Button type="button" appearance="secondary" onClick={reload}>Reload draft</Button>}
@@ -139,10 +196,18 @@ export function Rehearsal() {
         </div>
         {draft.stale && <Banner type="warning" title="Inventory changed after this draft was saved">Review the current selections and save a new revision before relying on it.</Banner>}
         <Text className="wrap-anywhere">{draft.source.name} → {draft.destination.name} · Revision {draft.revision}</Text>
+        <Text color="subtle">Optional DNS check: observe the current public A answer. This does not change any record or prove cutover readiness.</Text>
+        {checkError && <Banner type="warning" title={checkError} />}
         <ul className="flex flex-col gap-2">
-          {draft.records.map(d => <li key={d.id} className="wrap-anywhere">
-            <Text weight="semibold">{d.name} · {d.recordType}</Text>
-            <Text color="subtle">{d.sourceIp} → {d.destinationIp ?? 'No candidate address'} · {d.provider}</Text>
+          {draft.records.map(d => <li key={d.id} className="flex flex-wrap items-start justify-between gap-2 wrap-anywhere">
+            <div className="min-w-0">
+              <Text weight="semibold">{d.name} · {d.recordType}</Text>
+              <Text color="subtle">{d.sourceIp} → {d.recordType === 'A' && !draft.stale ? d.destinationIp ?? 'No change' : 'Unchanged'} · {d.provider}</Text>
+              {showDNSEvidence(d.id)}
+            </div>
+            {d.recordType === 'A' && !draft.stale && <Button type="button" appearance="secondary"
+              aria-label={'Check A record for ' + d.name} disabled={checking !== undefined || busy}
+              onClick={() => { void checkDNS(d.id) }}>{checking === d.id ? 'Checking…' : 'Check A record'}</Button>}
           </li>)}
         </ul>
         <Heading level={4} size="base">Still required before a cutover</Heading>

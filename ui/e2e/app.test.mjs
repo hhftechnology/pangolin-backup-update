@@ -105,11 +105,11 @@ before(async () => {
         if (!row) { respond(404, { error: 'missing profile' }); return }
         observationRequests.push({ resource, id, observation })
         if (resource === 'hosts') {
-          respond(200, { version: 1, project: 'pangolin-lab', freeBytes: 2147483648, ports: [{ protocol: 'udp', port: 51820, busy: true }] })
+          respond(200, { version: 1, observedAt: new Date().toISOString(), project: 'pangolin-lab', freeBytes: 2147483648, ports: [{ protocol: 'udp', port: 51820, busy: true }] })
         } else if (observation === 'provider-check') {
-          respond(200, { status: 'match', proxied: true, providerWarning: false })
+          respond(200, { status: 'match', proxied: true, providerWarning: false, observedAt: new Date().toISOString() })
         } else {
-          respond(200, { status: row.recordType === 'AAAA' ? 'not_found' : 'different', expectedIp: row.expectedIp, answers: row.recordType === 'AAAA' ? [] : ['203.0.113.222'] })
+          respond(200, { status: row.recordType === 'AAAA' ? 'not_found' : 'different', expectedIp: row.expectedIp, observedAt: new Date().toISOString(), answers: row.recordType === 'AAAA' ? [] : ['203.0.113.222'] })
         }
         return
       }
@@ -404,6 +404,14 @@ test('real inventory UI reviews VPS and DNS records before writes, then runs onl
   await mainText(page, 'Proxy on')
   await mainText(page, 'DNS answer differs from the expected address')
   assert.equal(observationRequests[2].observation, 'provider-check')
+  // Saving inventory invalidates previous checks, so collect a fresh host observation.
+  await inventoryButton(page, 'Run SSH preflight for Gateway lab')
+  await mainText(page, 'SSH observed')
+  await page.evaluate(() => { const previous = Date.now; Date.now = () => previous() + 301000 })
+  await mainText(page, 'DNS check not current')
+  await mainText(page, 'Provider check not current')
+  await mainText(page, 'SSH check not current')
+
 
   await inventoryButton(page, 'Add domain')
   await inventoryField(page, 'Exact domain', 'gateway.example.test')

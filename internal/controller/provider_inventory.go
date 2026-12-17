@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/dnsprovider"
 	"github.com/hhftechnology/pangolin-backup-update/internal/provideraccess"
@@ -63,5 +64,8 @@ func (e *inventoryEndpoints) checkProvider(w http.ResponseWriter, r *http.Reques
 		problem(w, http.StatusConflict, "This domain changed during the check. Review it and check again.")
 		return
 	}
-	respondJSON(w, http.StatusOK, result)
+	respondJSON(w, http.StatusOK, struct {
+		dnsprovider.Observation
+		ObservedAt time.Time `json:"observedAt"`
+	}{Observation: result, ObservedAt: time.Now().UTC()})
 }

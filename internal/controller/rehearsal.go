@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"net/http"
+	"net/netip"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
@@ -12,6 +13,7 @@ type rehearsalPayload struct {
 	SourceID         int64   `json:"sourceId"`
 	DestinationID    int64   `json:"destinationId"`
 	DomainIDs        []int64 `json:"domainIds"`
+	DestinationIPv4  string  `json:"destinationIpv4"`
 }
 
 type rehearsalResponse struct {
@@ -47,14 +49,21 @@ func (e *inventoryEndpoints) saveRehearsal(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	ip, err := netip.ParseAddr(body.DestinationIPv4)
+	if err != nil || !ip.Is4() || !publicAddress(ip) {
+		problem(w, http.StatusBadRequest, "Enter the destination’s public IPv4 address separately from its SSH address")
+		return
+	}
 	draft, err := e.db.SaveRehearsal(r.Context(), *body.ExpectedRevision, state.RehearsalSelection{
-		SourceID: body.SourceID, DestinationID: body.DestinationID, DomainIDs: body.DomainIDs,
+		SourceID: body.SourceID, DestinationID: body.DestinationID, DomainIDs: body.DomainIDs, DestinationIPv4: ip.String(),
 	})
 	switch {
 	case err == nil:
 		respondJSON(w, http.StatusOK, rehearsalResponse{Draft: &draft})
 	case errors.Is(err, state.ErrRehearsalRevision):
 		problem(w, http.StatusConflict, "Another tab changed the draft. Reload before saving again")
+	case errors.Is(err, state.ErrRehearsalRecordType):
+		problem(w, http.StatusUnprocessableEntity, "This release changes only the IPv4 target of existing A records; Pangolin URLs and AAAA records stay unchanged")
 	case errors.Is(err, state.ErrRehearsalSelection):
 		problem(w, http.StatusUnprocessableEntity, "Choose different source and destination machines and only records assigned to the source")
 	case errors.Is(err, state.ErrInventoryMissing):

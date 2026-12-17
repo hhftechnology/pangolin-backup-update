@@ -9,7 +9,7 @@ import { Input } from './yads/components/Input/Input'
 import { Skeleton } from './yads/components/Skeleton'
 import { Heading, Text } from './yads/components/Text'
 import {
-  InventoryError, exactDomain, literalAddress, observeDNS, observeHost, observeProvider, readInventory, removeInventory, storeDomain, storeHost,
+  InventoryError, exactDomain, literalAddress, observationRecent, observeDNS, observeHost, observeProvider, readInventory, removeInventory, storeDomain, storeHost,
   type DNSObservation, type Domain, type DomainValues, type Host, type HostPreflight, type HostRole, type HostValues, type Inventory, type Provider, type ProviderObservation, type RecordType,
 } from './hosts-dns-api'
 
@@ -210,6 +210,13 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
   const [dnsResults, setDNSResults] = useState<Record<number, DNSObservation>>({})
   const [hostResults, setHostResults] = useState<Record<number, HostPreflight>>({})
   const [providerResults, setProviderResults] = useState<Record<number, ProviderObservation>>({})
+  const [now, setNow] = useState(Date.now)
+  const hasObservations = Object.keys(dnsResults).length + Object.keys(hostResults).length + Object.keys(providerResults).length > 0
+  useEffect(() => {
+    if (!hasObservations) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [hasObservations])
   const [checking, setChecking] = useState<{ resource: 'hosts' | 'domains' | 'provider'; id: number }>()
   const [notice, setNotice] = useState<{ type: 'success' | 'danger'; text: string }>()
   const inFlight = useRef(false)
@@ -294,14 +301,17 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
     try {
       if (resource === 'hosts') {
         const result = await observeHost(id)
+        setNow(Date.now())
         setHostResults(previous => ({ ...previous, [id]: result }))
         setNotice({ type: 'success', text: 'SSH preflight observation recorded for this visit.' })
       } else if (resource === 'provider') {
         const result = await observeProvider(id)
+        setNow(Date.now())
         setProviderResults(previous => ({ ...previous, [id]: result }))
         setNotice({ type: 'success', text: 'Provider API observation recorded for this visit.' })
       } else {
         const result = await observeDNS(id)
+        setNow(Date.now())
         setDNSResults(previous => ({ ...previous, [id]: result }))
         setNotice({ type: 'success', text: 'Controller DNS observation recorded for this visit.' })
       }
@@ -349,7 +359,7 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
             return <li key={host.id}><Card padding={4}>
               <div className="flex flex-wrap items-center gap-2">
                 <Heading level={4} size="base" className="wrap-anywhere">{host.name}</Heading>
-                <Badge>{roleLabel(host.role)}</Badge><Badge>{!enrolled ? 'Not enrolled' : preflight ? 'SSH observed' : 'SSH not checked'}</Badge>
+                <Badge>{roleLabel(host.role)}</Badge><Badge>{!enrolled ? 'Not enrolled' : preflight ? observationRecent(preflight.observedAt, now) ? 'SSH observed' : 'SSH check not current' : 'SSH not checked'}</Badge>
               </div>
               <Text color="subtle" className="wrap-anywhere">{host.sshUser}@{host.ip.includes(':') ? '[' + host.ip + ']' : host.ip}:{host.sshPort}</Text>
               <Text className="wrap-anywhere" size="sm">Host fingerprint: {host.hostKeyFingerprint}</Text>
@@ -357,7 +367,7 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
                 <Heading level={5} size="base">Host preflight observations</Heading>
                 <Text>Compose project: {preflight.project} · Free space: {Math.floor(preflight.freeBytes / 1048576).toLocaleString()} MiB</Text>
                 <ul className="list-disc ps-5">{preflight.ports.map(port => <li key={port.protocol + ':' + port.port}>{port.protocol.toUpperCase()} {port.port}: {port.busy ? 'Busy on host' : 'Not observed in use'}</li>)}</ul>
-                <Text size="sm" color="subtle">A local bind observation does not prove that the port is reachable from outside.</Text>
+                <Text size="sm" color="subtle">Checked {new Date(preflight.observedAt).toLocaleTimeString()}. A local bind observation does not prove that the port is reachable from outside.</Text>
               </Card>}
               {linked > 0 && <Text size="sm" color="subtle">Move or remove the {linked === 1 ? 'linked domain' : 'linked domains'} before removing this VPS.</Text>}
               <div className="flex flex-wrap gap-2">
@@ -381,18 +391,18 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
           const providerResult = providerResults[domain.id]
           const name = domain.name + ' ' + domain.recordType
           return <li key={domain.id}><Card padding={4}>
-            <div className="flex flex-wrap items-center gap-2"><Heading level={4} size="base" className="wrap-anywhere">{domain.name}</Heading><Badge>{domain.recordType}</Badge><Badge>{providerLabel(domain.provider)}</Badge><Badge>{observed?.status === 'match' ? 'Expected answer observed' : observed ? 'Needs review' : 'DNS not checked'}</Badge></div>
+            <div className="flex flex-wrap items-center gap-2"><Heading level={4} size="base" className="wrap-anywhere">{domain.name}</Heading><Badge>{domain.recordType}</Badge><Badge>{providerLabel(domain.provider)}</Badge><Badge>{observed ? !observationRecent(observed.observedAt, now) ? 'DNS check not current' : observed.status === 'match' ? 'Expected answer observed' : 'Needs review' : 'DNS not checked'}</Badge></div>
             <Text color="subtle" className="wrap-anywhere">Linked VPS: {data.hosts.find(host => host.id === domain.hostId)?.name ?? 'Unavailable'} · Expected public IP: {domain.expectedIp}</Text>
             {observed && <Card emphasis="subtle">
               <Heading level={5} size="base">{observed.status === 'match' ? 'Expected address returned' :
                 observed.status === 'multiple' ? 'Multiple DNS answers returned' : observed.status === 'not_found' ? 'No DNS answer observed' : 'DNS answer differs from the expected address'}</Heading>
               <Text className="wrap-anywhere">Controller observed: {observed.answers.length ? observed.answers.join(', ') : 'No address'}. Expected: {observed.expectedIp}.</Text>
-              <Text size="sm" color="subtle">This is the controller’s DNS view, not provider API verification or proof of a safe cutover. Cloudflare proxying can return edge IPs rather than the origin.</Text>
+              <Text size="sm" color="subtle">Checked {new Date(observed.observedAt).toLocaleTimeString()}. This is the controller’s DNS view, not provider API verification or proof of a safe cutover. Cloudflare proxying can return edge IPs rather than the origin.</Text>
             </Card>}
             {providerResult && <Card emphasis="subtle">
               <Heading level={5} size="base">{providerLabel(domain.provider)} API observation</Heading>
               <div className="flex flex-wrap items-center gap-2">
-                <Badge>{providerResult.status === 'match' && !providerResult.providerWarning ? 'Expected record observed' : 'Needs review'}</Badge>
+                <Badge>{!observationRecent(providerResult.observedAt, now) ? 'Provider check not current' : providerResult.status === 'match' && !providerResult.providerWarning ? 'Expected record observed' : 'Needs review'}</Badge>
                 {providerResult.proxied && <Badge>Proxy on</Badge>}
               </div>
               <Text>{providerResult.status === 'match' ? 'The provider API returned the configured record.' :
@@ -400,7 +410,7 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
                 providerResult.status === 'not_found' ? 'The record was not found by the provider API.' :
                 'The provider API returned a different record.'}</Text>
               {providerResult.providerWarning && <Text>Review the provider response in its dashboard before planning a cutover.</Text>}
-              <Text size="sm" color="subtle">Provider data is separate from public or authoritative DNS. It does not prove origin reachability or cutover readiness.</Text>
+              <Text size="sm" color="subtle">Checked {new Date(providerResult.observedAt).toLocaleTimeString()}. Provider data is separate from public or authoritative DNS. It does not prove origin reachability or cutover readiness.</Text>
             </Card>}
             <div className="flex flex-wrap gap-2">
               <Button type="button" appearance="secondary" disabled={locked} aria-label={'Edit ' + name} onClick={event => open(event, { kind: 'domain', record: domain })}>Edit</Button>

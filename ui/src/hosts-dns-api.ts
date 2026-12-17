@@ -13,13 +13,22 @@ export type HostValues = {
 export type RecordType = 'A' | 'AAAA'
 export type DomainValues = { name: string; provider: Provider; zoneId: string; hostId: number; recordType: RecordType; expectedIp: string }
 type ObservationStatus = 'match' | 'different' | 'multiple' | 'not_found'
-export type DNSObservation = { status: ObservationStatus; expectedIp: string; answers: string[] }
-export type ProviderObservation = { status: ObservationStatus; proxied: boolean; providerWarning: boolean }
+export type DNSObservation = { status: ObservationStatus; expectedIp: string; answers: string[]; observedAt: string }
+export type ProviderObservation = { status: ObservationStatus; proxied: boolean; providerWarning: boolean; observedAt: string }
+
+export function observationRecent(stamp: string, now: number): boolean {
+  const age = now - Date.parse(stamp)
+  return age >= -5000 && age < 5 * 60 * 1000
+}
+
+function timestamp(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value))
+}
 
 function observationStatus(value: unknown): value is ObservationStatus {
   return value === 'match' || value === 'different' || value === 'multiple' || value === 'not_found'
 }
-export type HostPreflight = { version: 1; project: string; freeBytes: number; ports: { protocol: 'tcp' | 'udp'; port: number; busy: boolean }[] }
+export type HostPreflight = { version: 1; project: string; freeBytes: number; observedAt: string; ports: { protocol: 'tcp' | 'udp'; port: number; busy: boolean }[] }
 export type Host = HostValues & { id: number }
 export type Domain = DomainValues & { id: number }
 export type Inventory = { hosts: Host[]; domains: Domain[]; credentialRefs: string[] }
@@ -111,41 +120,41 @@ export async function observeDNS(id: number): Promise<DNSObservation> {
   const response = await api('domains', 'POST', id, undefined, undefined, 'check')
   const data: unknown = await response.json()
   if (!record(data) || !observationStatus(data.status) ||
-      typeof data.expectedIp !== 'string' || !Array.isArray(data.answers) ||
+      typeof data.expectedIp !== 'string' || !timestamp(data.observedAt) || !Array.isArray(data.answers) ||
       !data.answers.every((answer: unknown) => typeof answer === 'string')) {
     throw new Error('Invalid controller DNS observation')
   }
-  return { status: data.status, expectedIp: data.expectedIp, answers: data.answers }
+  return { status: data.status, expectedIp: data.expectedIp, answers: data.answers, observedAt: data.observedAt }
 }
 export async function observeHost(id: number): Promise<HostPreflight> {
   const response = await api('hosts', 'POST', id, undefined, undefined, 'preflight')
   const data: unknown = await response.json()
-  if (!record(data) || data.version !== 1 || typeof data.project !== 'string' ||
+  if (!record(data) || data.version !== 1 || typeof data.project !== 'string' || !timestamp(data.observedAt) ||
       typeof data.freeBytes !== 'number' || !Number.isSafeInteger(data.freeBytes) || data.freeBytes < 0 ||
       !Array.isArray(data.ports) || !data.ports.every((port: unknown) => record(port) &&
         (port.protocol === 'tcp' || port.protocol === 'udp') && positiveId(port.port) && port.port <= 65535 && typeof port.busy === 'boolean')) {
     throw new Error('Invalid host preflight result')
   }
-  return { version: 1, project: data.project, freeBytes: data.freeBytes, ports: data.ports }
+  return { version: 1, project: data.project, freeBytes: data.freeBytes, observedAt: data.observedAt, ports: data.ports }
 }
 
 export async function observeProvider(id: number): Promise<ProviderObservation> {
   const response = await api('domains', 'POST', id, undefined, undefined, 'provider-check')
   const data: unknown = await response.json()
-  if (!record(data) || !observationStatus(data.status) ||
+  if (!record(data) || !observationStatus(data.status) || !timestamp(data.observedAt) ||
       (data.proxied !== undefined && typeof data.proxied !== 'boolean') ||
       (data.providerWarning !== undefined && typeof data.providerWarning !== 'boolean')) {
     throw new Error('Invalid provider record observation')
   }
-  return { status: data.status, proxied: data.proxied === true, providerWarning: data.providerWarning === true }
+  return { status: data.status, proxied: data.proxied === true, providerWarning: data.providerWarning === true, observedAt: data.observedAt }
 }
 
 type RehearsalPeer = { id: number; name: string; ip: string }
 type RehearsalRecord = { id: number; name: string; recordType: RecordType; provider: Provider; sourceIp: string; destinationIp?: string }
-export type RehearsalSelection = { expectedRevision: number; sourceId: number; destinationId: number; domainIds: number[] }
+export type RehearsalSelection = { expectedRevision: number; sourceId: number; destinationId: number; domainIds: number[]; destinationIpv4: string }
 export type RehearsalDraft = {
   revision: number; savedAt: string; stale: boolean; source: RehearsalPeer; destination: RehearsalPeer
-  selection: Omit<RehearsalSelection, 'expectedRevision'>; records: RehearsalRecord[]; blockers: string[]
+  selection: Omit<RehearsalSelection, 'expectedRevision' | 'destinationIpv4'> & { destinationIpv4?: string }; records: RehearsalRecord[]; blockers: string[]
 }
 
 function rehearsalPeer(v: unknown): v is RehearsalPeer {
@@ -163,6 +172,7 @@ function isRehearsalDraft(v: unknown): v is RehearsalDraft {
   return record(v) && positiveId(v.revision) && typeof v.savedAt === 'string' && typeof v.stale === 'boolean' &&
     rehearsalPeer(v.source) && rehearsalPeer(v.destination) &&
     record(v.selection) && positiveId(v.selection.sourceId) && positiveId(v.selection.destinationId) &&
+    (v.selection.destinationIpv4 === undefined || typeof v.selection.destinationIpv4 === 'string') &&
     Array.isArray(v.selection.domainIds) && v.selection.domainIds.length <= 256 && v.selection.domainIds.every(positiveId) &&
     Array.isArray(v.records) && v.records.length <= 256 && v.records.every(rehearsalRecord) &&
     Array.isArray(v.blockers) && v.blockers.length <= 16 && v.blockers.every((b: unknown) => typeof b === 'string')

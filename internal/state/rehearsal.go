@@ -23,14 +23,16 @@ const rehearsalSchema = `
 `
 
 var (
-	ErrRehearsalSelection = errors.New("select distinct source and destination hosts and their domain records")
-	ErrRehearsalRevision  = errors.New("the rehearsal draft changed; reload it before saving")
+	ErrRehearsalSelection  = errors.New("select distinct source and destination hosts and their domain records")
+	ErrRehearsalRecordType = errors.New("only existing A records can be selected for rehearsal")
+	ErrRehearsalRevision   = errors.New("the rehearsal draft changed; reload it before saving")
 )
 
 type RehearsalSelection struct {
-	SourceID      int64   `json:"sourceId"`
-	DestinationID int64   `json:"destinationId"`
-	DomainIDs     []int64 `json:"domainIds"`
+	SourceID        int64   `json:"sourceId"`
+	DestinationID   int64   `json:"destinationId"`
+	DomainIDs       []int64 `json:"domainIds"`
+	DestinationIPv4 string  `json:"destinationIpv4,omitempty"`
 }
 
 type RehearsalPeer struct {
@@ -92,9 +94,9 @@ func rehearsalSnapshot(ctx context.Context, tx *sql.Tx, selection RehearsalSelec
 	if err != nil {
 		return RehearsalSnapshot{}, empty, err
 	}
-	destIP, err := netip.ParseAddr(dst.IP)
-	if err != nil || destIP.Is4In6() || destIP.Zone() != "" {
-		return RehearsalSnapshot{}, empty, ErrIntegrity
+	destIP, err := netip.ParseAddr(selection.DestinationIPv4)
+	if err != nil || !destIP.Is4() || !destIP.IsGlobalUnicast() || destIP.IsPrivate() {
+		return RehearsalSnapshot{}, empty, ErrRehearsalSelection
 	}
 	selection.DomainIDs = slices.Clone(selection.DomainIDs)
 	slices.Sort(selection.DomainIDs)
@@ -104,7 +106,7 @@ func rehearsalSnapshot(ctx context.Context, tx *sql.Tx, selection RehearsalSelec
 		Blockers:    []string{"source_and_destination_preflight_required", "authoritative_dns_required", "verified_restore_required", "cutover_not_available"},
 	}
 	names := make(map[string]bool, len(selected))
-	missingFamily, sameAddress, manualProvider := false, false, false
+	sameAddress, manualProvider := false, false
 	for _, d := range domains {
 		if !selected[d.ID] {
 			continue
@@ -112,24 +114,21 @@ func rehearsalSnapshot(ctx context.Context, tx *sql.Tx, selection RehearsalSelec
 		if d.HostID != src.ID {
 			return RehearsalSnapshot{}, empty, ErrRehearsalSelection
 		}
+		if d.RecordType != "A" {
+			return RehearsalSnapshot{}, empty, ErrRehearsalRecordType
+		}
 		names[d.Name] = true
 		item := RehearsalRecord{ID: d.ID, Name: d.Name, RecordType: d.RecordType, Provider: d.Provider, SourceIP: d.ExpectedIP}
-		switch {
-		case (d.RecordType == "A") != destIP.Is4():
-			missingFamily = true
-		case d.ExpectedIP == destIP.String():
+		if d.ExpectedIP == destIP.String() {
 			sameAddress = true
-		default:
+		} else {
 			item.DestinationIP = destIP.String()
 		}
-		manualProvider = manualProvider || d.Provider == "manual"
+		manualProvider = manualProvider || d.Provider != "cloudflare"
 		view.Records = append(view.Records, item)
 	}
 	if len(view.Records) != len(selected) {
 		return RehearsalSnapshot{}, empty, ErrInventoryMissing
-	}
-	if missingFamily {
-		view.Blockers = append(view.Blockers, "destination_address_family_missing")
 	}
 	if sameAddress {
 		view.Blockers = append(view.Blockers, "record_already_points_to_candidate")
@@ -221,7 +220,7 @@ func (s *Store) Rehearsal(ctx context.Context) (result *RehearsalDraft, resultEr
 	switch {
 	case err == nil:
 		draft.Stale = !slices.Equal(inventoryIdentity, current[:])
-	case errors.Is(err, ErrInventoryMissing), errors.Is(err, ErrRehearsalSelection):
+	case errors.Is(err, ErrInventoryMissing), errors.Is(err, ErrRehearsalSelection), errors.Is(err, ErrRehearsalRecordType):
 		draft.Stale = true
 	default:
 		return nil, err

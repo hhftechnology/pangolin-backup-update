@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hhftechnology/pangolin-backup-update/internal/dnsobserve"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
 )
 
@@ -167,7 +168,10 @@ func (e *inventoryEndpoints) checkHost(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusConflict, "The enrolled helper reports a different Compose project")
 		return
 	}
-	respondJSON(w, http.StatusOK, report)
+	respondJSON(w, http.StatusOK, struct {
+		hostssh.Report
+		ObservedAt time.Time `json:"observedAt"`
+	}{Report: report, ObservedAt: time.Now().UTC()})
 }
 
 // The operator must keep the mounted secrets directory immutable by the
@@ -257,5 +261,8 @@ func (e *inventoryEndpoints) checkDomain(w http.ResponseWriter, r *http.Request)
 		problem(w, http.StatusConflict, "Domain settings changed during the check; run it again")
 		return
 	}
-	respondJSON(w, http.StatusOK, result)
+	respondJSON(w, http.StatusOK, struct {
+		dnsobserve.Observation
+		ObservedAt time.Time `json:"observedAt"`
+	}{Observation: result, ObservedAt: time.Now().UTC()})
 }
