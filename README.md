@@ -57,6 +57,10 @@ Open **http://127.0.0.1:8088/** and enter username `operator` and the value stor
 
 Settings saved through the UI and the last 500 settings activity events are stored in SQLite. An environment variable overrides the saved setting and locks its control. The app uses one SQLite driver, `modernc.org/sqlite`, so both target architectures build without CGO. The database does not contain the operator credential. Keep the Docker volume private.
 
+## Secure transfer tools (dev)
+
+See the [encrypted archive and read-only SSH preflight guide](docs/secure-transfer.md). The tools require an already-consistent snapshot and a separately enrolled helper. They do not yet stop services, migrate a live VPS, or write DNS.
+
 ## Do’s and don’ts
 
 - Test a restore away from the active host before trusting a backup.

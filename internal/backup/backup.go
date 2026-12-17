@@ -1,5 +1,5 @@
 // Package backup serializes an already-consistent, private staging tree.
-// It does not snapshot a live database, encrypt, or authenticate backups.
+// It does not snapshot live databases or authenticate backup provenance.
 package backup
 
 import (
@@ -253,7 +253,7 @@ func Restore(src io.Reader, destination string, limits Limits) (_ Manifest, err 
 	if err := requireAbsent(destination); err != nil {
 		return Manifest{}, err
 	}
-	if err := os.Rename(stage, destination); err != nil {
+	if err := publishRestore(stage, destination); err != nil {
 		return Manifest{}, fmt.Errorf("publish verified staging tree: %w", err)
 	}
 	published = true

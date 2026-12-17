@@ -120,7 +120,11 @@ func run(ctx context.Context) (result error) {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx); err != nil {
+	start := func() error { return run(ctx) }
+	if len(os.Args) > 1 {
+		start = func() error { return command(ctx, os.Args[1:], os.Stdout) }
+	}
+	if err := start(); err != nil {
 		slog.Error("cannot run Pangolin Backup", "error", err)
 		os.Exit(1)
 	}

@@ -52,6 +52,7 @@ jobs:
           set -euo pipefail
           for architecture in amd64 arm64; do
             CGO_ENABLED=0 GOOS=linux GOARCH="$architecture" go build -trimpath -o "$RUNNER_TEMP/pabu-$architecture" ./cmd/pangolin-backup
+            CGO_ENABLED=0 GOOS=linux GOARCH="$architecture" go build -trimpath -o "$RUNNER_TEMP/pabu-host-$architecture" ./cmd/pabu-host
           done
       - name: UI build and dependency scan
         working-directory: ui
@@ -73,22 +74,35 @@ jobs:
           fixture=$(mktemp -d)
           name="pabu-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           volume="$name-state"
-          trap 'docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm "$volume" >/dev/null 2>&1 || true; rm -rf -- "$fixture"' EXIT
+          cleanup() {
+            status=$?
+            if [ "$status" != 0 ]; then
+              docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$name" 2>/dev/null || true
+              docker logs --tail 30 "$name" 2>&1 || true
+            fi
+            docker rm -f "$name" >/dev/null 2>&1 || true
+            docker volume rm "$volume" >/dev/null 2>&1 || true
+            rm -rf -- "$fixture"
+          }
+          trap cleanup EXIT
           openssl rand -hex 32 > "$fixture/operator_token"
           chmod 644 "$fixture/operator_token"
           docker build -t "$image" .
-          docker run -d --name "$name" --read-only --cap-drop ALL --security-opt=no-new-privileges \
-            --mount "type=bind,src=$fixture/operator_token,dst=/run/secrets/operator_token,readonly" \
-            --mount "type=volume,src=$volume,dst=/data" \
-            -p 127.0.0.1::8080 "$image"
-          origin="http://$(docker port "$name" 8080/tcp)"
-          anonymous=
-          for attempt in $(seq 1 40); do
-            anonymous=$(curl -q -s -o /dev/null -w '%{http_code}' --max-time 2 "$origin/" || true)
-            if [ "$anonymous" = 401 ]; then break; fi
-            sleep .25
-          done
-          test "$anonymous" = 401
+          start_controller() {
+            docker run -d --name "$name" --read-only --cap-drop ALL --security-opt=no-new-privileges \
+              --mount "type=bind,src=$fixture/operator_token,dst=/run/secrets/operator_token,readonly" \
+              --mount "type=volume,src=$volume,dst=/data" \
+              -p 127.0.0.1::8080 "$image"
+            origin="http://$(docker port "$name" 8080/tcp)"
+            for attempt in $(seq 1 40); do
+              anonymous=$(curl -q -s -o /dev/null -w '%{http_code}' --max-time 2 "$origin/" || true)
+              if [ "$anonymous" = 401 ]; then return 0; fi
+              if [ "$(docker inspect --format '{{.State.Running}}' "$name")" != true ]; then break; fi
+              sleep .25
+            done
+            return 1
+          }
+          start_controller
           credentials="operator:$(cat "$fixture/operator_token")"
           curl -qfsS --max-time 5 -u "$credentials" "$origin/" | grep -q '<title>'
           curl -qfsS --max-time 5 -u "$credentials" "$origin/api/v1/overview" |
@@ -96,8 +110,10 @@ jobs:
           export PABU_TEST_ORIGIN="$origin" PABU_TEST_OPERATOR_FILE="$fixture/operator_token"
           export CHROME_EXECUTABLE="$(command -v google-chrome)"
           node ui/e2e/controller-smoke.mjs
-          docker restart "$name" >/dev/null
-          curl -qfsS --retry 5 --retry-connrefused --max-time 5 -u "$credentials" "$origin/api/v1/overview" |
+          docker stop "$name" >/dev/null
+          docker rm "$name" >/dev/null
+          start_controller
+          curl -qfsS --max-time 5 -u "$credentials" "$origin/api/v1/overview" |
             jq -e '.project == "pangolin-e2e"'
           curl -qfsS --max-time 5 -u "$credentials" "$origin/api/v1/activity" |
             jq -e '.entries | length == 1'
