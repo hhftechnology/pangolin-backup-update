@@ -9,6 +9,7 @@ pangolin='docker.io/fosrl/pangolin:1.28.3@sha256:4c584321065bf8b3be177a30592f91e
 traefik='docker.io/library/traefik:3.8.2@sha256:941d9c397e4e3a22376d0c7d188c441375f42ff6314330a67ab9ea5a21c32968'
 gerbil='docker.io/fosrl/gerbil:1.6.1@sha256:03f61662b13d711e2c5f54238deaafe898a718d72dcec38cf0041ad4b932d9d2'
 newt='docker.io/fosrl/newt:1.22.2@sha256:811c1b8c383f344b60e9a264bcc4b087496de9b4a56637e7fc78e3b43c587f34'
+crowdsec='docker.io/crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42'
 docker info --format '{{.OSType}}' | grep -qx linux
 test "$(id -u)" != 0
 binary=${1:?usage: bash tests/pangolin-cold-restore.sh /absolute/path/to/pangolin-backup}
@@ -29,16 +30,17 @@ cleanup() {
   if (( rc != 0 )); then
     printf 'Cold restore did not pass; phase: %s\n' "$phase" >&2
     docker inspect --format '{{.Name}} {{.State.Status}} exit={{.State.ExitCode}}' \
-      "$name-app" "$name-edge" "$name-gerbil" "$name-newt" "$name-origin" "$name-tunnel-edge" 2>/dev/null || true
+      "$name-app" "$name-edge" "$name-gerbil" "$name-newt" "$name-origin" "$name-tunnel-edge" "$name-crowdsec" 2>/dev/null || true
     # Never emit raw logs: the first clean boot can print a setup token.
-    for service in "$name-app" "$name-edge" "$name-gerbil" "$name-newt" "$name-tunnel-edge"; do
+    for service in "$name-app" "$name-edge" "$name-gerbil" "$name-newt" "$name-tunnel-edge" "$name-crowdsec"; do
       markers=$(docker logs --tail 100 "$service" 2>&1 | grep -Eo \
         'EACCES|EPERM|ENOENT|EADDRINUSE|ECONNREFUSED|SQLITE_[A-Z_]+|MODULE_NOT_FOUND|Cannot find module|Invalid configuration file|[Pp]ermission denied|Read-only file system|[Uu]nknown field|Failed to (read|parse|save) private key|Failed to ensure WireGuard interface|Failed to assign IP address|Failed to start|Failed to fetch|command not found|Operation not permitted|Operation not supported|invalid CIDR|/app/([a-zA-Z0-9_.-]+/){0,5}[a-zA-Z0-9_.-]+' | sort -u || true)
       printf '%s startup markers: %s\n' "$service" "${markers:-none}" >&2
     done
   fi
-  docker rm -f "$name-tunnel-edge" "$name-newt" "$name-origin" "$name-gerbil" "$name-edge" "$name-app" >/dev/null 2>&1 || true
+  docker rm -f "$name-tunnel-edge" "$name-newt" "$name-origin" "$name-gerbil" "$name-edge" "$name-app" "$name-crowdsec" >/dev/null 2>&1 || true
   docker network rm "$name-origin" "$name-before" "$name-after" "$name-final" >/dev/null 2>&1 || true
+  docker volume rm "$name-cs-source-etc" "$name-cs-source-data" "$name-cs-final-etc" "$name-cs-final-data" >/dev/null 2>&1 || true
   rm -rf -- "$lab"
   exit "$rc"
 }
@@ -200,6 +202,38 @@ wait_for_tunnel() {
   done
   return 1
 }
+start_crowdsec() {
+  local network=$1 volumes=$2 attempt
+  docker run -d --pull=never --name "$name-crowdsec" --network "$network" --network-alias crowdsec \
+    --hostname pabu-crowdsec --cap-drop ALL --security-opt no-new-privileges \
+    --mount "type=volume,src=$volumes-etc,dst=/etc/crowdsec" \
+    --mount "type=volume,src=$volumes-data,dst=/var/lib/crowdsec/data" \
+    -e DISABLE_AGENT=true -e DISABLE_ONLINE_API=true -e USE_WAL=false \
+    -e HOME=/tmp "$crowdsec" >/dev/null
+  for ((attempt=0; attempt<25; attempt++)); do
+    if docker exec "$name-crowdsec" cscli lapi status >/dev/null 2>&1; then return 0; fi
+    [[ $(docker inspect --format '{{.State.Running}}' "$name-crowdsec") == true ]] || break
+    sleep 1
+  done
+  return 1
+}
+crowdsec_volume_io() {
+  local volumes=$1
+  shift
+  docker run --rm -i --pull=never --network none --cap-drop ALL --security-opt no-new-privileges \
+    --mount "type=volume,src=$volumes-etc,dst=/snapshot/etc" \
+    --mount "type=volume,src=$volumes-data,dst=/snapshot/data" \
+    --entrypoint /bin/sh "$crowdsec" -ec "$@"
+}
+decision_stream() {
+  printf 'X-Api-Key: %s\n' "$(cat "$lab/crowdsec.key")" |
+    docker exec -i "$name-app" curl -qfsS --noproxy '*' --max-time 5 --header @- \
+      'http://crowdsec:8080/v1/decisions/stream?startup=true'
+}
+has_decision() {
+  local ip=$1
+  decision_stream | jq -e --arg ip "$ip" 'any(.new[]?; .value == $ip and .type == "ban")' >/dev/null
+}
 
 phase=source
 start_stack "$source" "$name-before"
@@ -298,6 +332,15 @@ start_newt "$name-after"
 start_tunnel_edge
 wait_for_tunnel
 
+phase=crowdsec-source
+docker pull --quiet "$crowdsec" >/dev/null
+start_crowdsec "$name-after" "$name-cs-source"
+docker exec "$name-crowdsec" cscli bouncers add pabu-remediator -o raw > "$lab/crowdsec.key"
+test -s "$lab/crowdsec.key"
+old_decision=192.0.2.57
+docker exec "$name-crowdsec" cscli decisions add --ip "$old_decision" --duration 20m >/dev/null
+has_decision "$old_decision"
+
 phase=tunnel-capture
 tunnel_stage=$lab/tunnel-staged
 final=$lab/tunnel-restored
@@ -307,6 +350,17 @@ chmod 600 "$tunnel_stage/gerbil.key"
 test -s "$tunnel_stage/gerbil.key"
 relay_public_key=$(docker exec "$name-gerbil" wg show wg0 public-key)
 test -n "$relay_public_key"
+# This fixture uses a cleanly stopped SQLite engine, not a hot file copy.
+docker stop "$name-crowdsec" >/dev/null
+crowd_files=(etc/config.yaml etc/local_api_credentials.yaml etc/profiles.yaml data/crowdsec.db)
+mkdir "$tunnel_stage/crowdsec"
+crowdsec_volume_io "$name-cs-source" '
+  cd /snapshot
+  [ ! -s data/crowdsec.db-wal ] && [ ! -s data/crowdsec.db-journal ] && [ -s data/crowdsec.db ] || exit 1
+  for item; do [ -f "$item" ] && [ ! -L "$item" ] || exit 1; done
+  tar -cf - "$@"
+' crowdsec "${crowd_files[@]}" | tar --no-same-owner --no-same-permissions -xf - -C "$tunnel_stage/crowdsec"
+docker rm "$name-crowdsec" >/dev/null
 "$binary" archive create --staged "$tunnel_stage" --recipient-file "$lab/recipient" --output "$lab/tunnel.age"
 "$binary" archive verify --archive "$lab/tunnel.age" --identity-file "$lab/recovery"
 
@@ -342,3 +396,17 @@ start_newt "$name-final"
 start_tunnel_edge
 wait_for_tunnel
 printf '%s\n' 'Cold recovery retained the Gerbil key and original Newt site, and restored trusted HTTPS login and the pre-backup tunnel route without re-enrollment.'
+
+phase=crowdsec-cold-restore
+cmp -s "$tunnel_stage/crowdsec/data/crowdsec.db" "$final/crowdsec/data/crowdsec.db"
+tar -C "$final/crowdsec" -cf - "${crowd_files[@]}" |
+  crowdsec_volume_io "$name-cs-final" 'umask 077; tar --no-same-owner -xf - -C /snapshot'
+start_crowdsec "$name-final" "$name-cs-final"
+has_decision "$old_decision"
+bad_status=$(docker exec "$name-app" curl -qsS --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' \
+  -H 'X-Api-Key: unknown-fixture-key' 'http://crowdsec:8080/v1/decisions/stream?startup=true')
+[[ $bad_status == 401 || $bad_status == 403 ]]
+fresh_decision=192.0.2.58
+docker exec "$name-crowdsec" cscli decisions add --ip "$fresh_decision" --duration 20m >/dev/null
+has_decision "$fresh_decision"
+printf '%s\n' 'Recovered CrowdSec accepted its original bouncer key, rejected a wrong key and returned both the restored and a newly added decision. HTTP enforcement is a separate check.'
