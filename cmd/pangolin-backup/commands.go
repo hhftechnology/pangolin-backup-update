@@ -17,11 +17,13 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/controller"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
 	"github.com/hhftechnology/pangolin-backup-update/internal/migration"
+	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
 )
 
 func command(ctx context.Context, args []string, out io.Writer) error {
+	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, or check-upstream"
 	if len(args) == 0 {
-		return errors.New("expected archive, stage-pangolin-sqlite, host-preflight, or verify-staged-https")
+		return errors.New(usage)
 	}
 	switch args[0] {
 	case "archive":
@@ -32,9 +34,24 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 		return hostPreflight(ctx, args[1:], out)
 	case "verify-staged-https":
 		return verifyStagedHTTPS(ctx, args[1:], out)
+	case "check-upstream":
+		return checkUpstream(ctx, args[1:], out, upstream.Check)
 	default:
-		return errors.New("expected archive, stage-pangolin-sqlite, host-preflight, or verify-staged-https")
+		return errors.New(usage)
 	}
+}
+
+func checkUpstream(ctx context.Context, args []string, out io.Writer, check func(context.Context, string) (upstream.Report, error)) error {
+	f := flagsFor("check-upstream")
+	installed := f.String("installed", "", "exact installed Pangolin version")
+	if err := f.Parse(args); err != nil || f.NArg() != 0 || *installed == "" {
+		return errors.New("use check-upstream --installed X.Y.Z")
+	}
+	report, err := check(ctx, *installed)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(report)
 }
 
 func flagsFor(name string) *flag.FlagSet {

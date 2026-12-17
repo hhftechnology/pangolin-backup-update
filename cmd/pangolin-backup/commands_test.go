@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,7 +11,45 @@ import (
 	"testing"
 
 	"filippo.io/age"
+	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
 )
+
+func TestCheckUpstreamCommand(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	for _, args := range [][]string{
+		{"check-upstream"},
+		{"check-upstream", "--installed", "latest"},
+		{"check-upstream", "--installed", "1.28.3", "extra"},
+	} {
+		if err := command(t.Context(), args, &out); err == nil || out.Len() != 0 {
+			t.Fatalf("invalid invocation %v wrote a report or returned success: %v", args, err)
+		}
+	}
+	want := upstream.Report{
+		Installed: "1.28.3", Latest: "1.28.4", Tag: "1.28.4",
+		ReleaseURL: "https://github.com/fosrl/pangolin/releases/tag/1.28.4", Status: upstream.UpdateAvailable,
+	}
+	args := []string{"--installed", "v1.28.3"}
+	if err := checkUpstream(t.Context(), args, &out, func(ctx context.Context, installed string) (upstream.Report, error) {
+		if ctx != t.Context() || installed != "v1.28.3" {
+			t.Fatal("check did not receive the supplied version and caller context")
+		}
+		return want, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var got upstream.Report
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got != want {
+		t.Fatalf("report = %#v, err = %v", got, err)
+	}
+	out.Reset()
+	if err := checkUpstream(t.Context(), args, &out, func(context.Context, string) (upstream.Report, error) {
+		return upstream.Report{}, upstream.ErrRateLimited
+	}); !errors.Is(err, upstream.ErrRateLimited) || out.Len() != 0 {
+		t.Fatalf("failed upstream check wrote a report or lost the error: %v", err)
+	}
+}
 
 func TestEncryptedArchiveCommands(t *testing.T) {
 	dir := t.TempDir()

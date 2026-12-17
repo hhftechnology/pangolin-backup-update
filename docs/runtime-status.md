@@ -13,6 +13,6 @@ A passing test, a command you can run, and a complete deployed workflow are diff
 | Pangolin, Gerbil, Newt and CrowdSec together | Not yet validated as a cold restore | Need a disposable environment with a permitted container runtime and tunnel networking. Component checks and earlier isolated CrowdSec verification are not a fresh end-to-end result. |
 | Phone recovery | Controller UI at phone width verified | Real Chromium interaction and persistence were tested. Recovery from an independent physical phone while the Pangolin gateway is down has not been tested. |
 | Cutover and rollback | Not enabled | The cutover-policy evaluator and provider-change planner have tests but are not a runtime permission to change DNS. No deployed URL or domain migration, record creation/deletion, or AAAA edits are in scope. |
-| Updates | Not wired | The upstream release checker is test-only today. No update execution is available. |
+| Updates | Read-only operator CLI | Run `pangolin-backup check-upstream --installed X.Y.Z` with the exact installed Pangolin tag. It compares against Pangolin's official stable release on GitHub. It does not detect the installed version, check upgrade compatibility, or install anything. |
 
 The supported production entry points are the controller binary and the restricted Linux SSH preflight helper. Run the checks in CI and [the isolated recovery matrix](recovery-acceptance.md); a passing controller image is not evidence that the multi-service recovery is ready.
