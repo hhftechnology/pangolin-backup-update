@@ -32,7 +32,7 @@ func TestBootUsesOnlyDisposableConfigAndNoNetwork(t *testing.T) {
 	if err != nil || !strings.Contains(string(body), "pangolin.boot.invalid") || strings.Contains(string(body), "archived secret") {
 		t.Fatalf("boot did not use its generated config: %v", err)
 	}
-	args := createArgs("disposable-test", config, "1000:1000")
+	args := createArgs("disposable-test", config, "1000:1000", Image)
 	for _, required := range []string{
 		"--network=none", "--pull=never", "--cap-drop=ALL", "--log-driver=none", "--security-opt=no-new-privileges=true",
 		"type=bind,source=" + config + ",target=/app/config", Image, "1000:1000",

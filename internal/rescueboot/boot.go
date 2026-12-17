@@ -23,6 +23,7 @@ import (
 )
 
 const Image = "docker.io/fosrl/pangolin:1.28.3@sha256:4c584321065bf8b3be177a30592f91e28e088c50ea5b2e3649438c463a13edc3"
+const previousImage = "docker.io/fosrl/pangolin:1.28.2@sha256:3f6f057c912f0527c5082e415749e633b3e32f0135233acaa4ab703d6885610f"
 const maxOutput = 16 << 10
 
 var digestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
@@ -36,7 +37,11 @@ type Report struct {
 
 // Run proves standalone Pangolin boot against a disposable copy of the
 // restored database. It never boots restored Compose or other services.
-func Run(ctx context.Context, input io.Reader, identity, archiveDigest, accountDigest string) (_ Report, resultErr error) {
+func Run(ctx context.Context, input io.Reader, identity, archiveDigest, accountDigest string) (Report, error) {
+	return boot(ctx, input, identity, archiveDigest, accountDigest, Image)
+}
+
+func boot(ctx context.Context, input io.Reader, identity, archiveDigest, accountDigest, image string) (_ Report, resultErr error) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() == 0 {
 		return Report{}, errors.New("isolated boot proof requires Linux amd64 and a non-root operator with access to a disposable local Docker engine")
 	}
@@ -73,7 +78,7 @@ func Run(ctx context.Context, input io.Reader, identity, archiveDigest, accountD
 	name := "pabu-boot-" + strings.ToLower(rand.Text())
 	created := false
 	defer func() { resultErr = errors.Join(resultErr, engine.clean(name, created)) }()
-	if _, err := engine.call(ctx, createArgs(name, config, fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid()))...); err != nil {
+	if _, err := engine.call(ctx, createArgs(name, config, fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid()), image)...); err != nil {
 		return Report{}, errors.New("could not create the isolated container from the locally pinned Pangolin image")
 	}
 	created = true
@@ -89,17 +94,17 @@ func Run(ctx context.Context, input io.Reader, identity, archiveDigest, accountD
 	if err := checkAccount(ctx, database, accountDigest); err != nil {
 		return Report{}, err
 	}
-	return Report{ArchiveSHA256: archiveDigest, Image: Image, SetupComplete: true, AccountPresent: true}, nil
+	return Report{ArchiveSHA256: archiveDigest, Image: image, SetupComplete: true, AccountPresent: true}, nil
 }
 
-func createArgs(name, config, uid string) []string {
+func createArgs(name, config, uid, image string) []string {
 	return []string{
 		"create", "--name", name, "--label", "org.hhf.pabu.rescue-owner=" + name,
 		"--pull=never", "--platform=linux/amd64", "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges=true",
 		"--user", uid, "--log-driver=none", "--pids-limit=256", "--memory=1536m",
 		"--tmpfs", "/tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m",
 		"--mount", "type=bind,source=" + config + ",target=/app/config",
-		"--env", "HOME=/tmp", "--env", "NEXT_TELEMETRY_DISABLED=1", Image,
+		"--env", "HOME=/tmp", "--env", "NEXT_TELEMETRY_DISABLED=1", image,
 	}
 }
 

@@ -80,3 +80,25 @@ A mismatch returns an error with no successful preview. It requires a new
 review after container recreation, source-image drift, or a changed target.
 A match applies only to the instant of observation. It does not lock Docker
 state, verify recovery, grant approval, or start an update.
+
+### Rehearse a Pangolin SQLite update on an isolated Docker host
+
+The one supported pair is the pinned community SQLite 1.28.2 → 1.28.3
+images used by the recovery tests. Make both exact images available locally,
+and use a disposable Linux amd64 Docker host as a non-root operator.
+Use the independently recorded ciphertext SHA-256 and the SHA-256 of an
+existing account ID, not values derived from a candidate after it boots.
+
+```sh
+pangolin-backup rehearse-sqlite-update --isolated-local-docker \
+  --source-version 1.28.2 --target-version 1.28.3 \
+  --archive ./pre-upgrade.age --identity-file ./recovery.identity \
+  --expected-sha256 "$BACKUP_SHA256" --account-sha256 "$ACCOUNT_ID_SHA256"
+```
+
+The command boots source, target and rollback from separate copies of the
+same verified SQLite backup. Each temporary container uses generated config
+and no network. It checks application readiness and the existing account
+before and after boot, then removes the isolated container. It does not run
+archived Compose, install or roll back the live stack, prove HTTPS login or
+companion services, or grant approval. A failure returns no successful report.

@@ -148,6 +148,17 @@ login() {
     jq -e '.success and .data == null' >/dev/null
   docker exec "$name-app" grep -qi '^set-cookie:' /tmp/fixture-login-headers
 }
+account_digest() {
+  python3 - "$1" "$admin" <<'PYTHON'
+import hashlib, pathlib, sqlite3, sys
+uri = pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro"
+with sqlite3.connect(uri, uri=True) as db:
+    rows = db.execute('SELECT id FROM "user" WHERE email = ?', (sys.argv[2],)).fetchall()
+if len(rows) != 1 or not rows[0][0]:
+    raise SystemExit("could not independently record the fixture account identity")
+print(hashlib.sha256(rows[0][0].encode()).hexdigest())
+PYTHON
+}
 snapshot_fixture() {
   local directory=$1 stage=$2 image=${3:-$pangolin}
   "$binary" stage-pangolin-sqlite --compose-dir "$directory" --new-stage "$stage"
@@ -341,6 +352,14 @@ phase=update-fixture-checkpoint
 snapshot_fixture "$update_source" "$update_stage" "$pangolin_previous"
 "$binary" archive create --staged "$update_stage" --recipient-file "$lab/recipient" --output "$lab/pre-upgrade.age"
 update_archive_sha=$(sha256sum "$lab/pre-upgrade.age" | cut -d' ' -f1)
+phase=operator-sqlite-update-rehearsal
+"$binary" rehearse-sqlite-update --isolated-local-docker --source-version 1.28.2 --target-version 1.28.3 \
+  --archive "$lab/pre-upgrade.age" --identity-file "$lab/recovery" \
+  --expected-sha256 "$update_archive_sha" --account-sha256 "$(account_digest "$update_source/config/db/db.sqlite")" |
+  jq -e --arg archive "$update_archive_sha" --arg source "$pangolin_previous" --arg target "$pangolin" \
+  '.archiveSha256 == $archive and .sourceImage == $source and .targetImage == $target and .sourceBoot and .targetBoot and .rollbackBoot and (.canApply|not)' >/dev/null
+printf '%s\n' 'Operator command verified source, target and rollback boots against the same encrypted SQLite backup; it did not apply an update.'
+phase=update-fixture-checkpoint
 "$binary" archive prepare-rescue --archive "$lab/pre-upgrade.age" --identity-file "$lab/recovery" \
   --expected-sha256 "$update_archive_sha" --destination "$update_candidate"
 cmp -s "$update_stage/config/db/db.sqlite" "$update_candidate/config/db/db.sqlite"
@@ -438,16 +457,7 @@ setup_complete true
 login
 
 phase=capture
-expected_account=$(python3 - "$source/config/db/db.sqlite" "$admin" <<'PYTHON'
-import hashlib, pathlib, sqlite3, sys
-uri = pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro"
-with sqlite3.connect(uri, uri=True) as db:
-    rows = db.execute('SELECT id FROM "user" WHERE email = ?', (sys.argv[2],)).fetchall()
-if len(rows) != 1 or not rows[0][0]:
-    raise SystemExit("could not independently record the fixture account identity")
-print(hashlib.sha256(rows[0][0].encode()).hexdigest())
-PYTHON
-)
+expected_account=$(account_digest "$source/config/db/db.sqlite")
 snapshot_fixture "$source" "$staged"
 "$binary" archive create --staged "$staged" --recipient-file "$lab/recipient" --output "$lab/fixture.age"
 expected_fixture=$(sha256sum "$lab/fixture.age" | cut -d' ' -f1)
