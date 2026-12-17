@@ -166,7 +166,23 @@ window. The command checks the exact archive fingerprint and signs only after
 all checks and cleanup succeed within the window. This proves the supported
 isolated profile, not production health or a successful user login.
 
-The controller does not yet issue or accept these receipts. Consumers must
-independently issue and consume each challenge once and trust a verifier key
-provisioned separately, not one supplied with the receipt. Receipt generation
-does not authorize a cutover, update, or backup deletion.
+To enable the controller API, set `PABU_ARCHIVE_RECOVERY_VERIFIER` to the
+trusted verifier's raw 32-byte Ed25519 public key as 64 lowercase hexadecimal
+characters. Use an independently generated verifier key; keep its private
+key only on the isolated rehearsal workstation. The controller also needs a
+scoped stack backup and durable state. It is disabled by default.
+
+1. From the authenticated controller origin, POST `{"ciphertextSHA256":"…"}`
+   to `/api/v1/staged-archives/{id}/recovery-challenge` for the selected
+   sealed backup. Save that JSON as the challenge file. Only one outstanding
+   challenge is allowed per controller for its current enrollment and
+   verifier. The challenge expires after 15 minutes.
+2. Run the full isolated rehearsal using that challenge. Submit only the
+   resulting JSON `receipt` object to
+   `POST /api/v1/staged-archives/{id}/recovery-receipt` from the authenticated
+   controller origin. The controller verifies the signature and vault copy,
+   then consumes the exact challenge and records the latest accepted receipt
+   in the same transaction. Re-submission is rejected.
+
+This API is not yet exposed in the browser. Its receipt is not a readiness
+decision and does not authorize a cutover, update, or backup deletion.

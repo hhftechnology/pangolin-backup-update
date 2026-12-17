@@ -1,0 +1,133 @@
+package controller
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/hhftechnology/pangolin-backup-update/internal/rescueproof"
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
+)
+
+type recoveryReceiptStore interface {
+	IssueRecoveryChallenge(context.Context, string, string, rescueproof.Challenge, time.Time) error
+	RecordRecoveryReceipt(context.Context, string, string, rescueproof.Receipt, time.Time) error
+}
+
+type recoveryReceiptVerifier struct {
+	db          recoveryReceiptStore
+	key         ed25519.PublicKey
+	fingerprint string
+}
+
+func configureRecoveryReceiptVerifier(opts StageArchiveOptions, db inventoryStore, scope string) (*recoveryReceiptVerifier, error) {
+	if opts.RecoveryVerifier == "" {
+		return nil, nil
+	}
+	raw, err := hex.DecodeString(opts.RecoveryVerifier)
+	writer, ok := db.(recoveryReceiptStore)
+	if len(raw) != ed25519.PublicKeySize || err != nil || opts.RecoveryVerifier != strings.ToLower(opts.RecoveryVerifier) ||
+		scope == "" || opts.StackStageDirectory == "" || !ok {
+		return nil, errors.New("recovery receipts require a lowercase hexadecimal Ed25519 public key, scoped stack backup, and durable state")
+	}
+	sum := sha256.Sum256(raw)
+	return &recoveryReceiptVerifier{db: writer, key: ed25519.PublicKey(raw), fingerprint: hex.EncodeToString(sum[:])}, nil
+}
+
+func (e *stagedArchiveEndpoints) receiptRequest(w http.ResponseWriter, r *http.Request) bool {
+	switch {
+	case e.verifier == nil:
+		problem(w, http.StatusNotFound, "Recovery receipt verification is not enrolled")
+	case !e.settings.acceptsMutation(r):
+		problem(w, http.StatusForbidden, "Use the configured controller origin")
+	case !state.ValidStageID(r.PathValue("id")):
+		problem(w, http.StatusBadRequest, "Select a recorded sealed backup")
+	default:
+		return true
+	}
+	return false
+}
+
+func (e *stagedArchiveEndpoints) issueRecoveryChallenge(w http.ResponseWriter, r *http.Request) {
+	if !e.receiptRequest(w, r) {
+		return
+	}
+	var input struct {
+		CiphertextSHA256 string `json:"ciphertextSHA256"`
+	}
+	if !decodeInventory(w, r, &input) {
+		return
+	}
+	var nonce [32]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		problem(w, http.StatusServiceUnavailable, "Could not create recovery challenge")
+		return
+	}
+	now := time.Now()
+	challenge := rescueproof.Challenge{
+		Nonce: hex.EncodeToString(nonce[:]), Scope: e.scope, ArchiveSHA256: input.CiphertextSHA256,
+		IssuedAt: now.Unix(), ExpiresAt: now.Add(15 * time.Minute).Unix(),
+	}
+	if !challenge.ValidAt(now) {
+		problem(w, http.StatusBadRequest, "Select a sealed backup with its recorded fingerprint")
+		return
+	}
+	if err := e.verifier.db.IssueRecoveryChallenge(r.Context(), r.PathValue("id"), e.verifier.fingerprint, challenge, now); err != nil {
+		e.receiptError(w, err)
+		return
+	}
+	respondJSON(w, http.StatusCreated, challenge)
+}
+
+func (e *stagedArchiveEndpoints) acceptRecoveryReceipt(w http.ResponseWriter, r *http.Request) {
+	if !e.receiptRequest(w, r) {
+		return
+	}
+	var receipt rescueproof.Receipt
+	if !decodeInventory(w, r, &receipt) {
+		return
+	}
+	// The signed fields are checked here; the exact independently issued
+	// challenge is compared and consumed atomically in the state store below.
+	if receipt.Challenge.Scope != e.scope || !rescueproof.Verify(receipt, receipt.Challenge, e.verifier.key, time.Now()) {
+		problem(w, http.StatusConflict, "The receipt is invalid, out of scope, or expired")
+		return
+	}
+	select {
+	case e.slot <- struct{}{}:
+		defer func() { <-e.slot }()
+	default:
+		problem(w, http.StatusConflict, "A backup or vault check is already running")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	id := r.PathValue("id")
+	copyStatus, err := checkVaultCopy(ctx, e.config.VaultDirectory, id+".age", receipt.Challenge.ArchiveSHA256)
+	if err != nil || copyStatus != "matches" {
+		problem(w, http.StatusConflict, "The stored backup could not be matched to this receipt")
+		return
+	}
+	if err := e.verifier.db.RecordRecoveryReceipt(ctx, id, e.verifier.fingerprint, receipt, time.Now()); err != nil {
+		e.receiptError(w, err)
+		return
+	}
+	respondJSON(w, http.StatusOK, struct {
+		Profile     string `json:"profile"`
+		CompletedAt int64  `json:"completedAt"`
+	}{receipt.Profile, receipt.CompletedAt})
+}
+
+func (e *stagedArchiveEndpoints) receiptError(w http.ResponseWriter, err error) {
+	if errors.Is(err, state.ErrRecoveryChallengeChanged) {
+		problem(w, http.StatusConflict, "No matching recovery challenge is available. Wait for any in-flight challenge to expire before requesting a replacement.")
+		return
+	}
+	problem(w, http.StatusServiceUnavailable, "Could not record recovery evidence")
+}

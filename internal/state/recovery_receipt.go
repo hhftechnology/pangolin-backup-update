@@ -1,0 +1,110 @@
+package state
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/hhftechnology/pangolin-backup-update/internal/rescueproof"
+)
+
+const recoveryReceiptSchema = `
+ CREATE TABLE pending_recovery_challenge (
+  singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+  stage_id TEXT NOT NULL REFERENCES stage_archive(stage_id) ON DELETE RESTRICT,
+  verifier TEXT NOT NULL CHECK(length(verifier) = 64),
+  nonce TEXT NOT NULL CHECK(length(nonce) = 64),
+  scope TEXT NOT NULL CHECK(length(scope) = 64),
+  digest TEXT NOT NULL CHECK(length(digest) = 64),
+  issued INTEGER NOT NULL,
+  expires INTEGER NOT NULL CHECK(expires > issued AND expires - issued <= 1200)
+ ) STRICT;
+ CREATE TABLE latest_recovery_receipt (
+  singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+  stage_id TEXT NOT NULL REFERENCES stage_archive(stage_id) ON DELETE RESTRICT,
+  verifier TEXT NOT NULL CHECK(length(verifier) = 64),
+  receipt TEXT NOT NULL CHECK(length(receipt) BETWEEN 1 AND 1024)
+ ) STRICT;
+`
+
+var ErrRecoveryChallengeChanged = errors.New("recovery challenge expired, changed, or was already used")
+
+// IssueRecoveryChallenge keeps one current challenge, replacing an expired
+// challenge or one from an old enrollment. It never changes a backup file.
+func (s *Store) IssueRecoveryChallenge(ctx context.Context, id, verifier string, c rescueproof.Challenge, now time.Time) error {
+	if !ValidStageID(id) || !archiveDigestPattern.MatchString(verifier) || !c.ValidAt(now) {
+		return ErrRecoveryChallengeChanged
+	}
+	result, err := s.db.ExecContext(ctx, `
+	 INSERT INTO pending_recovery_challenge (singleton, stage_id, verifier, nonce, scope, digest, issued, expires)
+	 SELECT 1, a.stage_id, ?, ?, a.retention_scope, a.ciphertext_sha256, ?, ?
+	   FROM stage_archive a
+	  WHERE a.stage_id = ? AND a.status = 'sealed' AND a.retention_scope = ? AND a.ciphertext_sha256 = ?
+	 ON CONFLICT(singleton) DO UPDATE SET
+	  stage_id = excluded.stage_id, verifier = excluded.verifier, nonce = excluded.nonce, scope = excluded.scope,
+	  digest = excluded.digest, issued = excluded.issued, expires = excluded.expires
+	 WHERE pending_recovery_challenge.expires <= ? OR pending_recovery_challenge.scope != excluded.scope
+	    OR pending_recovery_challenge.verifier != excluded.verifier
+	`, verifier, c.Nonce, c.IssuedAt, c.ExpiresAt, id, c.Scope, c.ArchiveSHA256, now.Unix())
+	return recoveryWriteResult(result, err)
+}
+
+// RecordRecoveryReceipt atomically consumes the exact pending challenge.
+// The caller must verify the signature and the stored archive before calling.
+func (s *Store) RecordRecoveryReceipt(ctx context.Context, id, verifier string, r rescueproof.Receipt, now time.Time) (resultErr error) {
+	c := r.Challenge
+	if !ValidStageID(id) || !archiveDigestPattern.MatchString(verifier) || !c.ValidAt(now) ||
+		r.Profile != rescueproof.Profile || r.CompletedAt < c.IssuedAt || r.CompletedAt > now.Unix() || len(r.Signature) != 128 {
+		return ErrRecoveryChallengeChanged
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return fmt.Errorf("encode recovery receipt: %w", err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin recovery receipt write: %w", err)
+	}
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			resultErr = errors.Join(resultErr, fmt.Errorf("roll back recovery receipt write: %w", err))
+		}
+	}()
+	result, err := tx.ExecContext(ctx, `
+	 DELETE FROM pending_recovery_challenge
+	  WHERE stage_id = ? AND verifier = ? AND nonce = ? AND scope = ? AND digest = ? AND issued = ? AND expires = ?
+	    AND EXISTS (SELECT 1 FROM stage_archive a WHERE a.stage_id = pending_recovery_challenge.stage_id
+	      AND a.status = 'sealed' AND a.retention_scope = pending_recovery_challenge.scope
+	      AND a.ciphertext_sha256 = pending_recovery_challenge.digest)
+	`, id, verifier, c.Nonce, c.Scope, c.ArchiveSHA256, c.IssuedAt, c.ExpiresAt)
+	if err := recoveryWriteResult(result, err); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+	 INSERT INTO latest_recovery_receipt (singleton, stage_id, verifier, receipt) VALUES (1, ?, ?, ?)
+	 ON CONFLICT(singleton) DO UPDATE SET stage_id = excluded.stage_id, verifier = excluded.verifier, receipt = excluded.receipt
+	`, id, verifier, string(data)); err != nil {
+		return fmt.Errorf("record recovery receipt: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit recovery receipt: %w", err)
+	}
+	return nil
+}
+
+func recoveryWriteResult(result sql.Result, err error) error {
+	if err != nil {
+		return fmt.Errorf("write recovery challenge: %w", err)
+	}
+	num, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("check recovery challenge write: %w", err)
+	}
+	if num != 1 {
+		return ErrRecoveryChallengeChanged
+	}
+	return nil
+}

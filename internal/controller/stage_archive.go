@@ -20,6 +20,7 @@ type StageArchiveOptions struct {
 	ID, StageDirectory, VaultDirectory, Recipient string
 	SQLiteSourceDirectory, StackStageDirectory    string
 	RetentionScopeID, RetentionKeep               string
+	RecoveryVerifier                              string
 }
 
 type stageArchiveStore interface {
@@ -38,6 +39,7 @@ type stagedArchiveEndpoints struct {
 	slot     chan struct{}
 	scope    string
 	keep     int
+	verifier *recoveryReceiptVerifier
 }
 
 type stageArchiveResponse struct {
@@ -64,6 +66,10 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 		return nil, errors.New("staged archive requires durable controller state")
 	}
 	scope, keep, err := retentionScope(opts)
+	if err != nil {
+		return nil, err
+	}
+	e.verifier, err = configureRecoveryReceiptVerifier(opts, db, scope)
 	if err != nil {
 		return nil, err
 	}

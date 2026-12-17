@@ -20,7 +20,7 @@ import (
 
 const (
 	maxHistory    = 500
-	schemaVersion = 10
+	schemaVersion = 11
 	applicationID = 0x50414255 // PABU
 	openTimeout   = 5 * time.Second
 )
@@ -278,12 +278,21 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 10"); err != nil {
 			return fmt.Errorf("mark backup schedule control schema: %w", err)
 		}
+		version = 10
+	}
+	if version == 10 {
+		if _, err := tx.ExecContext(ctx, recoveryReceiptSchema); err != nil {
+			return fmt.Errorf("create recovery receipt state: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 11"); err != nil {
+			return fmt.Errorf("mark recovery receipt schema: %w", err)
+		}
 	}
 	var inventoryTables int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive', 'stage_archive_protection', 'automatic_update', 'schedule_pause')").Scan(&inventoryTables); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive', 'stage_archive_protection', 'automatic_update', 'schedule_pause', 'pending_recovery_challenge', 'latest_recovery_receipt')").Scan(&inventoryTables); err != nil {
 		return fmt.Errorf("verify inventory schema: %w", err)
 	}
-	if inventoryTables != 7 {
+	if inventoryTables != 9 {
 		return ErrIncompatibleSchema
 	}
 	var dangling int
