@@ -156,3 +156,17 @@ the unlisted client receives the exact Newt marker. Both requests use the
 original hostname and checked certificate. This is an isolated enforcement
 test, not a restore of custom rules, a production deployment or cutover
 approval.
+
+For an offline signed rehearsal receipt, use both `--receipt-challenge-file`
+and `--receipt-signing-key-file` with the full isolated profile above. The
+verifier key is a private, mode-0600 PKCS#8 PEM Ed25519 key. The challenge JSON
+contains `nonce`, `scope`, and `archiveSha256` as lowercase 64-character hex,
+and `issuedAt` and `expiresAt` as Unix seconds, with a maximum 20-minute
+window. The command checks the exact archive fingerprint and signs only after
+all checks and cleanup succeed within the window. This proves the supported
+isolated profile, not production health or a successful user login.
+
+The controller does not yet issue or accept these receipts. Consumers must
+independently issue and consume each challenge once and trust a verifier key
+provisioned separately, not one supplied with the receipt. Receipt generation
+does not authorize a cutover, update, or backup deletion.

@@ -747,13 +747,30 @@ docker rm "$name-newt" "$name-origin" "$name-guard" "$name-allow" "$name-deny" >
 docker network rm "$name-origin" "$name-clients" >/dev/null
 jq -ce '.data | {id:.newtId, secret:.secret}' "$lab/site.json" > "$lab/private-newt.json"
 jq -nce --rawfile key "$lab/crowdsec.key" --arg deny "$old_decision"   '{bouncerKey:($key|rtrimstr("\n")),deniedIp:$deny,unlistedIp:"172.29.237.5"}' > "$lab/private-crowdsec.json"
+openssl genpkey -algorithm ED25519 -out "$lab/receipt-key.pem"
+openssl pkey -in "$lab/receipt-key.pem" -pubout -out "$lab/receipt-pub.pem"
+issued=$(date +%s)
+jq -nce --arg nonce "$(openssl rand -hex 32)" --arg scope "$(openssl rand -hex 32)" \
+  --arg archive "$expected_tunnel" --argjson issued "$issued" --argjson expires "$((issued+600))" \
+  '{nonce:$nonce,scope:$scope,archiveSha256:$archive,issuedAt:$issued,expiresAt:$expires}' > "$lab/receipt-challenge.json"
 "$binary" rehearse-https-rescue --isolated-local-docker --source-version 1.28.3 \
   --archive "$lab/tunnel.age" --identity-file "$lab/recovery" --server-secret-file "$lab/server-secret" \
   --expected-sha256 "$expected_tunnel" --origin "$origin" --base-domain fixture.test \
   --leaf-sha256 "$leaf_sha" --ca-file "$lab/ca.pem" --account-sha256 "$expected_account" \
   --relay-hostname "$relay" --relay-public-key "$relay_public_key" --newt-fixture-file "$lab/private-newt.json" \
-  --crowdsec-fixture-file "$lab/private-crowdsec.json" --crowdsec-bouncer-source "$lab/bouncer.tgz" |
-  jq -e --arg archive "$expected_tunnel" '.archiveSha256 == $archive and .setupComplete and .relayVerified and .tunnelVerified and .crowdSecDecisionsVerified and .crowdSecHTTPVerified and (.canCutOver|not)' >/dev/null
+  --crowdsec-fixture-file "$lab/private-crowdsec.json" --crowdsec-bouncer-source "$lab/bouncer.tgz" \
+  --receipt-challenge-file "$lab/receipt-challenge.json" --receipt-signing-key-file "$lab/receipt-key.pem" > "$lab/receipt-report.json"
+jq -e --arg archive "$expected_tunnel" --slurpfile challenge "$lab/receipt-challenge.json" \
+  '.archiveSha256 == $archive and .setupComplete and .accountPresent and .relayVerified and .tunnelVerified and .crowdSecDecisionsVerified and .crowdSecHTTPVerified and (.canCutOver|not) and (.receipt.challenge == $challenge[0]) and (.receipt.profile == "pabu-isolated-https-gerbil-newt-crowdsec-v1") and (.receipt.completedAt >= $challenge[0].issuedAt and .receipt.completedAt < $challenge[0].expiresAt) and (.receipt.signature | test("^[0-9a-f]{128}$"))' "$lab/receipt-report.json" >/dev/null
+jq -r '.receipt.signature' "$lab/receipt-report.json" | python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))' > "$lab/receipt.sig"
+{
+  printf 'pabu:isolated-rescue-receipt:v1\0'
+  jq -cj '.receipt | .signature = ""' "$lab/receipt-report.json"
+} > "$lab/receipt.message"
+openssl pkeyutl -verify -rawin -pubin -inkey "$lab/receipt-pub.pem" \
+  -in "$lab/receipt.message" -sigfile "$lab/receipt.sig" >/dev/null
+printf '%s\n' 'OpenSSL independently verified the isolated Quick Rescue receipt for the expected challenge and archive.'
+
 test -z "$(docker ps -aq --filter 'label=com.docker.compose.project' --filter 'name=pabu-https-')"
 printf '%s\n' 'Operator rehearsal verified the exact isolated marker through the existing Newt identity; direct access and the stopped-Newt path failed.'
 printf '%s\n' 'Operator rehearsal verified an archived CrowdSec decision and original bouncer authentication in the generated isolated stack.'

@@ -2,15 +2,18 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
 	"github.com/hhftechnology/pangolin-backup-update/internal/rescueboot"
+	"github.com/hhftechnology/pangolin-backup-update/internal/rescueproof"
 )
 
 func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot bool) (resultErr error) {
@@ -30,7 +33,10 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 	digest := f.String("expected-sha256", "", "independently recorded ciphertext SHA-256")
 	var dest, account, newtFile, crowdSecFile, bouncerFile string
 	var allowDocker bool
+	var challengeFile, signingFile string
 	if boot {
+		f.StringVar(&challengeFile, "receipt-challenge-file", "", "optional expiring challenge for the full isolated profile")
+		f.StringVar(&signingFile, "receipt-signing-key-file", "", "private PKCS#8 PEM Ed25519 verifier key")
 		f.BoolVar(&allowDocker, "isolated-local-docker", false, "permit boot on a disposable local Docker host")
 		f.StringVar(&account, "account-sha256", "", "independently recorded preexisting account ID SHA-256")
 		f.StringVar(&newtFile, "newt-fixture-file", "", "private JSON with the existing isolated Newt ID and secret")
@@ -55,6 +61,18 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 			return errors.New("relay boot is only supported by the isolated rehearsal command")
 		}
 		profile.Relay = &backup.RescueRelay{Hostname: *relayHost, PublicKey: *relayKey}
+	}
+	var challenge rescueproof.Challenge
+	var signingKey ed25519.PrivateKey
+	if challengeFile != "" || signingFile != "" {
+		if challengeFile == "" || signingFile == "" || profile.Relay == nil || newtFile == "" || crowdSecFile == "" || bouncerFile == "" {
+			return errors.New("receipt signing requires the challenge, signing key and full isolated recovery profile")
+		}
+		var err error
+		challenge, signingKey, err = readRescueReceiptInputs(challengeFile, signingFile, *digest, time.Now())
+		if err != nil {
+			return err
+		}
 	}
 	secret, err := readBounded(*secretFile, true, 257)
 	if err != nil {
@@ -107,6 +125,19 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 		report, err := rescueboot.RunHTTPS(ctx, reader, profile, ca, key, *digest, account, newt, crowdsec, bouncer)
 		if err != nil {
 			return err
+		}
+		if signingKey != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			receipt, err := signedRescueReceipt(report, challenge, signingKey, time.Now())
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(out).Encode(struct {
+				rescueboot.HTTPSReport
+				Receipt rescueproof.Receipt `json:"receipt"`
+			}{report, receipt})
 		}
 		return json.NewEncoder(out).Encode(report)
 	}
