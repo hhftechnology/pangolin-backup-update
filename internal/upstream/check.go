@@ -1,4 +1,4 @@
-// Package upstream reports Pangolin's latest stable GitHub release. It never
+// Package upstream compares enrolled service versions with their official stable releases. It never
 // downloads, configures, or installs release artifacts.
 package upstream
 
@@ -77,12 +77,16 @@ func Check(ctx context.Context, installed string) (Report, error) {
 }
 
 func check(ctx context.Context, client *http.Client, installed string) (report Report, resultErr error) {
-	local, ok := parseStable(installed)
+	return checkOfficial(ctx, client, installed, releaseAPI, releasePage)
+}
+
+func checkOfficial(ctx context.Context, client *http.Client, installed, api, page string) (report Report, resultErr error) {
+	_, ok := parseStable(installed)
 	if !ok {
 		return Report{}, ErrInvalidInstalled
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releaseAPI, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api, nil)
 	if err != nil {
 		return Report{}, ErrRequestFailed
 	}
@@ -126,11 +130,17 @@ func check(ctx context.Context, client *http.Client, installed string) (report R
 	if err := json.Unmarshal(body, &release); err != nil {
 		return Report{}, ErrInvalidRelease
 	}
-	remote, ok := parseStable(release.Tag)
+	_, ok = parseStable(release.Tag)
 	if !ok || release.Draft == nil || *release.Draft || release.Prerelease == nil || *release.Prerelease {
 		return Report{}, ErrInvalidRelease
 	}
 
+	return compare(installed, release.Tag, page), nil
+}
+
+func compare(installed, tag, page string) Report {
+	local, _ := parseStable(installed)
+	remote, _ := parseStable(tag)
 	status := Current
 	for i, part := range local {
 		if part < remote[i] {
@@ -144,11 +154,11 @@ func check(ctx context.Context, client *http.Client, installed string) (report R
 	}
 	return Report{
 		Installed:  strings.TrimPrefix(installed, "v"),
-		Latest:     strings.TrimPrefix(release.Tag, "v"),
-		Tag:        release.Tag,
-		ReleaseURL: releasePage + release.Tag,
+		Latest:     strings.TrimPrefix(tag, "v"),
+		Tag:        tag,
+		ReleaseURL: page + tag,
 		Status:     status,
-	}, nil
+	}
 }
 
 func requestError(ctx context.Context, err error) error {

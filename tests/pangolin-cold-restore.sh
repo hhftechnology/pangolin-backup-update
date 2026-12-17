@@ -430,6 +430,14 @@ image_id=$(docker container inspect --format '{{.Image}}' "$name-app")
   jq -e --arg container "$name-app" --arg image "$pangolin" --arg imageId "$image_id" --arg containerId "$container_id" \
     '.services | length == 1 and .[0] == {container:$container,containerId:$containerId,state:"running",configuredImage:$image,imageId:$imageId}' >/dev/null
 printf '%s\n' 'Read-only service inventory matched the exact enrolled container and local image ID.'
+jq -n --arg app "$name-app" --arg edge "$name-edge" '{containers:[$app,$edge]}' > "$lab/service-releases.json"
+"$binary" discover-updates --local-docker --manifest "$lab/service-releases.json" |
+  jq -e '(.canApply|not) and (.services | length == 2 and
+    .[0].component == "Pangolin" and .[0].versionTag == "1.28.3" and
+    .[1].component == "Traefik" and .[1].versionTag == "3.8.2" and
+    all(.[]; .state == "running" and (.imageId | startswith("sha256:"))))' >/dev/null
+printf '%s\n' 'Discovered both running service tags from Docker without requiring operator version input.'
+
 phase=selective-update-preview
 jq -n --arg container "$name-app" --arg image "$pangolin" --arg imageId "$image_id" \
   '{targets:[{container:$container,expectedImageId:$imageId,targetImage:$image}]}' > "$lab/update-targets.json"

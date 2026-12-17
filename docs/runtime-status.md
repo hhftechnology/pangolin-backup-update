@@ -110,3 +110,16 @@ becomes unavailable. Unchanged checks do not create a new notice every day.
 Open Overview for the comparison, which is based on the administrator’s
 enrolled version. This is not an external notification and does not install
 or approve an update.
+
+### Discover versions across enrolled local services
+
+On the Docker host, run `pangolin-backup discover-updates --local-docker
+--manifest services.json` with the same private exact-container manifest
+used by `service-inventory`. This automatically reads configured image tags
+and local image IDs for enrolled Pangolin, Gerbil, Newt, Traefik, and
+CrowdSec containers, then consults their fixed official release endpoints.
+Custom repositories, moving tags, stopped containers and unavailable
+upstreams are shown as such rather than guessed. Each official endpoint is
+queried at most once per run. The configured tag is not proof of the binary’s
+running version or compatibility. This command never pulls or applies an
+image, and does not mount the Docker socket into the controller.
