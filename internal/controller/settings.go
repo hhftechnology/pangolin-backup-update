@@ -36,12 +36,13 @@ type SettingsStore interface {
 }
 
 type settingsEndpoints struct {
-	defaults       Overview
-	origin         string
-	db             SettingsStore
-	inventory      *inventoryEndpoints
-	automatic      *AutomaticUpdate
-	updateSnapshot string
+	defaults           Overview
+	origin             string
+	db                 SettingsStore
+	inventory          *inventoryEndpoints
+	automatic          *AutomaticUpdate
+	updateSnapshot     string
+	notificationStatus func(context.Context) (state.WebhookStatus, error)
 }
 
 func WithSettings(web fs.FS, defaults Overview, token, origin string, db SettingsStore, options ...InventoryOptions) (http.Handler, error) {
@@ -57,6 +58,7 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 	}
 	if len(options) == 1 {
 		settings.automatic = options[0].AutomaticUpdate
+		settings.notificationStatus = options[0].NotificationStatus
 		settings.updateSnapshot = options[0].UpdateSnapshotPath
 		if settings.updateSnapshot != "" && !upstream.ValidSnapshotPath(settings.updateSnapshot) {
 			return nil, errors.New("PABU_UPDATE_SNAPSHOT must be an absolute canonical observation file path")

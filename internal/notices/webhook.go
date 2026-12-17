@@ -26,6 +26,7 @@ type Store interface {
 	EnrollWebhook(context.Context, string) error
 	TakeWebhookNotice(context.Context, string) (*state.Entry, error)
 	ConfirmWebhookNotice(context.Context, string, int64) error
+	ReadWebhookStatus(context.Context, string) (state.WebhookStatus, error)
 }
 
 type Webhook struct {
@@ -104,6 +105,15 @@ func Configure(ctx context.Context, endpoint, address string, store Store) (*Web
 		return nil, err
 	}
 	return w, nil
+}
+
+// Status reports only the durable state for this configured receiver. It does
+// not poll its URL or expose its endpoint, address, or internal identity.
+func (w *Webhook) Status(ctx context.Context) (state.WebhookStatus, error) {
+	if w == nil {
+		return state.WebhookStatus{Outcome: "off"}, nil
+	}
+	return w.store.ReadWebhookStatus(ctx, w.receiver)
 }
 
 func pinnedClient(host, address string, roots *tls.Config) *http.Client {

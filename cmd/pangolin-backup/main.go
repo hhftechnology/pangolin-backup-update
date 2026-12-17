@@ -151,6 +151,7 @@ func run(ctx context.Context) (result error) {
 		ProjectLocked: projectLocked, BackupDirectoryLocked: backupDirectoryLocked,
 	}, token, origin, db, controller.InventoryOptions{
 		BackupSchedule:     schedule,
+		NotificationStatus: webhook.Status,
 		AutomaticUpdate:    automatic,
 		UpdateSnapshotPath: env("PABU_UPDATE_SNAPSHOT", ""),
 		StageArchive: controller.StageArchiveOptions{

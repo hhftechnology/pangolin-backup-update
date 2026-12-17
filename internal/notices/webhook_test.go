@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
@@ -68,5 +71,67 @@ func TestReceiverConfigFailsClosed(t *testing.T) {
 	}
 	if _, ok := publicIPv4("1.1.1.1"); !ok {
 		t.Error("valid public literal rejected")
+	}
+}
+
+func TestWebhookStatusUsesRealLocalTLSAcknowledgement(t *testing.T) {
+	ctx := t.Context()
+	temp := t.TempDir()
+	if err := os.Chmod(temp, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := state.Open(filepath.Join(temp, "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	w := &Webhook{
+		endpoint: "https://example.com/notice", receiver: "test-receiver", store: db,
+		client: pinnedClient("example.com", strings.TrimPrefix(server.URL, "https://"), &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}),
+	}
+	if err := db.EnrollWebhook(ctx, w.receiver); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		got, err := w.Status(ctx)
+		if err != nil || got.Outcome != want || (want != "none" && (got.Event != "backup_sealed" || got.EventAt == "")) {
+			t.Fatalf("wanted %s, got %+v %v", want, got, err)
+		}
+	}
+	check("none")
+	for _, pair := range []struct{ id, outcome string }{{"first-backup", "unconfirmed"}, {"second-backup", "delivered"}} {
+		now := time.Now()
+		if err := db.ReserveStageArchive(ctx, pair.id, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.FinishStageArchive(ctx, pair.id, strings.Repeat("a", 64), now); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.take(ctx); err != nil {
+			t.Fatal(err)
+		}
+		check(pair.outcome)
+		if err := w.take(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("replayed notice after unconfirmed or successful attempt: %d attempts", calls.Load())
 	}
 }

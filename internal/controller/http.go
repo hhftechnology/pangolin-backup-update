@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
 )
 
@@ -34,6 +35,18 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 	mux.HandleFunc("GET /api/v1/overview", settings.overview)
 	mux.HandleFunc("PUT /api/v1/settings", settings.put)
 	mux.HandleFunc("GET /api/v1/activity", settings.activity)
+	mux.HandleFunc("GET /api/v1/notification-status", func(w http.ResponseWriter, r *http.Request) {
+		status := state.WebhookStatus{Outcome: "off"}
+		if settings.notificationStatus != nil {
+			var err error
+			status, err = settings.notificationStatus(r.Context())
+			if err != nil {
+				problem(w, http.StatusServiceUnavailable, "Could not read notification delivery status")
+				return
+			}
+		}
+		respondJSON(w, http.StatusOK, status)
+	})
 	releaseChecker := newUpdateCheck(settings.acceptsMutation)
 	if settings.automatic != nil {
 		settings.automatic.shared = releaseChecker

@@ -24,6 +24,7 @@ import (
 const maxInventoryBody = 16 << 10
 
 type InventoryOptions struct {
+	NotificationStatus func(context.Context) (state.WebhookStatus, error)
 	StageArchive       StageArchiveOptions
 	BackupSchedule     *BackupSchedule
 	AutomaticUpdate    *AutomaticUpdate

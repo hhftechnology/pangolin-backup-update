@@ -83,3 +83,32 @@ func (s *Store) ConfirmWebhookNotice(ctx context.Context, receiver string, id in
 	}
 	return nil
 }
+
+// WebhookStatus is a display-safe projection of the latest persisted attempt.
+// The timestamp belongs to the audit event, not the transport attempt or receipt.
+type WebhookStatus struct {
+	Outcome string `json:"outcome"`
+	Event   string `json:"event,omitempty"`
+	EventAt string `json:"eventAt,omitempty"`
+}
+
+func (s *Store) ReadWebhookStatus(ctx context.Context, receiver string) (WebhookStatus, error) {
+	var status WebhookStatus
+	var event, at sql.NullString
+	err := s.db.QueryRowContext(ctx, `
+	 SELECT w.last_outcome, a.action, a.occurred_at FROM webhook_cursor w
+	 LEFT JOIN audit_history a ON w.last_outcome != 'none' AND a.id=w.cursor
+	   AND a.action IN ('backup_sealed','backup_unconfirmed','scheduled_backup_sealed','scheduled_backup_unconfirmed','release_update_available','release_check_unavailable')
+	 WHERE w.id=1 AND w.receiver=?
+	`, receiver).Scan(&status.Outcome, &event, &at)
+	if err != nil {
+		return WebhookStatus{}, fmt.Errorf("read notification delivery state: %w", err)
+	}
+	switch status.Outcome {
+	case "none", "unconfirmed", "delivered":
+	default:
+		return WebhookStatus{}, ErrIntegrity
+	}
+	status.Event, status.EventAt = event.String, at.String
+	return status, nil
+}

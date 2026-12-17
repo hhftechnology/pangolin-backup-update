@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
+import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Link } from './yads/components/Link'
 import { Button } from './yads/components/Button'
@@ -27,6 +28,68 @@ const labels: Record<string, string> = {
   domain_added: 'Domain mapping added',
   domain_updated: 'Domain mapping updated',
   domain_deleted: 'Domain mapping removed',
+}
+
+const deliveryLabels = {
+  off: 'Off',
+  none: 'No deliveries attempted',
+  unconfirmed: 'Delivery not confirmed',
+  delivered: 'Receiver acknowledged delivery',
+} as const
+
+type Delivery = {
+  outcome: keyof typeof deliveryLabels
+  event?: string
+  eventAt?: string
+}
+
+async function readDelivery(signal: AbortSignal): Promise<Delivery> {
+  const response = await fetch('/api/v1/notification-status', {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]), credentials: 'same-origin',
+    cache: 'no-store', headers: { Accept: 'application/json' },
+  })
+  const data: unknown = response.ok ? await response.json() : null
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !('outcome' in data) ||
+    typeof data.outcome !== 'string' || !Object.hasOwn(deliveryLabels, data.outcome)) {
+    throw new Error('Invalid notification status')
+  }
+  const outcome = data.outcome as keyof typeof deliveryLabels
+  if (outcome === 'off' || outcome === 'none') return { outcome }
+  if ('event' in data && typeof data.event === 'string' && Object.hasOwn(labels, data.event) && 'eventAt' in data &&
+    typeof data.eventAt === 'string' && data.eventAt.length <= 40 && Number.isFinite(Date.parse(data.eventAt))) {
+    return { outcome, event: data.event, eventAt: data.eventAt }
+  }
+  return { outcome }
+}
+
+function NotificationDelivery({ generation }: { generation: number }) {
+  const [delivery, setDelivery] = useState<Delivery | 'unavailable'>()
+  useEffect(() => {
+    const controller = new AbortController()
+    readDelivery(controller.signal).then(
+      next => { if (!controller.signal.aborted) setDelivery(next) },
+      () => { if (!controller.signal.aborted) setDelivery('unavailable') },
+    )
+    return () => controller.abort()
+  }, [generation])
+
+  return <Card className="gap-2">
+    <Heading level={3} id="notification-delivery" size="base">External notifications</Heading>
+    <div role="status" aria-labelledby="notification-delivery" className="flex flex-col items-start gap-2">
+      {!delivery ? <Text color="subtle">Checking delivery status…</Text> :
+        delivery === 'unavailable' ? <Text>Could not read notification delivery status.</Text> : <>
+          <Badge>{deliveryLabels[delivery.outcome]}</Badge>
+          {delivery.outcome === 'off' && <Text color="subtle">Activity stays on this controller.</Text>}
+          {delivery.outcome === 'none' && <Text color="subtle">Only new supported events are sent after enrollment.</Text>}
+          {delivery.event && delivery.eventAt && <Text color="subtle">
+            Last attempted event: {labels[delivery.event]}. The event was recorded{' '}
+            <time dateTime={delivery.eventAt}>{dateTime.format(new Date(delivery.eventAt))}</time>.
+          </Text>}
+          {delivery.outcome === 'unconfirmed' && <Text color="subtle">This attempt may not have reached the receiver. It is not retried automatically.</Text>}
+          {delivery.outcome === 'delivered' && <Text color="subtle">Acknowledgment does not confirm downstream delivery or processing.</Text>}
+        </>}
+    </div>
+  </Card>
 }
 
 export function Activity() {
@@ -65,6 +128,7 @@ export function Activity() {
           {loading ? 'Refreshing…' : error ? 'Retry' : 'Refresh'}
         </Button>
       </div>
+      <NotificationDelivery generation={generation} />
       <span className="sr-only" role="status">{loading ? 'Loading controller activity' : ''}</span>
       {error && (
         <Banner type="danger" title="Couldn’t load activity">

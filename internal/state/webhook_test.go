@@ -31,11 +31,19 @@ func TestWebhookFutureOnlyAndNeverReplaysReservedAttempt(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	take := func(receiver, want string) {
+	take := func(receiver, want string) *Entry {
 		t.Helper()
 		got, e := s.TakeWebhookNotice(ctx, receiver)
 		if e != nil || want == "" && got != nil || want != "" && (got == nil || got.Action != want) {
 			t.Fatalf("wanted %q: %+v %v", want, got, e)
+		}
+		return got
+	}
+	check := func(receiver string, want WebhookStatus) {
+		t.Helper()
+		got, err := s.ReadWebhookStatus(ctx, receiver)
+		if err != nil || got != want {
+			t.Fatalf("wanted %+v, got %+v: %v", want, got, err)
 		}
 	}
 	add("backup_sealed")
@@ -51,6 +59,7 @@ func TestWebhookFutureOnlyAndNeverReplaysReservedAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	enroll("receiver1")
+	check("receiver1", WebhookStatus{Outcome: "none"})
 	take("receiver1", "")
 	add("settings_updated")
 	add("backup_unconfirmed")
@@ -64,13 +73,21 @@ func TestWebhookFutureOnlyAndNeverReplaysReservedAttempt(t *testing.T) {
 		t.Fatal(err)
 	}
 	enroll("receiver1")
+	check("receiver1", WebhookStatus{Outcome: "unconfirmed", Event: "backup_unconfirmed", EventAt: "2026-12-17T12:00:00Z"})
 	take("receiver1", "")
 	add("backup_sealed")
 	enroll("receiver2")
 	take("receiver1", "")
 	take("receiver2", "")
 	add("release_update_available")
-	take("receiver2", "release_update_available")
+	notice := take("receiver2", "release_update_available")
+	if err := s.ConfirmWebhookNotice(ctx, "receiver2", notice.ID); err != nil {
+		t.Fatal(err)
+	}
+	check("receiver2", WebhookStatus{Outcome: "delivered", Event: "release_update_available", EventAt: "2026-12-17T12:00:00Z"})
+	if _, err := s.ReadWebhookStatus(ctx, "receiver1"); err == nil {
+		t.Fatal("former receiver can still read the current status")
+	}
 	enroll("")
 	add("backup_sealed")
 	enroll("receiver2")

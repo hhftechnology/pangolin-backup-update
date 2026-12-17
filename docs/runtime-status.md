@@ -199,3 +199,14 @@ database copy and encryption overhead. The review does not prove free space,
 write access, consistency, or recovery. A blocked review does not reserve an
 attempt. Use a separate encrypted-copy check and an isolated restore
 rehearsal to verify a created backup.
+
+### See external notification delivery status
+
+Activity shows the latest outcome for the currently enrolled external
+receiver: off, no attempted deliveries, unconfirmed, or acknowledged.
+When the underlying event remains in Activity, the UI shows its type and
+recorded time. That is the event time, not the send or receipt time.
+Acknowledgment means the configured HTTPS receiver replied successfully;
+it does not prove downstream delivery. An unconfirmed attempt is not
+automatically replayed. Viewing this status never contacts the receiver,
+and no destination address, token, or configuration is shown.

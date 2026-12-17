@@ -36,7 +36,7 @@ func inventoryFixture(t *testing.T, opts InventoryOptions) (http.Handler, *inven
 		}
 	})
 	defaults := Overview{Project: "pangolin", BackupDirectory: "/data/backups"}
-	settings := &settingsEndpoints{defaults: defaults, origin: inventoryOrigin, db: db}
+	settings := &settingsEndpoints{defaults: defaults, origin: inventoryOrigin, db: db, notificationStatus: opts.NotificationStatus}
 	e, err := makeInventory(settings, db, opts)
 	if err != nil {
 		t.Fatal(err)

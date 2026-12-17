@@ -36,6 +36,7 @@ let scheduleMode = 'off'
 let schedulePause = { paused: false, revision: 0 }
 let schedulePauseRequests = []
 let automaticReleaseMode = 'off'
+let notificationStatus = { outcome: 'off' }
 let selectivePreviewRequests = []
 let selectivePreviewMode = 'review'
 let overviewMode = 'ok'
@@ -164,6 +165,10 @@ before(async () => {
       entries = [{ id: 1, at: '2026-12-17T07:15:00Z', action: 'settings_updated' }]
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify(overview))
+      return
+    }
+    if (req.url === '/api/v1/notification-status' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(notificationStatus))
       return
     }
     if (req.url === '/api/v1/activity' && req.method === 'GET') {
@@ -452,6 +457,32 @@ test('Activity shows redacted backup outcomes and links to Backups', () => withP
     assert.ok(notices[i].label.includes(label))
     assert.equal(notices[i].href, '#backups')
     assert.ok(notices[i].detail.includes(i % 2 === 0 ? 'Check the vault before trying again.' : 'Restore not tested.'))
+  }
+}))
+
+test('Activity distinguishes private notification outcomes without showing receiver details', () => withPage(async page => {
+  const panel = '[aria-labelledby="notification-delivery"]'
+  const see = text => page.waitForFunction((selector, label) =>
+    document.querySelector(selector)?.textContent?.includes(label), {}, panel, text)
+  try {
+    await page.goto(origin + '/#activity')
+    await see('Activity stays on this controller.')
+    const refresh = () => page.locator('button::-p-text(Refresh)').click()
+    notificationStatus = { outcome: 'none' }
+    await refresh()
+    await see('No deliveries attempted')
+    notificationStatus = { outcome: 'unconfirmed', event: 'backup_unconfirmed', eventAt: '2026-12-17T01:00:00Z',
+      receiver: 'do-not-display' }
+    await refresh()
+    await see('Delivery not confirmed')
+    await see('It is not retried automatically.')
+    assert.equal(await page.$eval(panel, node => node.textContent.includes('do-not-display')), false)
+    notificationStatus = { outcome: 'delivered', event: 'backup_sealed', eventAt: '2026-12-17T01:00:00Z' }
+    await refresh()
+    await see('Receiver acknowledged delivery')
+    await see('Acknowledgment does not confirm downstream delivery or processing.')
+  } finally {
+    notificationStatus = { outcome: 'off' }
   }
 }))
 
