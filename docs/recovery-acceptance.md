@@ -129,3 +129,13 @@ Pangolin before staging the Newt credential in container memory. The
 rehearsal passes only if the archived route relays the exact marker and fails
 again after Newt stops. It does not connect to the real backend, verify other
 routes, or restore CrowdSec.
+
+Add `--crowdsec-fixture-file` to verify the pinned CrowdSec 1.8.3 local
+API from a clean SQLite archive. The private JSON takes `bouncerKey`
+(the existing credential), `deniedIp` (the known archived IPv4 ban), and
+`unlistedIp`. The launcher verifies SQLite integrity, uses only stock
+image configuration, disables acquisition and the online API, and copies
+the checked database into private container memory. It checks that the
+original key returns the archived ban, that the comparison address is
+unlisted, and that an invalid key is rejected. It does not import archived
+CrowdSec YAML, start a Traefik bouncer, or verify HTTP enforcement.

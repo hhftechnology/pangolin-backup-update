@@ -23,20 +23,21 @@ import (
 )
 
 type HTTPSReport struct {
-	ArchiveSHA256  string `json:"archiveSha256"`
-	LeafSHA256     string `json:"leafSha256"`
-	Origin         string `json:"origin"`
-	SetupComplete  bool   `json:"setupComplete"`
-	AccountPresent bool   `json:"accountPresent"`
-	RelayVerified  bool   `json:"relayVerified,omitempty"`
-	TunnelVerified bool   `json:"tunnelVerified,omitempty"`
-	CanCutOver     bool   `json:"canCutOver"`
+	ArchiveSHA256    string `json:"archiveSha256"`
+	LeafSHA256       string `json:"leafSha256"`
+	Origin           string `json:"origin"`
+	SetupComplete    bool   `json:"setupComplete"`
+	AccountPresent   bool   `json:"accountPresent"`
+	RelayVerified    bool   `json:"relayVerified,omitempty"`
+	TunnelVerified   bool   `json:"tunnelVerified,omitempty"`
+	CrowdSecVerified bool   `json:"crowdSecDecisionsVerified,omitempty"`
+	CanCutOver       bool   `json:"canCutOver"`
 }
 
 // RunHTTPS regenerates the pinned private profile in-process. It never runs
 // an operator-supplied Compose file or publishes a host port. Account evidence
 // comes from the verified database, not from a login or a browser session.
-func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescueProfile, ca []byte, identity, digest, account string, newt *NewtFixtureCredential) (_ HTTPSReport, resultErr error) {
+func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescueProfile, ca []byte, identity, digest, account string, newt *NewtFixtureCredential, crowdsec *CrowdSecFixture) (_ HTTPSReport, resultErr error) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() == 0 {
 		return HTTPSReport{}, errors.New("HTTPS rescue boot requires a non-root Linux amd64 operator on a disposable local Docker host")
 	}
@@ -45,6 +46,10 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 	}
 	profile.Roots = nil
 	profile.FixtureMarker = ""
+	profile.CrowdSec = crowdsec != nil
+	if crowdsec != nil && !crowdsec.valid() {
+		return HTTPSReport{}, errors.New("the CrowdSec fixture needs its original bouncer key and distinct IPv4 decision checks")
+	}
 	if newt != nil {
 		if profile.Relay == nil || len(ca) == 0 || !newt.valid() {
 			return HTTPSReport{}, errors.New("the Newt rehearsal requires the original relay, trusted CA and a valid private fixture credential")
@@ -109,6 +114,11 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 			return HTTPSReport{}, errors.New("could not stage the relay key in private container memory")
 		}
 	}
+	if crowdsec != nil {
+		if err := stageCrowdSec(ctx, project, compose); err != nil {
+			return HTTPSReport{}, err
+		}
+	}
 	const caPath = "/tmp/pabu-rehearsal-ca.pem"
 	if len(ca) > 0 {
 		if _, err := compose(ctx, 8*time.Second, bytes.NewReader(ca), "exec", "-T", "pangolin",
@@ -137,6 +147,11 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 			return HTTPSReport{}, err
 		}
 	}
+	if crowdsec != nil {
+		if err := verifyCrowdSec(ctx, *crowdsec, compose); err != nil {
+			return HTTPSReport{}, err
+		}
+	}
 	if _, err := compose(ctx, 20*time.Second, nil, "stop", "--timeout", "6"); err != nil {
 		return HTTPSReport{}, errors.New("could not stop the isolated HTTPS project for its database check")
 	}
@@ -144,7 +159,7 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 		return HTTPSReport{}, err
 	}
 	return HTTPSReport{
-		ArchiveSHA256: digest, LeafSHA256: profile.LeafSHA256, Origin: profile.Origin, SetupComplete: true, AccountPresent: true, RelayVerified: profile.Relay != nil, TunnelVerified: newt != nil,
+		ArchiveSHA256: digest, LeafSHA256: profile.LeafSHA256, Origin: profile.Origin, SetupComplete: true, AccountPresent: true, RelayVerified: profile.Relay != nil, TunnelVerified: newt != nil, CrowdSecVerified: crowdsec != nil,
 	}, nil
 }
 

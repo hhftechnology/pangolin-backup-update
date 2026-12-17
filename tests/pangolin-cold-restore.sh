@@ -744,11 +744,14 @@ docker stop "$name-newt" "$name-origin" >/dev/null
 docker rm "$name-newt" "$name-origin" >/dev/null
 docker network rm "$name-origin" >/dev/null
 jq -ce '.data | {id:.newtId, secret:.secret}' "$lab/site.json" > "$lab/private-newt.json"
+jq -nce --rawfile key "$lab/crowdsec.key" --arg deny "$old_decision"   '{bouncerKey:($key|rtrimstr("\n")),deniedIp:$deny,unlistedIp:"192.0.2.59"}' > "$lab/private-crowdsec.json"
 "$binary" rehearse-https-rescue --isolated-local-docker --source-version 1.28.3 \
   --archive "$lab/tunnel.age" --identity-file "$lab/recovery" --server-secret-file "$lab/server-secret" \
   --expected-sha256 "$expected_tunnel" --origin "$origin" --base-domain fixture.test \
   --leaf-sha256 "$leaf_sha" --ca-file "$lab/ca.pem" --account-sha256 "$expected_account" \
-  --relay-hostname "$relay" --relay-public-key "$relay_public_key" --newt-fixture-file "$lab/private-newt.json" |
-  jq -e --arg archive "$expected_tunnel" '.archiveSha256 == $archive and .setupComplete and .relayVerified and .tunnelVerified and (.canCutOver|not)' >/dev/null
+  --relay-hostname "$relay" --relay-public-key "$relay_public_key" --newt-fixture-file "$lab/private-newt.json" \
+  --crowdsec-fixture-file "$lab/private-crowdsec.json" |
+  jq -e --arg archive "$expected_tunnel" '.archiveSha256 == $archive and .setupComplete and .relayVerified and .tunnelVerified and .crowdSecDecisionsVerified and (.canCutOver|not)' >/dev/null
 test -z "$(docker ps -aq --filter 'label=com.docker.compose.project' --filter 'name=pabu-https-')"
 printf '%s\n' 'Operator rehearsal verified the exact isolated marker through the existing Newt identity; direct access and the stopped-Newt path failed.'
+printf '%s\n' 'Operator rehearsal verified an archived CrowdSec decision and original bouncer authentication in the generated isolated stack.'

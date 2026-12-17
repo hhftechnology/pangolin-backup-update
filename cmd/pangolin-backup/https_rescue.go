@@ -28,12 +28,13 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 	secretFile := f.String("server-secret-file", "", "private file containing the original Pangolin server secret")
 	identity := f.String("identity-file", "", "private recovery identity file")
 	digest := f.String("expected-sha256", "", "independently recorded ciphertext SHA-256")
-	var dest, account, newtFile string
+	var dest, account, newtFile, crowdSecFile string
 	var allowDocker bool
 	if boot {
 		f.BoolVar(&allowDocker, "isolated-local-docker", false, "permit boot on a disposable local Docker host")
 		f.StringVar(&account, "account-sha256", "", "independently recorded preexisting account ID SHA-256")
 		f.StringVar(&newtFile, "newt-fixture-file", "", "private JSON with the existing isolated Newt ID and secret")
+		f.StringVar(&crowdSecFile, "crowdsec-fixture-file", "", "private JSON with the original CrowdSec bouncer key and comparison addresses")
 	} else {
 		f.StringVar(&dest, "destination", "", "new project directory in a private parent")
 	}
@@ -86,7 +87,16 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 			}
 			newt = &credential
 		}
-		report, err := rescueboot.RunHTTPS(ctx, reader, profile, ca, key, *digest, account, newt)
+		var crowdsec *rescueboot.CrowdSecFixture
+		if crowdSecFile != "" {
+			var fixture rescueboot.CrowdSecFixture
+			raw, err := readBounded(crowdSecFile, true, 512)
+			if err != nil || jsonv2.Unmarshal(raw, &fixture, jsonv2.RejectUnknownMembers(true)) != nil {
+				return errors.New("expected a private, bounded CrowdSec fixture file")
+			}
+			crowdsec = &fixture
+		}
+		report, err := rescueboot.RunHTTPS(ctx, reader, profile, ca, key, *digest, account, newt, crowdsec)
 		if err != nil {
 			return err
 		}

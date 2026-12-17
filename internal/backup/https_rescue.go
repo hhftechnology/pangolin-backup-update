@@ -38,6 +38,7 @@ type HTTPSRescueProfile struct {
 	Roots         *x509.CertPool
 	Relay         *RescueRelay
 	FixtureMarker string
+	CrowdSec      bool
 }
 
 // PrepareHTTPSRescue builds only an isolated rehearsal project. It never uses
@@ -88,6 +89,11 @@ func PrepareHTTPSRescue(ctx context.Context, source io.Reader, dest string, prof
 	project := filepath.Join(work, "project")
 	if err := writeHTTPSProject(project, extracted, hostname, profile, cert, key, relayKey); err != nil {
 		return err
+	}
+	if profile.CrowdSec {
+		if err := stageCrowdSecDB(ctx, extracted, project, manifest); err != nil {
+			return err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -323,6 +329,9 @@ func httpsRescueCompose(hostname, uid string, profile HTTPSRescueProfile) ([]byt
 	networks := map[string]any{"rehearsal": map[string]bool{"internal": true}}
 	if profile.FixtureMarker != "" {
 		addNewtFixture(services, networks, uid, profile.Origin, profile.FixtureMarker)
+	}
+	if profile.CrowdSec {
+		services["crowdsec"] = crowdSecRescueService()
 	}
 	spec := map[string]any{"services": services, "networks": networks}
 	data, err := json.MarshalIndent(spec, "", "  ")

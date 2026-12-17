@@ -41,7 +41,7 @@ func PreparePangolinRescue(ctx context.Context, src io.Reader, destination strin
 	return m, failure(err)
 }
 
-func checkRescueBundle(ctx context.Context, stage string, manifest Manifest) (resultErr error) {
+func checkRescueBundle(ctx context.Context, stage string, manifest Manifest) error {
 	if err := checkComposeFiles(manifest); err != nil {
 		return err
 	}
@@ -55,11 +55,15 @@ func checkRescueBundle(ctx context.Context, stage string, manifest Manifest) (re
 			return errors.New("rescue requires a standalone Pangolin SQLite snapshot")
 		}
 	}
+	return checkSQLiteIntegrity(ctx, database)
+}
+
+func checkSQLiteIntegrity(ctx context.Context, database string) (resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	db, err := sql.Open("sqlite", sqliteSnapshotURI(database, "ro"))
 	if err != nil {
-		return fmt.Errorf("open Pangolin rescue database read-only: %w", err)
+		return fmt.Errorf("open rescue database read-only: %w", err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, db.Close()) }()
 	var integrity string
@@ -67,10 +71,10 @@ func checkRescueBundle(ctx context.Context, stage string, manifest Manifest) (re
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errors.New("could not check Pangolin rescue database integrity")
+		return errors.New("could not check rescue database integrity")
 	}
 	if integrity != "ok" {
-		return errors.New("the Pangolin rescue database failed its integrity check")
+		return errors.New("the rescue database failed its integrity check")
 	}
 	return ctx.Err()
 }
