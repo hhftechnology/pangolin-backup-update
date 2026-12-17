@@ -1,3 +1,4 @@
+import { PangolinUpdate } from './PangolinUpdate'
 import { useEffect, useState } from 'react'
 import { Card, ClickableCard } from './yads/components/Card'
 import { Badge } from './yads/components/Badge'
@@ -76,5 +77,6 @@ export function DashboardSetup() {
         </ul>
       </Card>
     </section>
+    <PangolinUpdate />
   </>
 }

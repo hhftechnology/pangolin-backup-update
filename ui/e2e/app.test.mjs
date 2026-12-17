@@ -29,6 +29,8 @@ let observationRequests = []
 let server
 let browser
 let origin
+let updateMode = 'fresh'
+let updatePayload
 let overviewMode = 'ok'
 let unblock
 
@@ -56,6 +58,17 @@ before(async () => {
     ])
   }
   server = createServer(async (req, res) => {
+    if (req.url === '/api/v1/pangolin-update-check' && req.method === 'POST') {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      updatePayload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      const result = updateMode === 'malformed' ? { state: 'fresh', report: { status: 'spoofed' } }
+        : updatePayload.installed === 'latest' ? { state: 'unknown' }
+          : updateMode === 'error' ? { state: 'error' }
+            : { state: updateMode, report: { latest: '2.0.0', tag: 'v2.0.0', status: 'update_available' }, checkedAt: '2026-12-17T00:00:00Z' }
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result))
+      return
+    }
     if (req.url === '/api/v1/overview') {
       if (overviewMode === 'hold') await new Promise(resolve => { unblock = resolve })
       if (overviewMode === 'unavailable') {
@@ -193,22 +206,23 @@ async function withPage(run) {
 test('initial loading, successful overview, refresh failure, and retry', () => withPage(async page => {
   overviewMode = 'hold'
   await page.goto(origin, { waitUntil: 'domcontentloaded' })
-  await page.waitForFunction(() => /Loading controller status/.test(document.querySelector('[role="status"]')?.textContent ?? ''))
-  await page.waitForSelector('main button[disabled]')
+  const statusSection = 'section[aria-labelledby="controller-status"]'
+  await page.waitForFunction(selector => /Loading controller status/.test(document.querySelector(selector + ' [role="status"]')?.textContent ?? ''), {}, statusSection)
+  await page.waitForSelector(statusSection + ' button[disabled]')
   assert.equal(typeof unblock, 'function')
   overviewMode = 'ok'
   unblock()
   await page.waitForFunction(() => document.querySelector('main')?.textContent?.includes('pangolin-lab'))
-  await page.waitForSelector('main button:not([disabled])')
+  await page.waitForSelector(statusSection + ' button:not([disabled])')
 
   overviewMode = 'unavailable'
-  await page.click('main button')
+  await page.click(statusSection + ' button')
   await page.waitForSelector('[role="alert"]')
   assert.match(await page.$eval('main', el => el.textContent), /Showing the last retrieved values.*pangolin-lab/s)
   overviewMode = 'ok'
-  await page.click('main button')
+  await page.click(statusSection + ' button')
   await page.waitForSelector('[role="alert"]', { hidden: true })
-  await page.waitForFunction(() => document.querySelector('[role="status"]')?.textContent === 'Controller status loaded')
+  await page.waitForFunction(selector => document.querySelector(selector + ' [role="status"]')?.textContent === 'Controller status loaded', {}, statusSection)
 }))
 
 test('native desktop rail, keyboard navigation, persisted theme, and browser history', () => withPage(async page => {
@@ -513,4 +527,30 @@ test('dashboard actions deep-link to the VPS and domain sections on a phone', ()
   await page.click('section[aria-labelledby="setup-heading"] a[href="#hosts/domains"]')
   await page.waitForFunction(() => location.hash === '#hosts/domains' && document.activeElement?.id === 'registered-domains')
   assert.equal(await page.$eval('html', html => html.scrollWidth <= html.clientWidth), true)
+}))
+
+test('Pangolin release checker uses operator input and distinguishes fresh, stale, unknown and error', () => withPage(async page => {
+  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+  const see = text => page.waitForFunction(value => document.querySelector('main')?.innerText.includes(value), {}, text)
+  const check = () => page.locator('::-p-aria([name="Check for update"][role="button"])').click()
+  await page.locator('#pangolin-installed-version').fill('latest')
+  await check()
+  await see('Installed version unknown')
+  assert.deepEqual(updatePayload, { installed: 'latest' })
+  await page.locator('#pangolin-installed-version').fill('1.0.0')
+  await check()
+  await see('Update available')
+  assert.equal(await page.$eval('a[href*="github.com/fosrl/pangolin/releases/tag/"]', el => el.href),
+    'https://github.com/fosrl/pangolin/releases/tag/v2.0.0')
+  updateMode = 'stale'
+  await check()
+  await see('Stale: latest check failed')
+  assert.equal(await page.$eval('main', el => el.innerText.includes('Update available')), false)
+  updateMode = 'error'
+  await check()
+  await see('No comparison was verified')
+  updateMode = 'malformed'
+  await check()
+  await see('Could not reach the controller to check for updates.')
+  assert.equal(await page.$eval('main', el => el.innerText.includes('Matches latest stable')), false)
 }))

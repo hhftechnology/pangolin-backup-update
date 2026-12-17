@@ -161,6 +161,12 @@ func requestError(ctx context.Context, err error) error {
 	return ErrRequestFailed
 }
 
+// ValidInstalled reports whether an operator supplied an exact stable version.
+func ValidInstalled(tag string) bool {
+	_, ok := parseStable(tag)
+	return ok
+}
+
 func parseStable(tag string) (version [3]uint64, ok bool) {
 	if len(tag) > maxTagLength {
 		return version, false
