@@ -155,6 +155,13 @@ func verifyGuardLifecycle(ctx context.Context, compose composeCall, call guardPr
 		_, err := compose(ctx, 8*time.Second, nil, args...)
 		return err
 	}
+	// Stock LAPI-only startup intentionally does not load archived agent
+	// credentials. Enroll a fresh temporary loopback agent in the copied DB
+	// so cscli can write test decisions without the original agent credential.
+	if err := run("exec", "-T", "crowdsec", "sh", "-ec",
+		"umask 077; cscli machines add --auto --url http://127.0.0.1:8080/ --file /etc/crowdsec/local_api_credentials.yaml"); err != nil {
+		return errors.New("could not enroll the temporary local decision writer")
+	}
 	if err := run("exec", "-T", "crowdsec", "cscli", "decisions", "add", "--ip", backup.RescueGuardUnlistedIP, "--duration", "3m"); err != nil {
 		return errors.New("could not add a fresh ban in the disposable CrowdSec database")
 	}

@@ -48,6 +48,7 @@ func TestGuardLifecycleUsesOnlyDisposableCommands(t *testing.T) {
 		action := strings.Join(args, " ")
 		actions = append(actions, action)
 		switch action {
+		case "exec -T crowdsec sh -ec umask 077; cscli machines add --auto --url http://127.0.0.1:8080/ --file /etc/crowdsec/local_api_credentials.yaml":
 		case "exec -T crowdsec cscli decisions add --ip 172.29.237.5 --duration 3m":
 			fresh = true
 		case "exec -T crowdsec cscli decisions delete --ip 172.29.237.5":
@@ -73,7 +74,7 @@ func TestGuardLifecycleUsesOnlyDisposableCommands(t *testing.T) {
 	if err := verifyGuardLifecycle(t.Context(), compose, probe, marker); err != nil {
 		t.Fatal(err)
 	}
-	if len(actions) != 4 || fresh || paused {
+	if len(actions) != 5 || fresh || paused {
 		t.Fatalf("fixture ended in an unsafe or unverified state: %v", actions)
 	}
 }
