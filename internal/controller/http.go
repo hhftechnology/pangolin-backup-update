@@ -54,6 +54,16 @@ func handler(web fs.FS, overview Overview, token string, settings *settingsEndpo
 		}
 		http.ServeFileFS(w, r, web, name)
 	})
+	mux.HandleFunc("GET /logo.svg", func(w http.ResponseWriter, r *http.Request) {
+		const name = "logo.svg"
+		f, err := fs.Stat(web, name)
+		if err != nil || !f.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/svg+xml")
+		http.ServeFileFS(w, r, web, name)
+	})
 	page := func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, web, "index.html")
 	}

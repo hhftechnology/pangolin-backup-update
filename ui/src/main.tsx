@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BookOpen, HardDrive, History, LayoutDashboard, LockKeyhole, Moon, RefreshCw, Settings as SettingsIcon, Sun } from 'lucide-react'
+import { BookOpen, History, LayoutDashboard, LockKeyhole, Moon, RefreshCw, Settings as SettingsIcon, Sun } from 'lucide-react'
 import '@fontsource/inter/400.css'
 import '@fontsource/inter/600.css'
 import '@fontsource/inter/700.css'
@@ -11,7 +11,6 @@ import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
-import { Icon } from './yads/components/Icon'
 import { Link } from './yads/components/Link'
 import { MobileNav, NavItem, SideNav } from './yads/components/Nav'
 import { Skeleton } from './yads/components/Skeleton'
@@ -191,7 +190,7 @@ function App() {
   useEffect(() => { document.title = route.title + " | Pangolin Backup & Move" }, [route])
   const themeLabel = theme === 'dark' ? 'Light mode' : 'Dark mode'
   const themeIcon = theme === 'dark' ? Sun : Moon
-  const logo = <Icon icon={HardDrive} aria-hidden="true" />
+  const logo = <img src="/logo.svg" alt="HHF Technology" className="h-auto w-9" />
   const items = (
     <SideNav.Section header="Workspace">
       {routeList.map(item => (

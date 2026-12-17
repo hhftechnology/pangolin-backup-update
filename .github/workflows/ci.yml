@@ -28,8 +28,19 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.24.0
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
+          package-manager-cache: false
+      - name: Enforce pnpm-only tooling
+        run: |
+          set -euo pipefail
+          test -f ui/pnpm-lock.yaml
+          legacy=$(git ls-files -- ':(glob)**/package-lock.json' ':(glob)**/npm-shrinkwrap.json' ':(glob)**/yarn.lock' ':(glob)**/bun.lock' ':(glob)**/bun.lockb')
+          test -z "$legacy" || { printf 'Unexpected lockfiles:\n%s\n' "$legacy"; exit 1; }
+          if git grep -nIE '(^|[[:space:];&|`])n(pm|px)[[:space:]]' -- .github/workflows Dockerfile README.md docs; then
+            echo "Use the pinned pnpm toolchain for all UI commands."
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
       - name: Go format, vet, race and coverage
         run: |
           set -euo pipefail
@@ -58,15 +69,15 @@ jobs:
         working-directory: ui
         run: |
           set -euo pipefail
-          npm ci
-          npm audit --audit-level=high
-          npm run build
+          corepack pnpm install --frozen-lockfile --ignore-scripts
+          corepack pnpm audit --audit-level=high
+          corepack pnpm run build
       - name: Chromium navigation and accessibility
         working-directory: ui
         run: |
           set -euo pipefail
           export CHROME_EXECUTABLE="$(command -v google-chrome)"
-          npm test
+          corepack pnpm test
       - name: Container end-to-end with isolated localhost listener
         run: |
           set -euo pipefail
@@ -109,7 +120,7 @@ jobs:
             jq -e '.project == "pangolin" and .backupDirectory == "/data/backups"'
           export PABU_TEST_ORIGIN="$origin" PABU_TEST_OPERATOR_FILE="$fixture/operator_token"
           export CHROME_EXECUTABLE="$(command -v google-chrome)"
-          node ui/e2e/controller-smoke.mjs
+          (cd ui && corepack pnpm exec node e2e/controller-smoke.mjs)
           docker stop "$name" >/dev/null
           docker rm "$name" >/dev/null
           start_controller

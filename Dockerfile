@@ -1,9 +1,10 @@
 FROM --platform=$BUILDPLATFORM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS web
 WORKDIR /src/ui
-COPY ui/package.json ui/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+COPY ui/package.json ui/pnpm-lock.yaml ./
+RUN corepack pnpm install --frozen-lockfile --ignore-scripts
 COPY ui/ ./
-RUN npm run build
+RUN corepack pnpm run build
 
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS backend
 ARG TARGETOS

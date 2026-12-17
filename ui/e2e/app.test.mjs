@@ -10,6 +10,7 @@ const contentTypes = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
 }
@@ -42,6 +43,7 @@ async function capture(page, name) {
 before(async () => {
   const files = new Map()
   files.set('/', ['.html', await readFile(new URL('../dist/index.html', import.meta.url))])
+  files.set('/logo.svg', ['.svg', await readFile(new URL('../dist/logo.svg', import.meta.url))])
   for (const name of await readdir(new URL('../dist/assets/', import.meta.url))) {
     files.set('/assets/' + name, [
       name.slice(name.lastIndexOf('.')),
@@ -150,6 +152,11 @@ test('native desktop rail, keyboard navigation, persisted theme, and browser his
   await page.goto(origin)
   await page.waitForSelector('[aria-current="page"]')
   await page.waitForFunction(() => document.querySelector('main')?.textContent?.includes('pangolin-lab'))
+  await page.waitForFunction(() => {
+    const logo = document.querySelector('[aria-label="Main navigation"] img[alt="HHF Technology"]')
+    const favicon = document.querySelector('link[rel="icon"]')
+    return logo?.naturalWidth > 0 && favicon?.getAttribute('href') === '/logo.svg'
+  })
   await capture(page, 'overview-light')
   await page.click('button[aria-label="Collapse"]')
   await page.waitForSelector('button[aria-label="Expand"]')
@@ -179,6 +186,10 @@ test('400 px mobile sheet, selection dismissal, and no horizontal overflow', () 
   await page.goto(origin)
   const trigger = '[data-mobile-nav] button[aria-haspopup="dialog"]'
   await page.waitForSelector(trigger, { visible: true })
+  await page.waitForFunction(() => {
+    const logo = document.querySelector('[data-mobile-nav] img[alt="HHF Technology"]')
+    return logo?.naturalWidth > 0 && logo.checkVisibility()
+  })
   await page.click(trigger)
   const guide = '[role="dialog"] a[href="#guide"]'
   await page.waitForSelector(guide, { visible: true })

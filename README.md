@@ -1,4 +1,5 @@
 <div align="center">
+  <img src="ui/public/logo.svg" alt="HHF Technology" width="180">
   <h1>Pangolin Backup &amp; Move</h1>
   <p><strong>Backup, restore and plan a move of a self-hosted Pangolin stack.</strong></p>
   <p><a href="#run-the-dev-preview">Run the dev preview</a> · <a href="docs/architecture.md">Architecture</a> · <a href="https://github.com/hhftechnology/pangolin-backup-update/releases">Releases</a> · <a href="https://forum.hhf.technology/">HHF community</a></p>
@@ -28,6 +29,61 @@
   <img src="docs/screenshots/mobile/menu.webp" alt="Native YADS mobile menu" width="380">
 
 </details>
+
+## Kiri design preview: all screens
+
+These 29 screenshots show the isolated, fake-data Kiri preview. The preview simulates actions; it cannot manage a live Pangolin stack, SSH host, DNS record, or notification channel. The application and container above remain the real controller.
+
+| Screen | Light | Dark |
+| --- | --- | --- |
+| Overview | [![Overview in light mode](docs/screenshots/demo/light/overview.webp)](docs/screenshots/demo/light/overview.webp) | [![Overview in dark mode](docs/screenshots/demo/dark/overview.webp)](docs/screenshots/demo/dark/overview.webp) |
+| Backups | [![Backups in light mode](docs/screenshots/demo/light/backups.webp)](docs/screenshots/demo/light/backups.webp) | [![Backups in dark mode](docs/screenshots/demo/dark/backups.webp)](docs/screenshots/demo/dark/backups.webp) |
+| Jobs | [![Jobs in light mode](docs/screenshots/demo/light/jobs.webp)](docs/screenshots/demo/light/jobs.webp) | [![Jobs in dark mode](docs/screenshots/demo/dark/jobs.webp)](docs/screenshots/demo/dark/jobs.webp) |
+| Hosts & DNS | [![Hosts & DNS in light mode](docs/screenshots/demo/light/hosts.webp)](docs/screenshots/demo/light/hosts.webp) | [![Hosts & DNS in dark mode](docs/screenshots/demo/dark/hosts.webp)](docs/screenshots/demo/dark/hosts.webp) |
+| Move | [![Move in light mode](docs/screenshots/demo/light/move.webp)](docs/screenshots/demo/light/move.webp) | [![Move in dark mode](docs/screenshots/demo/dark/move.webp)](docs/screenshots/demo/dark/move.webp) |
+| Updates | [![Updates in light mode](docs/screenshots/demo/light/updates.webp)](docs/screenshots/demo/light/updates.webp) | [![Updates in dark mode](docs/screenshots/demo/dark/updates.webp)](docs/screenshots/demo/dark/updates.webp) |
+| Notifications | [![Notifications in light mode](docs/screenshots/demo/light/notifications.webp)](docs/screenshots/demo/light/notifications.webp) | [![Notifications in dark mode](docs/screenshots/demo/dark/notifications.webp)](docs/screenshots/demo/dark/notifications.webp) |
+| Activity | [![Activity in light mode](docs/screenshots/demo/light/activity.webp)](docs/screenshots/demo/light/activity.webp) | [![Activity in dark mode](docs/screenshots/demo/dark/activity.webp)](docs/screenshots/demo/dark/activity.webp) |
+| Settings | [![Settings in light mode](docs/screenshots/demo/light/settings.webp)](docs/screenshots/demo/light/settings.webp) | [![Settings in dark mode](docs/screenshots/demo/dark/settings.webp)](docs/screenshots/demo/dark/settings.webp) |
+| Do’s & Don’ts | [![Do’s & Don’ts in light mode](docs/screenshots/demo/light/guide.webp)](docs/screenshots/demo/light/guide.webp) | [![Do’s & Don’ts in dark mode](docs/screenshots/demo/dark/guide.webp)](docs/screenshots/demo/dark/guide.webp) |
+
+### Simulated workflows and mobile
+
+**New backup verified and restore rehearsed in demo**
+
+[![New backup verified and restore rehearsed in demo](docs/screenshots/demo/flow/01-backup-rehearsed.webp)](docs/screenshots/demo/flow/01-backup-rehearsed.webp)
+
+**Synthetic destination preflight checks passed**
+
+[![Synthetic destination preflight checks passed](docs/screenshots/demo/flow/02-host-preflight.webp)](docs/screenshots/demo/flow/02-host-preflight.webp)
+
+**Porkbun fake DNS delta and explicit confirmation**
+
+[![Porkbun fake DNS delta and explicit confirmation](docs/screenshots/demo/flow/03-confirm-cutover.webp)](docs/screenshots/demo/flow/03-confirm-cutover.webp)
+
+**Simulated cutover only; no DNS changed**
+
+[![Simulated cutover only; no DNS changed](docs/screenshots/demo/flow/04-cutover-complete.webp)](docs/screenshots/demo/flow/04-cutover-complete.webp)
+
+**Selective update recorded after verified backup**
+
+[![Selective update recorded after verified backup](docs/screenshots/demo/flow/05-safe-update.webp)](docs/screenshots/demo/flow/05-safe-update.webp)
+
+**Demo audit trail for backup, preflight, cutover, upgrade**
+
+[![Demo audit trail for backup, preflight, cutover, upgrade](docs/screenshots/demo/flow/06-activity-after-actions.webp)](docs/screenshots/demo/flow/06-activity-after-actions.webp)
+
+**Mobile baseline with native navigation pill**
+
+[![Mobile baseline with native navigation pill](docs/screenshots/demo/mobile/01-overview.webp)](docs/screenshots/demo/mobile/01-overview.webp)
+
+**Native bottom-sheet menu**
+
+[![Native bottom-sheet menu](docs/screenshots/demo/mobile/02-open-navigation.webp)](docs/screenshots/demo/mobile/02-open-navigation.webp)
+
+**Mobile navigation to the simulated migration workflow**
+
+[![Mobile navigation to the simulated migration workflow](docs/screenshots/demo/mobile/03-move.webp)](docs/screenshots/demo/mobile/03-move.webp)
 
 ## Run the dev preview
 
@@ -76,15 +132,18 @@ See the [encrypted archive and read-only SSH preflight guide](docs/secure-transf
 
 ## Development checks
 
+Use Node 24 with Corepack. The UI declares its exact pnpm version; use the committed pnpm lockfile and keep dependency lifecycle scripts disabled.
+
 ```sh
 go vet ./...
 go test -race -count=1 ./...
 golangci-lint run
 govulncheck ./...
 cd ui
-npm ci
-npm run build
-CHROME_EXECUTABLE="$(command -v google-chrome)" npm test
+corepack pnpm install --frozen-lockfile --ignore-scripts
+corepack pnpm audit --audit-level=high
+corepack pnpm run build
+CHROME_EXECUTABLE="$(command -v google-chrome)" corepack pnpm test
 ```
 
 The controller container has no Docker socket, host network, or added capabilities. The architecture notes spell out the host-helper boundary before live operations are added.

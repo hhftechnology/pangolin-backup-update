@@ -12,6 +12,7 @@ const secret = "test-only-operator-credential-at-least-32-bytes"
 
 var files = fstest.MapFS{
 	"index.html":     {Data: []byte("<title>Pangolin Backup</title>")},
+	"logo.svg":       {Data: []byte("<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")},
 	"assets/main.js": {Data: []byte("console.log('ready');")},
 }
 
@@ -28,12 +29,14 @@ func TestHandler(t *testing.T) {
 	}{
 		{"private UI", "GET", "/", "", "", "", 401},
 		{"private API", "GET", "/api/v1/overview", "", "", "", 401},
+		{"private logo", "GET", "/logo.svg", "", "", "", 401},
 		{"private JS", "GET", "/assets/main.js", "", "", "", 401},
 		{"invalid password", "GET", "/", "operator", "wrong", "", 401},
 		{"invalid user", "GET", "/", "root", secret, "", 401},
 		{"overview", "GET", "/api/v1/overview", "operator", secret, "application/json", 200},
 		{"document", "GET", "/", "operator", secret, "text/html", 200},
 		{"guide deep link", "GET", "/guide", "operator", secret, "text/html", 200},
+		{"brand logo", "GET", "/logo.svg", "operator", secret, "image/svg+xml", 200},
 		{"bundle", "GET", "/assets/main.js", "operator", secret, "", 200},
 		{"asset miss", "GET", "/assets/not-found.js", "operator", secret, "", 404},
 		{"no directory listing", "GET", "/assets/", "operator", secret, "", 404},
