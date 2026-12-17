@@ -6,6 +6,8 @@ set -euo pipefail
 umask 077
 
 pangolin='docker.io/fosrl/pangolin:1.28.3@sha256:4c584321065bf8b3be177a30592f91e28e088c50ea5b2e3649438c463a13edc3'
+# Official Docker Hub multi-platform index for the SQLite community image.
+pangolin_previous='docker.io/fosrl/pangolin:1.28.2@sha256:3f6f057c912f0527c5082e415749e633b3e32f0135233acaa4ab703d6885610f'
 traefik='docker.io/library/traefik:3.8.2@sha256:941d9c397e4e3a22376d0c7d188c441375f42ff6314330a67ab9ea5a21c32968'
 gerbil='docker.io/fosrl/gerbil:1.6.1@sha256:03f61662b13d711e2c5f54238deaafe898a718d72dcec38cf0041ad4b932d9d2'
 newt='docker.io/fosrl/newt:1.22.2@sha256:811c1b8c383f344b60e9a264bcc4b087496de9b4a56637e7fc78e3b43c587f34'
@@ -117,14 +119,18 @@ wait_for_api() {
   done
   return 1
 }
-start_stack() {
-  local directory=$1 network=$2
-  docker network create --internal "$network" >/dev/null
+start_app() {
+  local directory=$1 network=$2 image=$3
   docker run -d --pull=never --name "$name-app" --network "$network" --network-alias pangolin \
     --user "$uid_gid" --cap-drop ALL --security-opt no-new-privileges \
     --mount "type=bind,src=$directory/config,dst=/app/config" \
     --mount "type=bind,src=$lab/ca.pem,dst=/fixture-ca.pem,readonly" \
-    -e HOME=/tmp -e NEXT_TELEMETRY_DISABLED=1 "$pangolin" >/dev/null
+    -e HOME=/tmp -e NEXT_TELEMETRY_DISABLED=1 "$image" >/dev/null
+}
+start_stack() {
+  local directory=$1 network=$2 image=${3:-$pangolin}
+  docker network create --internal "$network" >/dev/null
+  start_app "$directory" "$network" "$image"
   docker run -d --pull=never --name "$name-edge" --network "$network" --network-alias "$host" \
     --user "$uid_gid" --cap-drop ALL --security-opt no-new-privileges \
     --mount "type=bind,src=$directory/config,dst=/fixture,readonly" \
@@ -136,16 +142,16 @@ setup_complete() {
     '.success and .data.complete == $expected' >/dev/null
 }
 login() {
-  jq -n --rawfile password "$lab/password" --arg email "$admin" '{email:$email,password:$password}' |
+  jq -n --rawfile password "${1:-$lab/password}" --arg email "$admin" '{email:$email,password:$password}' |
     request -D /tmp/fixture-login-headers -c /tmp/fixture-session -H 'Content-Type: application/json' \
       -H 'X-CSRF-Token: x-csrf-protection' --data-binary @- "$origin/api/v1/auth/login" |
     jq -e '.success and .data == null' >/dev/null
   docker exec "$name-app" grep -qi '^set-cookie:' /tmp/fixture-login-headers
 }
 snapshot_fixture() {
-  local directory=$1 stage=$2
+  local directory=$1 stage=$2 image=${3:-$pangolin}
   "$binary" stage-pangolin-sqlite --compose-dir "$directory" --new-stage "$stage"
-  printf 'services:\n  pangolin:\n    image: %s\n' "$pangolin" > "$stage/compose.yaml"
+  printf 'services:\n  pangolin:\n    image: %s\n' "$image" > "$stage/compose.yaml"
   cp "$directory/config/config.yml" "$directory/config/edge.yml" "$stage/config/"
   cp -r "$directory/config/tls" "$stage/config/tls"
 }
@@ -298,6 +304,98 @@ guard_request() {
   docker exec "$name-$client" curl -qsS --noproxy '*' --max-time 5 --cacert /fixture-ca.pem "$@" "$origin/pabu"
 }
 
+cat > "$lab/keygen.go" <<'GO'
+package main
+import (
+    "log"
+    "os"
+    "filippo.io/age"
+)
+func main() {
+    id, err := age.GenerateHybridIdentity()
+    if err != nil { log.Fatal(err) }
+    if err := os.WriteFile(os.Args[1], []byte(id.String()+"\n"), 0600); err != nil { log.Fatal(err) }
+    if err := os.WriteFile(os.Args[2], []byte(id.Recipient().String()+"\n"), 0600); err != nil { log.Fatal(err) }
+}
+GO
+go run "$lab/keygen.go" "$lab/recovery" "$lab/recipient"
+
+# The fixture runner, not the controller or operator CLI, owns this update.
+# Recreate ONLY its Pangolin container; the TLS edge retains its exact ID.
+phase=update-fixture-source
+docker pull --quiet "$pangolin_previous" >/dev/null
+update_source=$lab/update-source
+update_stage=$lab/update-stage
+update_candidate=$lab/update-candidate
+update_rollback=$lab/update-rollback
+cp -a -- "$source" "$update_source"
+start_stack "$update_source" "$name-before" "$pangolin_previous"
+setup_complete false
+admin=rollback-fixture@fixture.test
+printf 'Aa1!%s' "$(openssl rand -hex 24)" > "$lab/password"
+docker exec "$name-app" pangctl set-admin-credentials --email "$admin" --password "$(cat "$lab/password")" > "$lab/update-bootstrap.log" 2>&1
+setup_complete true
+login
+
+phase=update-fixture-checkpoint
+snapshot_fixture "$update_source" "$update_stage" "$pangolin_previous"
+"$binary" archive create --staged "$update_stage" --recipient-file "$lab/recipient" --output "$lab/pre-upgrade.age"
+update_archive_sha=$(sha256sum "$lab/pre-upgrade.age" | cut -d' ' -f1)
+"$binary" archive prepare-rescue --archive "$lab/pre-upgrade.age" --identity-file "$lab/recovery" \
+  --expected-sha256 "$update_archive_sha" --destination "$update_candidate"
+cmp -s "$update_stage/config/db/db.sqlite" "$update_candidate/config/db/db.sqlite"
+edge_id=$(docker container inspect --format '{{.Id}}' "$name-edge")
+source_image_id=$(docker container inspect --format '{{.Image}}' "$name-app")
+target_image_id=$(docker image inspect --format '{{.Id}}' "$pangolin")
+test "$source_image_id" != "$target_image_id"
+jq -n --arg container "$name-app" '{containers: [$container]}' > "$lab/update-services.json"
+jq -n --arg container "$name-app" --arg image "$pangolin" --arg imageId "$source_image_id" \
+  '{targets:[{container:$container,expectedImageId:$imageId,targetImage:$image}]}' > "$lab/pinned-update.json"
+"$binary" service-inventory --local-docker --manifest "$lab/update-services.json" > "$lab/update-observed.json"
+update_sha=$("$binary" plan-update --inventory "$lab/update-observed.json" --targets "$lab/pinned-update.json" |
+  jq -er 'select(.dryRun and (.canApply|not) and (.changes[0].status == "review_required")) |
+    .planSha256 | select(test("^[0-9a-f]{64}$"))')
+check_update=("$binary" recheck-update --local-docker --manifest "$lab/update-services.json" \
+  --targets "$lab/pinned-update.json" --reviewed-sha256 "$update_sha")
+"${check_update[@]}" >/dev/null
+
+phase=update-fixture-upgrade
+docker stop "$name-app" >/dev/null
+docker rm "$name-app" >/dev/null
+start_app "$update_candidate" "$name-before" "$pangolin"
+wait_for_api
+test "$(docker container inspect --format '{{.Image}}' "$name-app")" = "$target_image_id"
+test "$(docker container inspect --format '{{.Id}}' "$name-edge")" = "$edge_id"
+setup_complete true
+login
+# Confirm state changes on the upgraded copy, not the archived baseline.
+printf 'Bb2!%s' "$(openssl rand -hex 24)" > "$lab/upgrade-password"
+docker exec "$name-app" pangctl set-admin-credentials --email "$admin" --password "$(cat "$lab/upgrade-password")" > "$lab/update-credential.log" 2>&1
+login "$lab/upgrade-password"
+if "${check_update[@]}" >"$lab/old-review.json" 2>"$lab/old-review.log"; then
+  printf '%s\n' 'The pre-upgrade review was still accepted after the container was replaced.' >&2
+  exit 1
+fi
+test ! -s "$lab/old-review.json"
+printf '%s\n' 'Isolated Pangolin 1.28.2 to 1.28.3 upgrade retained HTTPS login, changed only Pangolin, and invalidated the pre-upgrade review.'
+
+phase=update-fixture-rollback
+docker stop "$name-app" >/dev/null
+docker rm "$name-app" >/dev/null
+"$binary" archive prepare-rescue --archive "$lab/pre-upgrade.age" --identity-file "$lab/recovery" \
+  --expected-sha256 "$update_archive_sha" --destination "$update_rollback"
+cmp -s "$update_stage/config/db/db.sqlite" "$update_rollback/config/db/db.sqlite"
+start_app "$update_rollback" "$name-before" "$pangolin_previous"
+wait_for_api
+test "$(docker container inspect --format '{{.Image}}' "$name-app")" = "$source_image_id"
+test "$(docker container inspect --format '{{.Id}}' "$name-edge")" = "$edge_id"
+setup_complete true
+login
+printf '%s\n' 'Isolated rollback restored the exact pre-upgrade SQLite backup, original HTTPS login and pinned 1.28.2 image; Traefik was never recreated.'
+docker stop "$name-edge" "$name-app" >/dev/null
+docker rm "$name-edge" "$name-app" >/dev/null
+docker network rm "$name-before" >/dev/null
+
 phase=source
 start_stack "$source" "$name-before"
 phase=read-only-service-inventory
@@ -351,21 +449,6 @@ print(hashlib.sha256(rows[0][0].encode()).hexdigest())
 PYTHON
 )
 snapshot_fixture "$source" "$staged"
-cat > "$lab/keygen.go" <<'GO'
-package main
-import (
-    "log"
-    "os"
-    "filippo.io/age"
-)
-func main() {
-    id, err := age.GenerateHybridIdentity()
-    if err != nil { log.Fatal(err) }
-    if err := os.WriteFile(os.Args[1], []byte(id.String()+"\n"), 0600); err != nil { log.Fatal(err) }
-    if err := os.WriteFile(os.Args[2], []byte(id.Recipient().String()+"\n"), 0600); err != nil { log.Fatal(err) }
-}
-GO
-go run "$lab/keygen.go" "$lab/recovery" "$lab/recipient"
 "$binary" archive create --staged "$staged" --recipient-file "$lab/recipient" --output "$lab/fixture.age"
 expected_fixture=$(sha256sum "$lab/fixture.age" | cut -d' ' -f1)
 "$binary" archive verify --archive "$lab/fixture.age" --identity-file "$lab/recovery" --expected-sha256 "$expected_fixture"

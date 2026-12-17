@@ -45,3 +45,18 @@ pangolin-backup verify-staged-https \
 ```
 
 The specified address is dialed directly while keeping the HTTP Host and TLS server name unchanged. A CA file is optional and replaces system roots for that check; use an independently trusted fixture CA. The command refuses redirects, mismatched certificates, and missing, unexpected or oversized markers. It does not consult or edit DNS, supply credentials, or enable cutover. A matching marker alone is not proof of Pangolin login, Newt routing, CrowdSec enforcement or readiness.
+
+## Selective update and rollback fixture
+
+The dev cold-restore check also rehearses the pinned Pangolin SQLite
+1.28.2 → 1.28.3 change on an internal Docker network. The fixture saves and
+verifies an encrypted pre-upgrade archive, checks the reviewed image proposal
+against live container identities, then recreates only Pangolin on a restored
+copy. It checks the original HTTPS login and that the pre-upgrade plan no
+longer matches. The fixture changes the candidate's password, then restores a
+fresh copy of the pre-upgrade archive and verifies the original login with the
+pinned 1.28.2 image. Traefik's container ID must remain the same throughout.
+
+This is an acceptance test, not an update or rollback action exposed by the
+controller. It does not execute archived Compose, certify other version pairs,
+change DNS, or touch a user's deployment.
