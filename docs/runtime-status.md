@@ -96,8 +96,9 @@ pangolin-backup rehearse-sqlite-update --isolated-local-docker \
   --expected-sha256 "$BACKUP_SHA256" --account-sha256 "$ACCOUNT_ID_SHA256"
 ```
 
-The command boots source, target and rollback from separate copies of the
-same verified SQLite backup. Each temporary container uses generated config
+The command boots the source, then the candidate against the same working copy of the
+verified SQLite backup. Rollback boots the original image against untouched pre-update bytes
+without candidate sidecars. Each temporary container uses generated config
 and no network. It checks application readiness and the existing account
 before and after boot, then removes the isolated container. It does not run
 archived Compose, install or roll back the live stack, prove HTTPS login or

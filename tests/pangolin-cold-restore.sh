@@ -362,8 +362,8 @@ phase=operator-sqlite-update-rehearsal
   --archive "$lab/pre-upgrade.age" --identity-file "$lab/recovery" \
   --expected-sha256 "$update_archive_sha" --account-sha256 "$(account_digest "$update_source/config/db/db.sqlite")" |
   jq -e --arg archive "$update_archive_sha" --arg source "$pangolin_previous" --arg target "$pangolin" \
-  '.archiveSha256 == $archive and .sourceImage == $source and .targetImage == $target and .sourceBoot and .targetBoot and .rollbackBoot and (.canApply|not)' >/dev/null
-printf '%s\n' 'Operator command verified source, target and rollback boots against the same encrypted SQLite backup; it did not apply an update.'
+  '.archiveSha256 == $archive and .sourceImage == $source and .targetImage == $target and .sourceBoot and .targetBoot and .rollbackBoot and .candidateUsedWorkingDatabase and .rollbackUsedFreshSnapshot and (.canApply|not)' >/dev/null
+printf '%s\n' 'Operator command booted the candidate against the source working SQLite database and rolled back from untouched pre-upgrade bytes.'
 phase=update-fixture-checkpoint
 "$binary" archive prepare-rescue --archive "$lab/pre-upgrade.age" --identity-file "$lab/recovery" \
   --expected-sha256 "$update_archive_sha" --destination "$update_candidate"

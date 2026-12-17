@@ -3,43 +3,89 @@ package rescueboot
 import (
 	"context"
 	"errors"
-	"io"
-	"slices"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestSQLiteRehearsalRestartsFromTheSameArchiveAndNeverApplies(t *testing.T) {
-	expected, account := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	for _, mode := range []string{"success", "failed target", "wrong proof"} {
+func TestRehearsalUsesSourceStateAndRestoresUntouchedBytes(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	for _, mode := range []string{"success", "target failure", "wrong proof", "rollback failure"} {
 		t.Run(mode, func(t *testing.T) {
-			archive := strings.NewReader("one archive")
-			var actual []string
-			report, err := rehearse(t.Context(), archive, "private identity input", expected, account,
-				func(_ context.Context, input io.Reader, _ string, gotDigest, gotAccount, image string) (Report, error) {
-					actual = append(actual, image)
-					raw, err := io.ReadAll(input)
-					if err != nil || string(raw) != "one archive" || gotDigest != expected || gotAccount != account {
-						t.Fatal("proof did not start at the original archive with bound digests")
-					}
-					if image == Image && mode == "failed target" {
-						return Report{}, errors.New("target did not start")
-					}
-					if image == Image && mode == "wrong proof" {
-						gotDigest = strings.Repeat("c", 64)
-					}
-					return Report{ArchiveSHA256: gotDigest, Image: image, SetupComplete: true, AccountPresent: true}, nil
-				})
-			if mode != "success" {
-				if err == nil || report != (Rehearsal{}) || !slices.Equal(actual, []string{previousImage, Image}) {
-					t.Fatalf("failure produced evidence or continued: %+v %v %v", report, err, actual)
-				}
-				return
+			root := t.TempDir()
+			baseline := filepath.Join(root, "baseline")
+			directory := filepath.Join(baseline, "config", "db")
+			if err := os.MkdirAll(directory, 0700); err != nil {
+				t.Fatal(err)
 			}
-			if err != nil || !slices.Equal(actual, []string{previousImage, Image, previousImage}) ||
-				report.ArchiveSHA256 != expected || report.SourceImage != previousImage || report.TargetImage != Image ||
-				!report.SourceBoot || !report.TargetBoot || !report.RollbackBoot || report.CanApply {
-				t.Fatalf("unexpected rehearsal result: %+v %v %v", report, err, actual)
+			original := filepath.Join(directory, "db.sqlite")
+			write := func(path, value string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			expect := func(path, want string) {
+				t.Helper()
+				data, err := os.ReadFile(path)
+				if err != nil || string(data) != want {
+					t.Fatalf("bytes=%q err=%v, want %q", data, err, want)
+				}
+			}
+			write(original, "archived baseline")
+			calls := 0
+			var source string
+			report, err := rehearse(t.Context(), baseline, root, digest, func(_ context.Context, config, db, image string) (Report, error) {
+				calls++
+				current := digest
+				switch calls {
+				case 1:
+					if image != previousImage {
+						t.Fatal("wrong source image")
+					}
+					source = db
+					expect(db, "archived baseline")
+					write(db, "source state")
+				case 2:
+					if db != source || image != Image {
+						t.Fatal("candidate did not boot same source DB")
+					}
+					expect(db, "source state")
+					write(db, "candidate changed state")
+					write(db+"-wal", "candidate sidecar")
+					if mode == "target failure" {
+						return Report{}, errors.New("target stopped")
+					}
+					if mode == "wrong proof" {
+						current = strings.Repeat("b", 64)
+					}
+				case 3:
+					if db == source || image != previousImage {
+						t.Fatal("rollback used mutated DB or wrong image")
+					}
+					expect(db, "archived baseline")
+					expect(original, "archived baseline")
+					if _, err := os.Stat(db + "-wal"); !errors.Is(err, os.ErrNotExist) {
+						t.Fatal("rollback inherited candidate sidecar")
+					}
+					if mode == "rollback failure" {
+						return Report{}, errors.New("rollback stopped")
+					}
+				default:
+					t.Fatal("unexpected additional boot")
+				}
+				return Report{ArchiveSHA256: current, Image: image, SetupComplete: true, AccountPresent: true}, nil
+			})
+			if calls != 3 {
+				t.Fatalf("expected exactly three boot attempts, got %d", calls)
+			}
+			if mode == "success" {
+				if err != nil || !report.SourceBoot || !report.TargetBoot || !report.RollbackBoot || !report.CandidateUsedWorkingDatabase || !report.RollbackUsedFreshSnapshot || report.CanApply {
+					t.Fatalf("bad evidence: %+v %v", report, err)
+				}
+			} else if err == nil || report != (Rehearsal{}) {
+				t.Fatalf("unverified evidence: %+v %v", report, err)
 			}
 		})
 	}

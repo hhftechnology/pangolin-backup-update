@@ -48,9 +48,9 @@ func boot(ctx context.Context, input io.Reader, identity, archiveDigest, account
 	if !digestPattern.MatchString(archiveDigest) || !digestPattern.MatchString(accountDigest) {
 		return Report{}, errors.New("trusted archive and account ID SHA-256 values are required")
 	}
-	docker, err := exec.LookPath("docker")
+	docker, err := rescueDocker()
 	if err != nil {
-		return Report{}, errors.New("local Docker CLI is unavailable")
+		return Report{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 100*time.Second)
 	defer cancel()
@@ -68,11 +68,17 @@ func boot(ctx context.Context, input io.Reader, identity, archiveDigest, account
 	if err != nil {
 		return Report{}, err
 	}
+	return bootConfig(ctx, docker, work, config, database, archiveDigest, accountDigest, image)
+}
+
+func bootConfig(ctx context.Context, docker, work, config, database, archiveDigest, accountDigest, image string) (_ Report, resultErr error) {
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Second)
+	defer cancel()
 	if err := checkAccount(ctx, database, accountDigest); err != nil {
 		return Report{}, err
 	}
 	engine := localDocker{bin: docker, conf: filepath.Join(work, "docker")}
-	if err := os.Mkdir(engine.conf, 0700); err != nil {
+	if err := os.MkdirAll(engine.conf, 0700); err != nil {
 		return Report{}, fmt.Errorf("create private Docker CLI configuration: %w", err)
 	}
 	name := "pabu-boot-" + strings.ToLower(rand.Text())
@@ -113,7 +119,7 @@ func stageConfig(prepared, config string) (string, error) {
 		return "", fmt.Errorf("create disposable boot config: %w", err)
 	}
 	database := filepath.Join(config, "db", "db.sqlite")
-	if err := os.Rename(filepath.Join(prepared, "config", "db", "db.sqlite"), database); err != nil {
+	if err := copySQLiteSnapshot(filepath.Join(prepared, "config", "db", "db.sqlite"), database); err != nil {
 		return "", fmt.Errorf("select the restored SQLite database: %w", err)
 	}
 	secret := sha256.Sum256([]byte(rand.Text()))
@@ -135,6 +141,25 @@ flags:
 		return "", fmt.Errorf("write disposable standalone config: %w", err)
 	}
 	return database, nil
+}
+
+func copySQLiteSnapshot(source, destination string) (resultErr error) {
+	in, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, in.Close()) }()
+	out, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, out.Close()) }()
+	const limit = 64 << 20
+	n, err := io.Copy(out, io.LimitReader(in, limit+1))
+	if err == nil && n > limit {
+		return errors.New("SQLite snapshot exceeds the rehearsal copy limit")
+	}
+	return err
 }
 
 func checkAccount(ctx context.Context, database, expected string) (resultErr error) {
