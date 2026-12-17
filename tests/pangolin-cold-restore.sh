@@ -596,9 +596,11 @@ start_tunnel_edge
 wait_for_tunnel
 
 phase=crowdsec-source
-docker network create --internal "$name-clients" >/dev/null
+docker network create --internal --subnet 172.29.237.0/28 "$name-clients" >/dev/null
 for client in allow deny; do
-  docker run -d --pull=never --name "$name-$client" --network "$name-clients" \
+  client_ip=172.29.237.5
+  if [[ $client == deny ]]; then client_ip=172.29.237.4; fi
+  docker run -d --pull=never --name "$name-$client" --network "$name-clients" --ip "$client_ip" \
     --user "$uid_gid" --cap-drop ALL --security-opt no-new-privileges \
     --mount "type=bind,src=$lab/ca.pem,dst=/fixture-ca.pem,readonly" \
     --entrypoint /bin/sleep "$pangolin" infinity >/dev/null
@@ -740,18 +742,19 @@ printf '%s\n' 'Recovered CrowdSec enforced the archived deny on the trusted HTTP
 phase=operator-newt-tunnel-rehearsal
 # Free the fixture's fixed marker subnet before testing the product-generated
 # sandbox. The recovered stack itself is never used as the marker target.
-docker stop "$name-newt" "$name-origin" >/dev/null
-docker rm "$name-newt" "$name-origin" >/dev/null
-docker network rm "$name-origin" >/dev/null
+docker stop "$name-newt" "$name-origin" "$name-guard" "$name-allow" "$name-deny" >/dev/null
+docker rm "$name-newt" "$name-origin" "$name-guard" "$name-allow" "$name-deny" >/dev/null
+docker network rm "$name-origin" "$name-clients" >/dev/null
 jq -ce '.data | {id:.newtId, secret:.secret}' "$lab/site.json" > "$lab/private-newt.json"
-jq -nce --rawfile key "$lab/crowdsec.key" --arg deny "$old_decision"   '{bouncerKey:($key|rtrimstr("\n")),deniedIp:$deny,unlistedIp:"192.0.2.59"}' > "$lab/private-crowdsec.json"
+jq -nce --rawfile key "$lab/crowdsec.key" --arg deny "$old_decision"   '{bouncerKey:($key|rtrimstr("\n")),deniedIp:$deny,unlistedIp:"172.29.237.5"}' > "$lab/private-crowdsec.json"
 "$binary" rehearse-https-rescue --isolated-local-docker --source-version 1.28.3 \
   --archive "$lab/tunnel.age" --identity-file "$lab/recovery" --server-secret-file "$lab/server-secret" \
   --expected-sha256 "$expected_tunnel" --origin "$origin" --base-domain fixture.test \
   --leaf-sha256 "$leaf_sha" --ca-file "$lab/ca.pem" --account-sha256 "$expected_account" \
   --relay-hostname "$relay" --relay-public-key "$relay_public_key" --newt-fixture-file "$lab/private-newt.json" \
-  --crowdsec-fixture-file "$lab/private-crowdsec.json" |
-  jq -e --arg archive "$expected_tunnel" '.archiveSha256 == $archive and .setupComplete and .relayVerified and .tunnelVerified and .crowdSecDecisionsVerified and (.canCutOver|not)' >/dev/null
+  --crowdsec-fixture-file "$lab/private-crowdsec.json" --crowdsec-bouncer-source "$lab/bouncer.tgz" |
+  jq -e --arg archive "$expected_tunnel" '.archiveSha256 == $archive and .setupComplete and .relayVerified and .tunnelVerified and .crowdSecDecisionsVerified and .crowdSecHTTPVerified and (.canCutOver|not)' >/dev/null
 test -z "$(docker ps -aq --filter 'label=com.docker.compose.project' --filter 'name=pabu-https-')"
 printf '%s\n' 'Operator rehearsal verified the exact isolated marker through the existing Newt identity; direct access and the stopped-Newt path failed.'
 printf '%s\n' 'Operator rehearsal verified an archived CrowdSec decision and original bouncer authentication in the generated isolated stack.'
+printf '%s\n' 'The generated HTTPS guard returned 403 to the archived banned client while the unlisted client received the exact Newt marker.'

@@ -139,3 +139,20 @@ the checked database into private container memory. It checks that the
 original key returns the archived ban, that the comparison address is
 unlisted, and that an invalid key is rejected. It does not import archived
 CrowdSec YAML, start a Traefik bouncer, or verify HTTP enforcement.
+
+Add `--crowdsec-bouncer-source` to verify enforcement as well as the local
+decision API. Provide the offline source tarball for the existing pinned
+[Traefik bouncer commit](https://github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/tree/b0431e2e530cadd629583288909b462c8a6e9669).
+The command checks its exact SHA-256
+`159b617a2a7d79d1325a20b2a91b73583c5ed1ba7cc437ea1a92f8d213532fd6`
+and rejects other packages or unsafe entries. It never fetches plugin code
+or uses any plugin from the recovery archive.
+
+This optional fixture also requires the Newt marker profile. The client
+subnet `172.29.237.0/28` must be free: use the archived ban for
+`172.29.237.4` and the known unlisted comparison address `172.29.237.5`.
+A temporary TLS guard must return HTTP 403 to the banned client while
+the unlisted client receives the exact Newt marker. Both requests use the
+original hostname and checked certificate. This is an isolated enforcement
+test, not a restore of custom rules, a production deployment or cutover
+approval.

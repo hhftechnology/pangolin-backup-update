@@ -27,7 +27,7 @@ type composeCall func(context.Context, time.Duration, io.Reader, ...string) ([]b
 
 // rehearseNewt tests an existing raw route against an isolated, generated
 // witness. It never takes a user URL or sends credentials to an external host.
-func rehearseNewt(ctx context.Context, compose composeCall, credential NewtFixtureCredential, ca []byte, marker string) error {
+func rehearseNewt(ctx context.Context, compose composeCall, credential NewtFixtureCredential, ca []byte, marker string, whileConnected func(context.Context) error) error {
 	origin := "http://" + backup.RescueMarkerAddress + ":" + backup.RescueMarkerPort + backup.RescueMarkerPath
 	routed := "http://gerbil:" + backup.RescueTunnelPort + backup.RescueMarkerPath
 	request := func(ctx context.Context, service, endpoint string) ([]byte, error) {
@@ -59,6 +59,11 @@ func rehearseNewt(ctx context.Context, compose composeCall, credential NewtFixtu
 		return request(ctx, "pangolin", routed)
 	}); err != nil {
 		return errors.New("the restored Newt route did not return the exact private marker")
+	}
+	if whileConnected != nil {
+		if err := whileConnected(ctx); err != nil {
+			return err
+		}
 	}
 	if _, err := compose(ctx, 15*time.Second, nil, "stop", "--timeout", "4", "newt"); err != nil {
 		return errors.New("could not stop the isolated Newt to check route dependency")

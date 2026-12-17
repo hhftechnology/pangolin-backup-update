@@ -39,6 +39,7 @@ type HTTPSRescueProfile struct {
 	Relay         *RescueRelay
 	FixtureMarker string
 	CrowdSec      bool
+	Enforcement   bool
 }
 
 // PrepareHTTPSRescue builds only an isolated rehearsal project. It never uses
@@ -95,6 +96,11 @@ func PrepareHTTPSRescue(ctx context.Context, source io.Reader, dest string, prof
 			return err
 		}
 	}
+	if profile.Enforcement {
+		if err := stageGuardConfig(project, hostname); err != nil {
+			return fmt.Errorf("stage the fixed guard rehearsal configuration: %w", err)
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -132,6 +138,9 @@ func validateHTTPSRescueProfile(profile HTTPSRescueProfile) (string, error) {
 		if _, err := decodeWireGuardKey(profile.Relay.PublicKey); err != nil {
 			return "", errors.New("relay rehearsal requires the original relay public key")
 		}
+	}
+	if profile.Enforcement && (!profile.CrowdSec || profile.FixtureMarker == "") {
+		return "", errors.New("HTTP enforcement rehearsal requires both CrowdSec and the isolated Newt fixture")
 	}
 	if profile.FixtureMarker != "" && (!rescueMarkerPattern.MatchString(profile.FixtureMarker) ||
 		profile.Relay == nil || profile.Roots == nil || origin.Port() != "8443") {
@@ -332,6 +341,9 @@ func httpsRescueCompose(hostname, uid string, profile HTTPSRescueProfile) ([]byt
 	}
 	if profile.CrowdSec {
 		services["crowdsec"] = crowdSecRescueService()
+	}
+	if profile.Enforcement {
+		addGuardFixture(services, networks, uid)
 	}
 	spec := map[string]any{"services": services, "networks": networks}
 	data, err := json.MarshalIndent(spec, "", "  ")

@@ -28,13 +28,14 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 	secretFile := f.String("server-secret-file", "", "private file containing the original Pangolin server secret")
 	identity := f.String("identity-file", "", "private recovery identity file")
 	digest := f.String("expected-sha256", "", "independently recorded ciphertext SHA-256")
-	var dest, account, newtFile, crowdSecFile string
+	var dest, account, newtFile, crowdSecFile, bouncerFile string
 	var allowDocker bool
 	if boot {
 		f.BoolVar(&allowDocker, "isolated-local-docker", false, "permit boot on a disposable local Docker host")
 		f.StringVar(&account, "account-sha256", "", "independently recorded preexisting account ID SHA-256")
 		f.StringVar(&newtFile, "newt-fixture-file", "", "private JSON with the existing isolated Newt ID and secret")
 		f.StringVar(&crowdSecFile, "crowdsec-fixture-file", "", "private JSON with the original CrowdSec bouncer key and comparison addresses")
+		f.StringVar(&bouncerFile, "crowdsec-bouncer-source", "", "local tar.gz matching the supported pinned bouncer SHA-256")
 	} else {
 		f.StringVar(&dest, "destination", "", "new project directory in a private parent")
 	}
@@ -96,7 +97,14 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 			}
 			crowdsec = &fixture
 		}
-		report, err := rescueboot.RunHTTPS(ctx, reader, profile, ca, key, *digest, account, newt, crowdsec)
+		var bouncer []byte
+		if bouncerFile != "" {
+			bouncer, err = readBounded(bouncerFile, false, 16<<20)
+			if err != nil || len(bouncer) == 0 {
+				return errors.New("could not read the bounded local bouncer package")
+			}
+		}
+		report, err := rescueboot.RunHTTPS(ctx, reader, profile, ca, key, *digest, account, newt, crowdsec, bouncer)
 		if err != nil {
 			return err
 		}

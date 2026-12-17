@@ -21,7 +21,7 @@ func TestNewtProofNeverStagesCredentialWhenDirectMarkerIsReachable(t *testing.T)
 		t.Fatal("unexpected command during isolation proof")
 		return nil, nil
 	}
-	if err := rehearseNewt(t.Context(), mock, NewtFixtureCredential{}, nil, "expected-marker"); err == nil ||
+	if err := rehearseNewt(t.Context(), mock, NewtFixtureCredential{}, nil, "expected-marker", nil); err == nil ||
 		!strings.Contains(err.Error(), "reachable outside") {
 		t.Fatalf("did not reject a directly reachable marker: %v", err)
 	}
