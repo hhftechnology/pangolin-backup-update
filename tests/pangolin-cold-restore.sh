@@ -126,7 +126,8 @@ setup_complete() {
 }
 login() {
   jq -n --rawfile password "$lab/password" --arg email "$admin" '{email:$email,password:$password}' |
-    request -D /tmp/fixture-login-headers -H 'Content-Type: application/json' --data-binary @- "$origin/api/v1/auth/login" |
+    request -D /tmp/fixture-login-headers -H 'Content-Type: application/json' \
+      -H 'X-CSRF-Token: x-csrf-protection' --data-binary @- "$origin/api/v1/auth/login" |
     jq -e '.success and .data == null' >/dev/null
   docker exec "$name-app" grep -qi '^set-cookie:' /tmp/fixture-login-headers
 }
