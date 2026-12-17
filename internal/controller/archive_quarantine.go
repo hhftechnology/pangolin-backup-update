@@ -142,3 +142,30 @@ func isRetentionDigest(s string) bool {
 	_, err := hex.DecodeString(s)
 	return err == nil
 }
+
+// afterScheduledArchive runs once in the same worker that sealed the slot.
+// It never runs for an already completed slot or for manual backups.
+func (e *stagedArchiveEndpoints) afterScheduledArchive(ctx context.Context, id, digest string) error {
+	if !state.IsScheduledArchiveID(id) || !isRetentionDigest(digest) {
+		return errQuarantineConflict
+	}
+	moveCtx, done := context.WithTimeout(ctx, 12*time.Second)
+	defer done()
+	lockCtx, release := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer release()
+	return e.verifier.db.WithRetentionSnapshot(lockCtx, e.scope, e.verifier.fingerprint, func(snapshot state.RetentionSnapshot) error {
+		if len(snapshot.History) == 0 {
+			return errQuarantineConflict
+		}
+		latest := snapshot.History[0]
+		if latest.ID != id || latest.Status != "sealed" || latest.CiphertextSHA256 != digest || latest.RetentionScope != e.scope {
+			// A newer reservation or a changed scope superseded this run.
+			return nil
+		}
+		plan, err := e.retentionPlanFrom(moveCtx, time.Now(), snapshot)
+		if err != nil || plan.Candidate == nil {
+			return err
+		}
+		return moveVaultArchive(moveCtx, e.config.VaultDirectory, plan.Candidate.ID+".age", plan.Candidate.Digest, false)
+	})
+}

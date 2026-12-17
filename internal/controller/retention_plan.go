@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
@@ -59,7 +60,7 @@ func (e *stagedArchiveEndpoints) retentionPlan(w http.ResponseWriter, r *http.Re
 
 // A preview is not authorization. Only the recent bounded ledger is in view,
 // all keeper ciphertexts must still match, and a trusted fresh rehearsal must
-// protect one of those keepers. Review at most one old file per request.
+// protect the newest verified anchor as well. Review at most one old file per request.
 func (e *stagedArchiveEndpoints) buildRetentionPlan(ctx context.Context, now time.Time) (retentionPlanResult, error) {
 	var result retentionPlanResult
 	err := e.verifier.db.WithRetentionSnapshot(ctx, e.scope, e.verifier.fingerprint, func(snapshot state.RetentionSnapshot) error {
@@ -81,31 +82,38 @@ func (e *stagedArchiveEndpoints) retentionPlanFrom(ctx context.Context, now time
 	}
 	var keepers []retentionPlanTarget
 	var anchor *time.Time
+	var anchorTarget retentionPlanTarget
 	var candidate *retentionPlanTarget
 	var candidateFinished time.Time
-	for _, entry := range entries {
+	anchorRow, candidateRow := -1, -1
+	for index, entry := range entries {
 		if entry.Quarantined || entry.RetentionScope != e.scope || entry.Status != "sealed" || entry.CiphertextSHA256 == "" || entry.FinishedAt == nil {
 			continue
 		}
 		target := retentionPlanTarget{ID: entry.ID, Digest: entry.CiphertextSHA256}
+		if entry.RecoveryVerifiedAt != nil && !entry.RecoveryVerifiedAt.After(now) &&
+			now.Sub(*entry.RecoveryVerifiedAt) <= maxRetentionProofAge && entry.RecoveryVerifiedAt.Unix() >= entry.FinishedAt.Unix() {
+			anchor, anchorTarget, result.AnchorID, anchorRow = entry.RecoveryVerifiedAt, target, entry.ID, index
+		}
 		if len(keepers) < e.keep {
 			keepers = append(keepers, target)
-			if entry.RecoveryVerifiedAt != nil && !entry.RecoveryVerifiedAt.After(now) &&
-				now.Sub(*entry.RecoveryVerifiedAt) <= maxRetentionProofAge && !entry.RecoveryVerifiedAt.Before(*entry.FinishedAt) {
-				anchor = entry.RecoveryVerifiedAt
-				result.AnchorID = entry.ID
-			}
 		} else if !entry.Protected && entry.RecoveryVerifiedAt == nil {
-			candidate, candidateFinished = &target, *entry.FinishedAt
+			candidate, candidateFinished, candidateRow = &target, *entry.FinishedAt, index
 		}
 	}
 	switch {
 	case candidate == nil:
 		result.Status = "nothing-to-review"
 		return result, nil
-	case anchor == nil || candidateFinished.After(*anchor):
+	case anchor == nil || anchorRow >= candidateRow || candidateFinished.Unix() > anchor.Unix():
 		result.Reason = "fresh-keeper-rehearsal-required"
 		return result, nil
+	}
+	// A scheduled run may make a newer backup than the latest known-good
+	// archive. Preserve and recheck that extra keeper, rather than requiring
+	// a rehearsal of the just-created file before considering older copies.
+	if !slices.Contains(keepers, anchorTarget) {
+		keepers = append(keepers, anchorTarget)
 	}
 	for _, target := range keepers {
 		if status, err := checkVaultCopy(ctx, e.config.VaultDirectory, target.ID+".age", target.Digest); err != nil || status != "matches" {

@@ -114,9 +114,10 @@ When a recovery verifier is enrolled, **Backups → Retention review** checks
 the same private vault on demand. It looks at up to 30 recorded attempts,
 keeps the configured count of newest sealed backups, and never considers
 unconfirmed, protected or differently enrolled copies. It reviews at most
-one older copy. The newest retained set must include a verified rehearsal
-within the past seven days and newer than the candidate, and every retained
-file plus the candidate must still match its stored fingerprint. A timeout,
+one older copy. A kept recovery point must have a verified rehearsal within the past seven
+days that is newer than the candidate. It is protected in addition to the
+newest retained set if needed. Every retained file plus the candidate must
+still match its stored fingerprint. A timeout,
 missing file or mismatch holds the plan. Review does not move or delete
 anything. The review fingerprint identifies the exact set at that time; it
 is not authorization or long-lived proof of a stored copy.
@@ -131,4 +132,12 @@ private `.pabu-retention-quarantine` directory without overwriting anything.
 Choose **Return to vault** to restore its original path. The bytes are never
 deleted, and quarantine does not free disk space. If both paths appear or a
 move reports uncertainty, stop and inspect the two locations rather than
-retrying. Automated moves and permanent deletion are not enabled.
+retrying. To automatically review and quarantine at most one eligible file after a
+successfully sealed scheduled capture, also set
+`PABU_ARCHIVE_AUTO_QUARANTINE=1` with an enabled backup schedule. The
+controller preserves the latest verified recovery point even if it has aged
+out of the recent set. If evidence is missing or stale, a file changed, a
+newer reservation took over, or the capture did not seal, nothing moves.
+The same slot is never replayed after a restart. Return and then protect a file
+if you want to keep it out of subsequent reviews. Permanent deletion is not
+implemented, and automatic quarantine does not free disk space.

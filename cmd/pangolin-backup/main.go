@@ -118,7 +118,12 @@ func run(ctx context.Context) (result error) {
 			result = errors.Join(result, errors.New("could not close SQLite state"))
 		}
 	}()
+	autoQuarantine := env("PABU_ARCHIVE_AUTO_QUARANTINE", "")
+	if autoQuarantine != "" && autoQuarantine != "1" {
+		return errors.New("PABU_ARCHIVE_AUTO_QUARANTINE must be empty or 1")
+	}
 	schedule, err := controller.NewBackupSchedule(controller.BackupScheduleOptions{
+		AutoQuarantine: autoQuarantine == "1",
 		AllowPause:     env("PABU_BACKUP_ALLOW_OPERATOR_PAUSE", "") == "1",
 		LegacyDailyUTC: env("PABU_BACKUP_DAILY_UTC", ""),
 		Time:           env("PABU_BACKUP_TIME", ""),

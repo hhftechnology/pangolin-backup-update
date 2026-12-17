@@ -24,16 +24,18 @@ type scheduledArchiveStore interface {
 }
 
 type BackupSchedule struct {
-	at         time.Time
-	location   *time.Location
-	days       uint8
-	allowPause bool
-	archive    *stagedArchiveEndpoints
-	db         scheduledArchiveStore
+	at             time.Time
+	location       *time.Location
+	days           uint8
+	allowPause     bool
+	autoQuarantine bool
+	archive        *stagedArchiveEndpoints
+	db             scheduledArchiveStore
 }
 
 type BackupScheduleOptions struct {
 	AllowPause     bool
+	AutoQuarantine bool
 	LegacyDailyUTC string
 	Time           string
 	Timezone       string
@@ -76,7 +78,7 @@ func NewBackupSchedule(options BackupScheduleOptions) (*BackupSchedule, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &BackupSchedule{at: at, location: location, days: selected, allowPause: options.AllowPause}, nil
+	return &BackupSchedule{at: at, location: location, days: selected, allowPause: options.AllowPause, autoQuarantine: options.AutoQuarantine}, nil
 }
 
 func scheduleDays(input string) (uint8, error) {
@@ -121,6 +123,9 @@ func (s *BackupSchedule) configure(archive *stagedArchiveEndpoints) error {
 	db, ok := archive.db.(scheduledArchiveStore)
 	if !ok || archive.config.SQLiteSourceDirectory == "" {
 		return errors.New("backup schedule requires enrolled Pangolin SQLite or recovery bundle capture and durable archive state")
+	}
+	if s.autoQuarantine && (archive.config.RetentionQuarantine != "1" || archive.verifier == nil) {
+		return errors.New("scheduled auto-quarantine requires reversible retention quarantine and an enrolled recovery verifier")
 	}
 	s.archive, s.db = archive, db
 	return nil
@@ -181,16 +186,17 @@ func (s *BackupSchedule) nextSlot(now time.Time) *time.Time {
 
 func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 	type response struct {
-		Enabled  bool                     `json:"enabled"`
-		Pause    *state.SchedulePause     `json:"pause,omitempty"`
-		CanPause bool                     `json:"canPause,omitempty"`
-		AtLocal  string                   `json:"atLocal,omitempty"`
-		AtUTC    string                   `json:"atUtc,omitempty"`
-		Zone     string                   `json:"timezone,omitempty"`
-		Weekday  string                   `json:"weekday,omitempty"`
-		Days     []string                 `json:"weekdays,omitempty"`
-		NextUTC  *time.Time               `json:"nextUtc,omitempty"`
-		Latest   *state.StageArchiveEntry `json:"latest,omitempty"`
+		Enabled        bool                     `json:"enabled"`
+		Pause          *state.SchedulePause     `json:"pause,omitempty"`
+		CanPause       bool                     `json:"canPause,omitempty"`
+		AutoQuarantine bool                     `json:"autoQuarantine,omitempty"`
+		AtLocal        string                   `json:"atLocal,omitempty"`
+		AtUTC          string                   `json:"atUtc,omitempty"`
+		Zone           string                   `json:"timezone,omitempty"`
+		Weekday        string                   `json:"weekday,omitempty"`
+		Days           []string                 `json:"weekdays,omitempty"`
+		NextUTC        *time.Time               `json:"nextUtc,omitempty"`
+		Latest         *state.StageArchiveEntry `json:"latest,omitempty"`
 	}
 	if s == nil {
 		respondJSON(w, http.StatusOK, response{})
@@ -207,7 +213,7 @@ func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := response{Enabled: true, AtLocal: s.at.Format("15:04"), Zone: s.location.String(),
-		Latest: latest, Pause: &pause, CanPause: s.allowPause}
+		Latest: latest, Pause: &pause, CanPause: s.allowPause, AutoQuarantine: s.autoQuarantine}
 	if !pause.Paused {
 		result.NextUTC = s.nextSlot(time.Now())
 	}
@@ -278,6 +284,13 @@ func (s *BackupSchedule) capture(ctx context.Context, id string, now time.Time) 
 	cleanup, done := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer done()
 	finishErr := s.db.FinishStageArchive(cleanup, id, digest, time.Now())
+	if err == nil && finishErr == nil && digest != "" && s.autoQuarantine && ctx.Err() == nil {
+		// The new backup has already been durably sealed. A retention failure
+		// does not downgrade it or make this schedule slot eligible again.
+		if moveErr := s.archive.afterScheduledArchive(ctx, id, digest); moveErr != nil {
+			slog.Warn("scheduled retention quarantine could not be confirmed")
+		}
+	}
 	return true, errors.Join(err, finishErr)
 }
 

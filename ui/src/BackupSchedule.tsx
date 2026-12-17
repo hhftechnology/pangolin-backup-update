@@ -6,7 +6,7 @@ import { Heading, Text } from './yads/components/Text'
 
 type Attempt = { stageId: string; status: 'reserved' | 'unconfirmed' | 'sealed'; startedAt: string }
 type Pause = { revision: number; paused: boolean }
-type Schedule = { enabled: false } | { enabled: true; time: string; timezone: string; nextUtc?: string; days: string[]; latest?: Attempt; pause?: Pause; canPause: boolean }
+type Schedule = { enabled: false } | { enabled: true; time: string; timezone: string; nextUtc?: string; days: string[]; latest?: Attempt; pause?: Pause; canPause: boolean; autoQuarantine: boolean }
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
@@ -41,7 +41,8 @@ function parseSchedule(input: unknown): Schedule {
       typeof control.paused !== 'boolean') throw new Error('Invalid pause state')
     pause = { revision: control.revision, paused: control.paused }
   }
-  if ((value.canPause !== undefined && typeof value.canPause !== 'boolean') ||
+  if ((value.autoQuarantine !== undefined && typeof value.autoQuarantine !== 'boolean') ||
+      (value.canPause !== undefined && typeof value.canPause !== 'boolean') ||
       (value.canPause === true && !pause) || (pause?.paused && value.nextUtc !== undefined)) throw new Error('Invalid schedule control')
   let latest: Attempt | undefined
   if (value.latest !== undefined) {
@@ -51,7 +52,7 @@ function parseSchedule(input: unknown): Schedule {
       (attempt.status !== 'reserved' && attempt.status !== 'unconfirmed' && attempt.status !== 'sealed')) throw new Error('Invalid scheduled attempt')
     latest = { stageId: attempt.stageId, status: attempt.status, startedAt: attempt.startedAt }
   }
-  return { enabled: true, time, timezone, nextUtc: value.nextUtc, days, latest, pause, canPause: value.canPause === true }
+  return { enabled: true, time, timezone, nextUtc: value.nextUtc, days, latest, pause, canPause: value.canPause === true, autoQuarantine: value.autoQuarantine === true }
 }
 
 export function BackupSchedule() {
@@ -114,7 +115,11 @@ export function BackupSchedule() {
               <Text>Latest scheduled attempt: {result.latest.stageId}.age</Text>
               <Badge>{result.latest.status === 'sealed' ? 'Sealed, not restore-tested' : 'Not confirmed'}</Badge>
             </>}
-            <Text color="subtle">Missed windows are not backfilled. Unconfirmed attempts are not retried. Archives are not automatically pruned.</Text>
+            <Text color="subtle">Missed windows are not backfilled. Unconfirmed attempts are not retried.</Text>
+            {result.autoQuarantine ? <>
+              <Badge>Automatic quarantine on</Badge>
+              <Text color="subtle">After a successful scheduled backup, the controller can move one verified older copy into quarantine. No files are deleted.</Text>
+            </> : <Text color="subtle">Archives are not automatically moved or deleted.</Text>}
           </>}
       </div>
       {result && result !== 'unavailable' && result.enabled && result.canPause && result.pause &&
