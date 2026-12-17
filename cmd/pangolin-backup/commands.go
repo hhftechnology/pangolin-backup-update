@@ -22,7 +22,7 @@ import (
 )
 
 func command(ctx context.Context, args []string, out io.Writer) error {
-	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, probe-staged-pangolin, boot-rescue, or check-upstream"
+	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, probe-staged-pangolin, boot-rescue, check-upstream, or service-inventory"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -39,6 +39,8 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 		return probeStagedPangolin(ctx, args[1:], out)
 	case "boot-rescue":
 		return bootRescue(ctx, args[1:], out)
+	case "service-inventory":
+		return serviceInventory(ctx, args[1:], out)
 	case "check-upstream":
 		return checkUpstream(ctx, args[1:], out, upstream.Check)
 	default:

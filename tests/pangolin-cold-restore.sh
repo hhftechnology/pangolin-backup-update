@@ -300,6 +300,13 @@ guard_request() {
 
 phase=source
 start_stack "$source" "$name-before"
+phase=read-only-service-inventory
+jq -n --arg container "$name-app" '{containers: [$container]}' > "$lab/services.json"
+image_id=$(docker container inspect --format '{{.Image}}' "$name-app")
+"$binary" service-inventory --local-docker --manifest "$lab/services.json" |
+  jq -e --arg container "$name-app" --arg image "$pangolin" --arg imageId "$image_id" \
+    '.services | length == 1 and .[0] == {container:$container,state:"running",configuredImage:$image,imageId:$imageId}' >/dev/null
+printf '%s\n' 'Read-only service inventory matched the exact enrolled container and local image ID.'
 phase=bootstrap
 setup_complete false
 admin=backup-fixture@fixture.test

@@ -1,0 +1,177 @@
+// Package serviceinventory projects a few local Docker fields for explicitly
+// enrolled names. It does not enumerate containers, inspect image metadata,
+// connect to a registry, or expose environment or arbitrary inspect data.
+package serviceinventory
+
+import (
+	"context"
+	jsonv2 "encoding/json/v2"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	MaxManifestBytes = 4096
+	maxContainers    = 12
+	maxOutput        = 2048
+	socket           = "/var/run/docker.sock"
+	projection       = `{"name":{{json .Name}},"configuredImage":{{json .Config.Image}},"imageId":{{json .Image}},"state":{{json .State.Status}}}`
+)
+
+var (
+	containerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$`)
+	idLike        = regexp.MustCompile(`^[a-fA-F0-9]{1,64}$`)
+	imageID       = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+	// Deliberately conservative: ordinary registry names (optionally with a
+	// port), repository path components and an optional tag or sha256 digest.
+	// This is a display guard, not an image resolver.
+	imageRef = regexp.MustCompile(`^(?:[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?/)?[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*(?::[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(?:@sha256:[a-f0-9]{64})?$`)
+)
+
+type Service struct {
+	Container       string `json:"container"`
+	State           string `json:"state"`
+	ConfiguredImage string `json:"configuredImage,omitempty"`
+	ImageID         string `json:"imageId,omitempty"`
+	Detail          string `json:"detail,omitempty"`
+}
+
+type Report struct {
+	Services []Service `json:"services"`
+}
+
+type inspect func(context.Context, string) ([]byte, error)
+
+func enrollment(raw []byte) ([]string, error) {
+	var manifest struct {
+		Containers []string `json:"containers"`
+	}
+	if len(raw) > MaxManifestBytes || jsonv2.Unmarshal(raw, &manifest, jsonv2.RejectUnknownMembers(true)) != nil ||
+		len(manifest.Containers) == 0 || len(manifest.Containers) > maxContainers {
+		return nil, errors.New("manifest must contain one to twelve exact enrolled container names")
+	}
+	seen := make(map[string]bool, len(manifest.Containers))
+	for _, name := range manifest.Containers {
+		if !containerName.MatchString(name) || idLike.MatchString(name) || seen[name] {
+			return nil, errors.New("manifest contains an invalid, ID-like, or duplicate container name")
+		}
+		seen[name] = true
+	}
+	return manifest.Containers, nil
+}
+
+// RunLocal requires Linux's explicit conventional local Docker socket and a
+// trusted system Docker CLI. It ignores the caller's Docker context and env.
+func RunLocal(ctx context.Context, manifest []byte) (_ Report, resultErr error) {
+	names, err := enrollment(manifest)
+	if err != nil {
+		return Report{}, err
+	}
+	info, err := os.Lstat(socket)
+	if err != nil || info.Mode()&os.ModeSocket == 0 {
+		return Report{}, errors.New("the explicit local Docker socket is not available")
+	}
+	var docker string
+	for _, candidate := range []string{"/usr/bin/docker", "/usr/local/bin/docker"} {
+		file, err := os.Stat(candidate)
+		if err == nil && file.Mode().IsRegular() && file.Mode().Perm()&0100 != 0 {
+			docker = candidate
+			break
+		}
+	}
+	if docker == "" {
+		return Report{}, errors.New("a trusted system Docker CLI was not found")
+	}
+	dir, err := os.MkdirTemp("", "pabu-service-inventory-")
+	if err != nil {
+		return Report{}, errors.New("could not prepare private Docker CLI settings")
+	}
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			resultErr = errors.Join(resultErr, errors.New("could not clean private Docker CLI settings"))
+		}
+	}()
+	return observe(ctx, names, func(ctx context.Context, name string) ([]byte, error) {
+		return probe(ctx, docker, dir, name)
+	})
+}
+
+func probe(ctx context.Context, docker, settings, name string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, docker, "--config", settings, "--host=unix://"+socket,
+		"container", "inspect", "--format", projection, "--", name)
+	cmd.Env = []string{"HOME=" + settings, "PATH=/usr/bin:/bin", "LANG=C"}
+	cmd.WaitDelay = 500 * time.Millisecond
+	var output boundedOutput
+	cmd.Stdout, cmd.Stderr = &output, io.Discard
+	if err := cmd.Run(); err != nil || output.truncated {
+		return nil, errors.New("local container observation unavailable")
+	}
+	return output.data, nil
+}
+
+type boundedOutput struct {
+	data      []byte
+	truncated bool
+}
+
+func (b *boundedOutput) Write(p []byte) (int, error) {
+	n := min(len(p), maxOutput-len(b.data))
+	b.data = append(b.data, p[:n]...)
+	b.truncated = b.truncated || n != len(p)
+	return len(p), nil
+}
+
+func observe(ctx context.Context, names []string, call inspect) (Report, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	report := Report{Services: make([]Service, 0, len(names))}
+	for _, name := range names {
+		if ctx.Err() != nil {
+			return Report{}, ctx.Err()
+		}
+		value, err := call(ctx, name)
+		if ctx.Err() != nil {
+			return Report{}, ctx.Err()
+		}
+		if err != nil {
+			report.Services = append(report.Services, Service{Container: name, State: "unavailable"})
+			continue
+		}
+		report.Services = append(report.Services, parseProjected(name, value))
+	}
+	return report, nil
+}
+
+func parseProjected(name string, value []byte) Service {
+	item := Service{Container: name, State: "unavailable"}
+	var data struct {
+		Name            string `json:"name"`
+		ConfiguredImage string `json:"configuredImage"`
+		ImageID         string `json:"imageId"`
+		State           string `json:"state"`
+	}
+	if len(value) > maxOutput || jsonv2.Unmarshal(value, &data, jsonv2.RejectUnknownMembers(true)) != nil ||
+		data.Name != "/"+name || !imageID.MatchString(data.ImageID) {
+		return item
+	}
+	switch data.State {
+	case "created", "restarting", "running", "removing", "paused", "exited", "dead":
+		item.State, item.ImageID = data.State, data.ImageID
+	default:
+		return item
+	}
+	if len(data.ConfiguredImage) <= 256 && !strings.Contains(data.ConfiguredImage, "..") &&
+		(imageID.MatchString(data.ConfiguredImage) || imageRef.MatchString(data.ConfiguredImage)) {
+		item.ConfiguredImage = data.ConfiguredImage
+	} else {
+		item.Detail = "configured_image_reference_unrecognized"
+	}
+	return item
+}

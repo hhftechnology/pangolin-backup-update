@@ -20,3 +20,31 @@ A passing test, a command you can run, and a complete deployed workflow are diff
 | Updates | Read-only Overview card and operator CLI | Enter the installed Pangolin version or run `pangolin-backup check-upstream --installed X.Y.Z`. Both compare with Pangolin's official stable release on GitHub. The UI distinguishes fresh, stale, unknown and failed results. An opt-in controller worker can compare the administrator-enrolled version once per 24 hours and retain its result across restart. It does not detect installed versions, check compatibility, or install anything. |
 
 The supported production entry points are the controller binary and the restricted Linux SSH preflight helper. Run the checks in CI and [the isolated recovery matrix](recovery-acceptance.md); a passing controller image is not evidence that the multi-service recovery is ready.
+
+
+## Exact local container image inventory
+
+On Linux, create a private JSON manifest containing only the exact container
+names you want to inspect (one through twelve). Hexadecimal ID-like strings,
+prefixes, wildcards, and duplicate names are not enrollment options.
+
+```json
+{"containers":["pangolin","pangolin-gerbil","pangolin-traefik"]}
+```
+
+```sh
+chmod 600 inventory.json
+pangolin-backup service-inventory --local-docker --manifest inventory.json
+```
+
+This operator CLI uses only the local `/var/run/docker.sock` and the system
+Docker CLI, ignoring Docker contexts and remote environment settings. Use it
+only from an already trusted operator host. Do not mount a Docker socket into
+the controller to run this command. No container is started, stopped, modified,
+or scanned outside the enrollment. The command never pulls or queries a
+registry. It returns each exact container's observed state, its configured
+image reference if recognized, and the local immutable image ID used by that
+container. Tags may be mutable; an image ID is not proof of a running binary's
+version nor a registry digest. Stopped containers remain labeled as such.
+Failed, missing, or mismatched observations are reported as unavailable.
+Output excludes raw Docker output, environment, and unrelated containers.
