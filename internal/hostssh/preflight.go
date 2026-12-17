@@ -67,7 +67,7 @@ func Preflight(ctx context.Context, cfg Config) (Report, error) {
 	address, err := netip.ParseAddrPort(cfg.Address)
 	if err != nil || address.Port() == 0 || address.Addr().Zone() != "" ||
 		address.Addr().Is4In6() || address.Addr().IsUnspecified() || address.Addr().IsLinkLocalUnicast() ||
-		address.Addr().IsMulticast() || !login(cfg.User) || !fingerprint(cfg.HostKeyFingerprint) ||
+		address.Addr().IsMulticast() || !ValidUser(cfg.User) || !ValidFingerprint(cfg.HostKeyFingerprint) ||
 		len(cfg.PrivateKey) == 0 || len(cfg.PrivateKey) > maxPrivateKey ||
 		cfg.Timeout < 0 || cfg.Timeout > maxTimeout {
 		return Report{}, ErrConfig
@@ -218,7 +218,8 @@ func readReport(input []byte) (Report, error) {
 	return report, nil
 }
 
-func login(s string) bool {
+// ValidUser requires a dedicated, unprivileged Linux user name.
+func ValidUser(s string) bool {
 	return len(s) > 0 && len(s) <= 32 && s != "root" &&
 		(s[0] == '_' || (s[0] >= 'a' && s[0] <= 'z')) && project(s)
 }
@@ -237,7 +238,8 @@ func project(s string) bool {
 	return true
 }
 
-func fingerprint(s string) bool {
+// ValidFingerprint checks the canonical OpenSSH SHA256 fingerprint format.
+func ValidFingerprint(s string) bool {
 	const prefix = "SHA256:"
 	encoded, have := strings.CutPrefix(s, prefix)
 	if !have || len(encoded) != 43 {

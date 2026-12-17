@@ -1,0 +1,141 @@
+export type HostRole = 'source' | 'destination' | 'either'
+export type Provider = 'cloudflare' | 'porkbun' | 'manual'
+
+export type HostValues = {
+  name: string
+  role: HostRole
+  ip: string
+  sshPort: number
+  sshUser: string
+  hostKeyFingerprint: string
+  credentialRef: string
+}
+export type RecordType = 'A' | 'AAAA'
+export type DomainValues = { name: string; provider: Provider; zoneId: string; hostId: number; recordType: RecordType; expectedIp: string }
+type ObservationStatus = 'match' | 'different' | 'multiple' | 'not_found'
+export type DNSObservation = { status: ObservationStatus; expectedIp: string; answers: string[] }
+export type ProviderObservation = { status: ObservationStatus; proxied: boolean; providerWarning: boolean }
+
+function observationStatus(value: unknown): value is ObservationStatus {
+  return value === 'match' || value === 'different' || value === 'multiple' || value === 'not_found'
+}
+export type HostPreflight = { version: 1; project: string; freeBytes: number; ports: { protocol: 'tcp' | 'udp'; port: number; busy: boolean }[] }
+export type Host = HostValues & { id: number }
+export type Domain = DomainValues & { id: number }
+export type Inventory = { hosts: Host[]; domains: Domain[]; credentialRefs: string[] }
+
+export class InventoryError extends Error {
+  constructor(message: string, readonly status: number) { super(message) }
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+function positiveId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+function isHost(value: unknown): value is Host {
+  return record(value) && positiveId(value.id) && typeof value.name === 'string' &&
+    (value.role === 'source' || value.role === 'destination' || value.role === 'either') &&
+    typeof value.ip === 'string' && positiveId(value.sshPort) && value.sshPort <= 65535 &&
+    typeof value.sshUser === 'string' && typeof value.hostKeyFingerprint === 'string' &&
+    typeof value.credentialRef === 'string'
+}
+function isDomain(value: unknown): value is Domain {
+  return record(value) && positiveId(value.id) && typeof value.name === 'string' &&
+    (value.provider === 'cloudflare' || value.provider === 'porkbun' || value.provider === 'manual') &&
+    typeof value.zoneId === 'string' && positiveId(value.hostId) &&
+    (value.recordType === 'A' || value.recordType === 'AAAA') && typeof value.expectedIp === 'string'
+}
+
+async function api(
+  resource: 'hosts' | 'domains', method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  id?: number, body?: HostValues | DomainValues, signal?: AbortSignal, operation?: 'check' | 'preflight' | 'provider-check',
+): Promise<Response> {
+  const timeout = AbortSignal.timeout(operation === 'preflight' ? 16000 : 8000)
+  const response = await fetch('/api/v1/' + resource + (id === undefined ? '' : '/' + id) + (operation ? '/' + operation : ''), {
+    method, credentials: 'same-origin', cache: 'no-store',
+    headers: body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  })
+  if (!response.ok) {
+    const failure: unknown = await response.json().catch(() => null)
+    const message = record(failure) && typeof failure.error === 'string' && failure.error.length <= 240
+      ? failure.error : 'The controller rejected the request.'
+    throw new InventoryError(message, response.status)
+  }
+  return response
+}
+
+export async function readInventory(signal: AbortSignal): Promise<Inventory> {
+  const [hostsReply, domainsReply] = await Promise.all([
+    api('hosts', 'GET', undefined, undefined, signal), api('domains', 'GET', undefined, undefined, signal),
+  ])
+  const hosts: unknown = await hostsReply.json()
+  const domains: unknown = await domainsReply.json()
+  if (!record(hosts) || !Array.isArray(hosts.hosts) || !hosts.hosts.every(isHost) ||
+      !Array.isArray(hosts.credentialRefs) ||
+      !hosts.credentialRefs.every((value: unknown): value is string => typeof value === 'string') ||
+      !record(domains) || !Array.isArray(domains.domains) || !domains.domains.every(isDomain)) {
+    throw new Error('Invalid host or domain inventory response')
+  }
+  return { hosts: hosts.hosts, domains: domains.domains, credentialRefs: hosts.credentialRefs }
+}
+
+export async function storeHost(values: HostValues, id?: number) {
+  await api('hosts', id === undefined ? 'POST' : 'PUT', id, values)
+}
+export async function storeDomain(values: DomainValues, id?: number) {
+  await api('domains', id === undefined ? 'POST' : 'PUT', id, values)
+}
+export async function removeInventory(kind: 'hosts' | 'domains', id: number) {
+  await api(kind, 'DELETE', id)
+}
+
+export function literalAddress(value: string) {
+  if (!value.includes(':')) {
+    const parts = value.split('.')
+    return parts.length === 4 && parts.every(part => /^(0|[1-9][0-9]{0,2})$/.test(part) && Number(part) <= 255)
+  }
+  if (!/^[0-9a-f:.]+$/i.test(value)) return false
+  try { return new URL('http://[' + value + ']/').hostname.startsWith('[') } catch { return false }
+}
+
+export function exactDomain(value: string) {
+  return value.length <= 253 && !literalAddress(value) && value.includes('.') &&
+    value.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+}
+
+export async function observeDNS(id: number): Promise<DNSObservation> {
+  const response = await api('domains', 'POST', id, undefined, undefined, 'check')
+  const data: unknown = await response.json()
+  if (!record(data) || !observationStatus(data.status) ||
+      typeof data.expectedIp !== 'string' || !Array.isArray(data.answers) ||
+      !data.answers.every((answer: unknown) => typeof answer === 'string')) {
+    throw new Error('Invalid controller DNS observation')
+  }
+  return { status: data.status, expectedIp: data.expectedIp, answers: data.answers }
+}
+export async function observeHost(id: number): Promise<HostPreflight> {
+  const response = await api('hosts', 'POST', id, undefined, undefined, 'preflight')
+  const data: unknown = await response.json()
+  if (!record(data) || data.version !== 1 || typeof data.project !== 'string' ||
+      typeof data.freeBytes !== 'number' || !Number.isSafeInteger(data.freeBytes) || data.freeBytes < 0 ||
+      !Array.isArray(data.ports) || !data.ports.every((port: unknown) => record(port) &&
+        (port.protocol === 'tcp' || port.protocol === 'udp') && positiveId(port.port) && port.port <= 65535 && typeof port.busy === 'boolean')) {
+    throw new Error('Invalid host preflight result')
+  }
+  return { version: 1, project: data.project, freeBytes: data.freeBytes, ports: data.ports }
+}
+
+export async function observeProvider(id: number): Promise<ProviderObservation> {
+  const response = await api('domains', 'POST', id, undefined, undefined, 'provider-check')
+  const data: unknown = await response.json()
+  if (!record(data) || !observationStatus(data.status) ||
+      (data.proxied !== undefined && typeof data.proxied !== 'boolean') ||
+      (data.providerWarning !== undefined && typeof data.providerWarning !== 'boolean')) {
+    throw new Error('Invalid provider record observation')
+  }
+  return { status: data.status, proxied: data.proxied === true, providerWarning: data.providerWarning === true }
+}

@@ -1,0 +1,362 @@
+package controller
+
+import (
+	"context"
+	jsonv2 "encoding/json/v2"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"net/netip"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/hhftechnology/pangolin-backup-update/internal/dnsobserve"
+	"github.com/hhftechnology/pangolin-backup-update/internal/dnsprovider"
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
+	"github.com/hhftechnology/pangolin-backup-update/internal/provideraccess"
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
+)
+
+const maxInventoryBody = 16 << 10
+
+type InventoryOptions struct {
+	// EnrollmentsJSON maps key names to operator-provisioned SSH peer identities.
+	// This environment-provided mapping cannot be extended through the UI.
+	EnrollmentsJSON        string
+	SSHSecretDirectory     string
+	DNSReadEnrollmentsJSON string
+	DNSSecretDirectory     string
+}
+
+type inventoryStore interface {
+	Hosts(context.Context) ([]state.Host, error)
+	Host(context.Context, int64) (state.Host, error)
+	PutHost(context.Context, state.Host) (state.Host, error)
+	DeleteHost(context.Context, int64) error
+	Domains(context.Context) ([]state.Domain, error)
+	Domain(context.Context, int64) (state.Domain, error)
+	PutDomain(context.Context, state.Domain) (state.Domain, error)
+	DeleteDomain(context.Context, int64) error
+}
+
+type inventoryEndpoints struct {
+	provider        providerRead
+	settings        *settingsEndpoints
+	db              inventoryStore
+	enrollments     map[string]enrollment
+	secretDirectory string
+	sshSlot         chan struct{}
+	dnsSlot         chan struct{}
+	preflight       func(context.Context, hostssh.Config) (hostssh.Report, error)
+	observe         func(context.Context, string, netip.Addr) (dnsobserve.Observation, error)
+}
+
+type enrollment struct {
+	Address            string `json:"address"`
+	SSHUser            string `json:"sshUser"`
+	HostKeyFingerprint string `json:"hostKeyFingerprint"`
+}
+
+func (p enrollment) matches(h state.Host, ip netip.Addr) bool {
+	return p.Address == netip.AddrPortFrom(ip, h.SSHPort).String() &&
+		p.SSHUser == h.SSHUser && p.HostKeyFingerprint == h.HostKeyFingerprint
+}
+
+var referenceName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+var hostLabel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$`)
+var zoneIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
+var dnsLabelPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func makeInventory(settings *settingsEndpoints, db inventoryStore, opts InventoryOptions) (*inventoryEndpoints, error) {
+	path := opts.SSHSecretDirectory
+	if path == "" {
+		path = "/run/secrets"
+	}
+	if len(path) > 512 || !filepath.IsAbs(path) || filepath.Clean(path) != path ||
+		filepath.Dir(path) == path || controlPattern.MatchString(path) {
+		return nil, errors.New("PABU_SSH_SECRET_DIR must be a normalized absolute directory")
+	}
+	e := &inventoryEndpoints{
+		db: db, settings: settings, secretDirectory: path,
+		enrollments: map[string]enrollment{}, sshSlot: make(chan struct{}, 1), dnsSlot: make(chan struct{}, 1),
+		preflight: hostssh.Preflight,
+		observe: func(ctx context.Context, name string, ip netip.Addr) (dnsobserve.Observation, error) {
+			return dnsobserve.Check(ctx, nil, name, ip)
+		},
+	}
+	providerDir := opts.DNSSecretDirectory
+	if providerDir == "" {
+		providerDir = "/run/secrets"
+	}
+	bindings, bindErr := provideraccess.Parse(opts.DNSReadEnrollmentsJSON, providerDir)
+	if bindErr != nil {
+		return nil, errors.New("PABU_DNS_READ_ENROLLMENTS must bind a trusted provider zone to mounted credential references")
+	}
+	e.provider = providerRead{credentials: bindings, check: dnsprovider.Check}
+	const badEnrollment = "PABU_SSH_ENROLLMENTS must map key reference IDs to an address, sshUser and hostKeyFingerprint"
+	if raw := opts.EnrollmentsJSON; raw != "" {
+		if len(raw) > maxInventoryBody || jsonv2.Unmarshal([]byte(raw), &e.enrollments, jsonv2.RejectUnknownMembers(true)) != nil || e.enrollments == nil || len(e.enrollments) > 64 {
+			return nil, errors.New(badEnrollment)
+		}
+		endpoints := make(map[string]bool, len(e.enrollments))
+		for ref, p := range e.enrollments {
+			target, err := netip.ParseAddrPort(p.Address)
+			if err != nil || target.Port() == 0 || !allowedSSHAddress(target.Addr()) || !referenceName.MatchString(ref) ||
+				!hostssh.ValidUser(p.SSHUser) || !hostssh.ValidFingerprint(p.HostKeyFingerprint) || endpoints[target.String()] {
+				return nil, errors.New(badEnrollment)
+			}
+			p.Address = target.String()
+			e.enrollments[ref] = p
+			endpoints[p.Address] = true
+		}
+	}
+	return e, nil
+}
+
+func (e *inventoryEndpoints) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/hosts", e.hosts)
+	mux.HandleFunc("POST /api/v1/hosts", e.putHost)
+	mux.HandleFunc("PUT /api/v1/hosts/{id}", e.putHost)
+	mux.HandleFunc("DELETE /api/v1/hosts/{id}", e.deleteHost)
+	mux.HandleFunc("POST /api/v1/hosts/{id}/preflight", e.checkHost)
+	mux.HandleFunc("GET /api/v1/domains", e.domains)
+	mux.HandleFunc("POST /api/v1/domains", e.putDomain)
+	mux.HandleFunc("PUT /api/v1/domains/{id}", e.putDomain)
+	mux.HandleFunc("DELETE /api/v1/domains/{id}", e.deleteDomain)
+	mux.HandleFunc("POST /api/v1/domains/{id}/check", e.checkDomain)
+	mux.HandleFunc("POST /api/v1/domains/{id}/provider-check", e.checkProvider)
+}
+
+func (e *inventoryEndpoints) hosts(w http.ResponseWriter, r *http.Request) {
+	hosts, err := e.db.Hosts(r.Context())
+	if err != nil {
+		inventoryProblem(w, err)
+		return
+	}
+	if hosts == nil {
+		hosts = []state.Host{}
+	}
+	refs := make([]string, 0, len(e.enrollments))
+	for ref := range e.enrollments {
+		refs = append(refs, ref)
+	}
+	slices.Sort(refs)
+	respondJSON(w, http.StatusOK, struct {
+		Hosts []state.Host `json:"hosts"`
+		Refs  []string     `json:"credentialRefs"`
+	}{hosts, refs})
+}
+
+func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {
+	domains, err := e.db.Domains(r.Context())
+	if err != nil {
+		inventoryProblem(w, err)
+		return
+	}
+	if domains == nil {
+		domains = []state.Domain{}
+	}
+	respondJSON(w, http.StatusOK, struct {
+		Domains []state.Domain `json:"domains"`
+	}{domains})
+}
+
+type hostPayload struct {
+	Name               string `json:"name"`
+	Role               string `json:"role"`
+	IP                 string `json:"ip"`
+	SSHPort            uint16 `json:"sshPort"`
+	SSHUser            string `json:"sshUser"`
+	HostKeyFingerprint string `json:"hostKeyFingerprint"`
+	CredentialRef      string `json:"credentialRef"`
+}
+
+func (e *inventoryEndpoints) putHost(w http.ResponseWriter, r *http.Request) {
+	if !e.requireOrigin(w, r) {
+		return
+	}
+	id, status, ok := inventoryWriteID(w, r)
+	if !ok {
+		return
+	}
+	var p hostPayload
+	if !decodeInventory(w, r, &p) {
+		return
+	}
+	ip, err := netip.ParseAddr(p.IP)
+	p.Name = strings.TrimSpace(p.Name)
+	if err != nil || !allowedSSHAddress(ip) || !hostLabel.MatchString(p.Name) || p.SSHPort == 0 ||
+		!hostssh.ValidUser(p.SSHUser) || !hostssh.ValidFingerprint(p.HostKeyFingerprint) ||
+		(p.Role != "source" && p.Role != "destination" && p.Role != "either") {
+		problem(w, http.StatusBadRequest, "Use a host name, source/destination role, literal IP, SSH port, dedicated username and SHA256 host key fingerprint")
+		return
+	}
+	h := state.Host{ID: id, Name: p.Name, Role: p.Role, IP: ip.String(), SSHPort: p.SSHPort, SSHUser: p.SSHUser,
+		HostKeyFingerprint: p.HostKeyFingerprint, CredentialRef: p.CredentialRef}
+	trusted, found := e.enrollments[p.CredentialRef]
+	if p.CredentialRef != "" && (!found || !trusted.matches(h, ip)) {
+		problem(w, http.StatusBadRequest, "The SSH key reference does not match this host's enrolled address, username and fingerprint")
+		return
+	}
+	if !publicAddress(ip) && (!found || !trusted.matches(h, ip)) {
+		problem(w, http.StatusBadRequest, "Private or tailnet SSH addresses require an exact operator enrollment")
+		return
+	}
+	h, err = e.db.PutHost(r.Context(), h)
+	if err != nil {
+		inventoryProblem(w, err)
+		return
+	}
+	respondJSON(w, status, h)
+}
+
+type domainPayload struct {
+	Name       string `json:"name"`
+	Provider   string `json:"provider"`
+	ZoneID     string `json:"zoneId"`
+	HostID     int64  `json:"hostId"`
+	RecordType string `json:"recordType"`
+	ExpectedIP string `json:"expectedIp"`
+}
+
+func (e *inventoryEndpoints) putDomain(w http.ResponseWriter, r *http.Request) {
+	if !e.requireOrigin(w, r) {
+		return
+	}
+	id, status, ok := inventoryWriteID(w, r)
+	if !ok {
+		return
+	}
+	var p domainPayload
+	if !decodeInventory(w, r, &p) {
+		return
+	}
+	name, valid := canonicalDomain(p.Name)
+	ip, err := netip.ParseAddr(p.ExpectedIP)
+	if !valid || !validID(p.HostID) || err != nil || !publicAddress(ip) ||
+		(p.RecordType != "A" || !ip.Is4()) && (p.RecordType != "AAAA" || !ip.Is6()) {
+		problem(w, http.StatusBadRequest, "Use a DNS name, an assigned host and a public IP matching the A or AAAA record type")
+		return
+	}
+	switch p.Provider {
+	case "cloudflare":
+		p.ZoneID = strings.ToLower(p.ZoneID)
+		if !zoneIDPattern.MatchString(p.ZoneID) {
+			problem(w, http.StatusBadRequest, "Cloudflare requires a 32-character zone ID")
+			return
+		}
+	case "porkbun", "manual":
+		if p.ZoneID != "" {
+			problem(w, http.StatusBadRequest, "Zone ID is only used with Cloudflare")
+			return
+		}
+	default:
+		problem(w, http.StatusBadRequest, "Select Cloudflare, Porkbun or Manual DNS")
+		return
+	}
+	d, err := e.db.PutDomain(r.Context(), state.Domain{ID: id, Name: name, Provider: p.Provider, ZoneID: p.ZoneID, HostID: p.HostID,
+		RecordType: p.RecordType, ExpectedIP: ip.String()})
+	if err != nil {
+		inventoryProblem(w, err)
+		return
+	}
+	respondJSON(w, status, d)
+}
+
+func (e *inventoryEndpoints) deleteHost(w http.ResponseWriter, r *http.Request) {
+	e.delete(w, r, e.db.DeleteHost)
+}
+
+func (e *inventoryEndpoints) deleteDomain(w http.ResponseWriter, r *http.Request) {
+	e.delete(w, r, e.db.DeleteDomain)
+}
+
+func (e *inventoryEndpoints) delete(w http.ResponseWriter, r *http.Request, remove func(context.Context, int64) error) {
+	if !e.requireOrigin(w, r) || !noRequestBody(w, r) {
+		return
+	}
+	id, ok := requestID(w, r)
+	if !ok {
+		return
+	}
+	if err := remove(r.Context(), id); err != nil {
+		inventoryProblem(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (e *inventoryEndpoints) requireOrigin(w http.ResponseWriter, r *http.Request) bool {
+	if !e.settings.acceptsMutation(r) {
+		problem(w, http.StatusForbidden, "Inventory can only be changed or checked from the configured controller origin")
+		return false
+	}
+	return true
+}
+
+func decodeInventory(w http.ResponseWriter, r *http.Request, payload any) bool {
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || media != "application/json" {
+		problem(w, http.StatusUnsupportedMediaType, "Expected application/json")
+		return false
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxInventoryBody))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		problem(w, http.StatusRequestEntityTooLarge, "Inventory payload is limited to 16 KiB")
+		return false
+	}
+	if err != nil || jsonv2.Unmarshal(body, payload, jsonv2.RejectUnknownMembers(true)) != nil {
+		problem(w, http.StatusBadRequest, "Invalid inventory payload")
+		return false
+	}
+	return true
+}
+
+func noRequestBody(w http.ResponseWriter, r *http.Request) bool {
+	if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		problem(w, http.StatusBadRequest, "This operation does not accept a request body")
+		return false
+	}
+	return true
+}
+
+func inventoryWriteID(w http.ResponseWriter, r *http.Request) (int64, int, bool) {
+	if r.Method == http.MethodPost {
+		return 0, http.StatusCreated, true
+	}
+	id, ok := requestID(w, r)
+	return id, http.StatusOK, ok
+}
+
+func requestID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	raw := r.PathValue("id")
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || !validID(id) || strconv.FormatInt(id, 10) != raw {
+		problem(w, http.StatusNotFound, "Inventory record not found")
+		return 0, false
+	}
+	return id, true
+}
+func validID(id int64) bool { return id > 0 && id <= 1<<53-1 }
+
+func inventoryProblem(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, state.ErrInventoryMissing):
+		problem(w, http.StatusNotFound, "Inventory record not found")
+	case errors.Is(err, state.ErrInventoryInUse):
+		problem(w, http.StatusConflict, "Reassign or remove this host's domains before deleting it")
+	case errors.Is(err, state.ErrInventoryHost):
+		problem(w, http.StatusConflict, "The assigned host no longer exists")
+	case errors.Is(err, state.ErrInventoryConflict):
+		problem(w, http.StatusConflict, state.ErrInventoryConflict.Error())
+	case errors.Is(err, state.ErrInventoryLimit):
+		problem(w, http.StatusConflict, state.ErrInventoryLimit.Error())
+	default:
+		problem(w, http.StatusServiceUnavailable, "Could not access inventory")
+	}
+}

@@ -20,7 +20,7 @@ import (
 
 const (
 	maxHistory    = 500
-	schemaVersion = 1
+	schemaVersion = 2
 	applicationID = 0x50414255 // PABU
 	openTimeout   = 5 * time.Second
 )
@@ -135,7 +135,7 @@ func preparePath(path string) (string, error) {
 	q := url.Values{
 		"mode":          {"rw"},
 		"_busy_timeout": {"2000"},
-		"_pragma":       {"trusted_schema(OFF)"},
+		"_pragma":       {"trusted_schema(OFF)", "foreign_keys(ON)"},
 		"_defensive":    {"1"},
 		"_txlock":       {"immediate"},
 	}
@@ -184,13 +184,36 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		`); err != nil {
 			return fmt.Errorf("create state schema: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = %d", applicationID, schemaVersion)); err != nil {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d; PRAGMA user_version = 1", applicationID)); err != nil {
 			return fmt.Errorf("mark state schema: %w", err)
 		}
-	case application == applicationID && version == schemaVersion:
+		version = 1
+	case application == applicationID && (version == 1 || version == schemaVersion):
 		// The schema is already initialized; still validate it before use.
 	default:
 		return ErrIncompatibleSchema
+	}
+	if version == 1 {
+		if _, err := tx.ExecContext(ctx, inventorySchema); err != nil {
+			return fmt.Errorf("create host and domain inventory schema: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
+			return fmt.Errorf("mark inventory schema: %w", err)
+		}
+	}
+	var inventoryTables int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains')").Scan(&inventoryTables); err != nil {
+		return fmt.Errorf("verify inventory schema: %w", err)
+	}
+	if inventoryTables != 2 {
+		return ErrIncompatibleSchema
+	}
+	var dangling int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM (SELECT * FROM pragma_foreign_key_check LIMIT 1)").Scan(&dangling); err != nil {
+		return fmt.Errorf("verify inventory references: %w", err)
+	}
+	if dangling != 0 {
+		return ErrIntegrity
 	}
 	var health string
 	if err := tx.QueryRowContext(ctx, "PRAGMA quick_check(1)").Scan(&health); err != nil {
@@ -273,14 +296,8 @@ func (s *Store) Put(ctx context.Context, settings Settings) (changed bool, resul
 		if _, err := tx.ExecContext(ctx, "UPDATE settings SET project = ?, backup_directory = ? WHERE id = 1", settings.Project, settings.BackupDirectory); err != nil {
 			return false, fmt.Errorf("save settings: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT INTO audit_history (occurred_at, action) VALUES (?, 'settings_updated')", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-			return false, fmt.Errorf("write settings audit event: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-			DELETE FROM audit_history
-			WHERE id <= (SELECT id FROM audit_history ORDER BY id DESC LIMIT 1 OFFSET ?)
-		`, maxHistory); err != nil {
-			return false, fmt.Errorf("prune settings audit history: %w", err)
+		if err := writeAudit(ctx, tx, "settings_updated"); err != nil {
+			return false, err
 		}
 	}
 	if err := tx.Commit(); err != nil {

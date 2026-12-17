@@ -44,6 +44,9 @@ func handler(web fs.FS, overview Overview, token string, settings *settingsEndpo
 	if settings != nil {
 		mux.HandleFunc("PUT /api/v1/settings", settings.put)
 		mux.HandleFunc("GET /api/v1/activity", settings.activity)
+		if settings.inventory != nil {
+			settings.inventory.routes(mux)
+		}
 	}
 	mux.HandleFunc("GET /assets/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := "assets/" + r.PathValue("name")

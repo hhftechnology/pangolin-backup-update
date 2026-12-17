@@ -35,19 +35,35 @@ type SettingsStore interface {
 }
 
 type settingsEndpoints struct {
-	defaults Overview
-	origin   string
-	db       SettingsStore
+	defaults  Overview
+	origin    string
+	db        SettingsStore
+	inventory *inventoryEndpoints
 }
 
-func WithSettings(web fs.FS, defaults Overview, token, origin string, db SettingsStore) (http.Handler, error) {
+func WithSettings(web fs.FS, defaults Overview, token, origin string, db SettingsStore, options ...InventoryOptions) (http.Handler, error) {
 	if db == nil {
 		return nil, errors.New("settings store required")
 	}
 	if origin != "" && !validOrigin(origin) {
 		return nil, errors.New("PABU_PUBLIC_ORIGIN must be a canonical HTTPS origin or a loopback HTTP origin")
 	}
-	return handler(web, defaults, token, &settingsEndpoints{defaults: defaults, origin: origin, db: db})
+	settings := &settingsEndpoints{defaults: defaults, origin: origin, db: db}
+	if len(options) > 1 {
+		return nil, errors.New("one inventory configuration is allowed")
+	}
+	if len(options) == 1 {
+		inventory, ok := db.(inventoryStore)
+		if !ok {
+			return nil, errors.New("inventory store is required")
+		}
+		e, err := makeInventory(settings, inventory, options[0])
+		if err != nil {
+			return nil, err
+		}
+		settings.inventory = e
+	}
+	return handler(web, defaults, token, settings)
 }
 
 func (e *settingsEndpoints) effective(saved state.Settings) Overview {
@@ -84,7 +100,7 @@ func (e *settingsEndpoints) activity(w http.ResponseWriter, r *http.Request) {
 	}{entries})
 }
 
-func (e *settingsEndpoints) put(w http.ResponseWriter, r *http.Request) {
+func (e *settingsEndpoints) acceptsMutation(r *http.Request) bool {
 	origin := e.origin
 	if origin == "" && loopbackHost(r.Host) {
 		origin = "http://" + r.Host
@@ -92,7 +108,12 @@ func (e *settingsEndpoints) put(w http.ResponseWriter, r *http.Request) {
 			origin = "https://" + r.Host
 		}
 	}
-	if origins := r.Header.Values("Origin"); origin == "" || len(origins) != 1 || origins[0] != origin {
+	origins := r.Header.Values("Origin")
+	return origin != "" && len(origins) == 1 && origins[0] == origin
+}
+
+func (e *settingsEndpoints) put(w http.ResponseWriter, r *http.Request) {
+	if !e.acceptsMutation(r) {
 		problem(w, http.StatusForbidden, "Settings can only be changed from the configured controller origin")
 		return
 	}

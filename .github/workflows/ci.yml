@@ -121,13 +121,16 @@ jobs:
           export PABU_TEST_ORIGIN="$origin" PABU_TEST_OPERATOR_FILE="$fixture/operator_token"
           export CHROME_EXECUTABLE="$(command -v google-chrome)"
           (cd ui && corepack pnpm exec node e2e/controller-smoke.mjs)
+          (cd ui && corepack pnpm exec node e2e/inventory-smoke.mjs)
           docker stop "$name" >/dev/null
           docker rm "$name" >/dev/null
           start_controller
+          export PABU_TEST_ORIGIN="$origin"
+          (cd ui && PABU_CHECK_PERSISTED=1 corepack pnpm exec node e2e/inventory-smoke.mjs)
           curl -qfsS --max-time 5 -u "$credentials" "$origin/api/v1/overview" |
             jq -e '.project == "pangolin-e2e"'
           curl -qfsS --max-time 5 -u "$credentials" "$origin/api/v1/activity" |
-            jq -e '.entries | length == 1'
+            jq -e '[.entries[] | select(.action == "settings_updated")] | length == 1'
       - name: Scan the exact built container
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         with:

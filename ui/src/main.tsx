@@ -1,12 +1,13 @@
-import { StrictMode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, StrictMode, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BookOpen, History, LayoutDashboard, LockKeyhole, Moon, RefreshCw, Settings as SettingsIcon, Sun } from 'lucide-react'
+import { BookOpen, History, LayoutDashboard, LockKeyhole, Moon, RefreshCw, Server, Settings as SettingsIcon, Sun } from 'lucide-react'
 import '@fontsource/inter/400.css'
 import '@fontsource/inter/600.css'
 import '@fontsource/inter/700.css'
 import '@fontsource-variable/geist-mono'
 import './theme.css'
 import { AppShell } from './yads/components/AppShell'
+import { DashboardSetup } from './DashboardSetup'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
@@ -20,10 +21,13 @@ import { Settings } from './Settings'
 import { Activity } from './Activity'
 import { readOverview, type ControllerOverview } from './controller'
 
+const HostsDns = lazy(() => import('./HostsDns').then(module => ({ default: module.HostsDns })))
+
 type Theme = 'light' | 'dark'
 const themeKey = 'pangolin-backup-move-theme'
 const routeList = [
   { hash: '#overview', title: 'Overview', icon: LayoutDashboard },
+  { hash: '#hosts', title: 'Hosts & DNS', icon: Server },
   { hash: '#activity', title: 'Activity', icon: History },
   { hash: '#settings', title: 'Settings', icon: SettingsIcon },
   { hash: '#guide', title: 'Do’s & Don’ts', icon: BookOpen },
@@ -49,7 +53,7 @@ function subscribeRoute(onChange: () => void) {
 }
 
 function getRoute() {
-  return routeList.find(route => route.hash === location.hash) ?? routeList[0]
+  return routeList.find(route => route.hash === location.hash.split('/')[0]) ?? routeList[0]
 }
 
 type OverviewState = {
@@ -184,7 +188,8 @@ const firstTheme = initialTheme()
 applyTheme(firstTheme)
 
 function App() {
-  const route = useSyncExternalStore(subscribeRoute, getRoute)
+  const hash = useSyncExternalStore(subscribeRoute, () => location.hash)
+  const route = getRoute()
   const controller = useController()
   const [theme, setTheme] = useState(firstTheme)
   useEffect(() => { document.title = route.title + " | Pangolin Backup & Move" }, [route])
@@ -221,9 +226,10 @@ function App() {
       <AppShell.Page>
         <TopBar start={<Heading level={1} size="base" weight="semibold">{route.title}</Heading>} />
         <AppShell.Content>
-          <div hidden={route.hash !== '#overview'}>
+          {route.hash === '#overview' && <div className="flex max-w-300 flex-col gap-6">
+            <DashboardSetup />
             <Overview {...controller} />
-          </div>
+          </div>}
           <div hidden={route.hash !== '#settings'}>
             {controller.snapshot ? (
               <Settings snapshot={controller.snapshot} onSaved={controller.remember} />
@@ -243,6 +249,9 @@ function App() {
               </div>
             )}
           </div>
+          {route.hash === '#hosts' && <Suspense fallback={<div className="flex max-w-200 flex-col gap-3" role="status"><span className="sr-only">Loading host and DNS setup</span><Skeleton className="h-6 w-40" /><Skeleton className="h-12 w-full" /></div>}>
+            <div className="motion-safe:animate-fade-in"><HostsDns section={hash === '#hosts/vps' ? 'vps' : hash === '#hosts/domains' ? 'domains' : undefined} /></div>
+          </Suspense>}
           {route.hash === '#activity' && <div className="motion-safe:animate-fade-in"><Activity /></div>}
           {route.hash === '#guide' && <div className="motion-safe:animate-fade-in"><Guide /></div>}
         </AppShell.Content>

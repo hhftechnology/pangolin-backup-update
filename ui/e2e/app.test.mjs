@@ -21,6 +21,11 @@ let settingsRequests = 0
 let settingsMode = 'ok'
 let receivedPayload
 let receivedOrigin
+let inventoryFail = false
+let inventoryWrites = []
+let inventoryHosts = []
+let inventoryDomains = []
+let observationRequests = []
 let server
 let browser
 let origin
@@ -83,6 +88,56 @@ before(async () => {
       res.end(JSON.stringify({ entries }))
       return
     }
+    const inventoryRoute = /^\/api\/v1\/(hosts|domains)(?:\/(\d+)(?:\/(check|preflight|provider-check))?)?$/.exec(req.url)
+    if (inventoryRoute) {
+      const [, resource, idText, observation] = inventoryRoute
+      const id = Number(idText)
+      const rows = resource === 'hosts' ? inventoryHosts : inventoryDomains
+      const respond = (status, value) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value))
+      if (req.method === 'GET') {
+        if (inventoryFail) { respond(503, { error: 'fixture temporarily unavailable' }); return }
+        respond(200, resource === 'hosts' ? { hosts: rows, credentialRefs: ['mounted-gateway'] } : { domains: rows })
+        return
+      }
+      if (req.headers.origin !== origin) { respond(403, { error: 'invalid origin' }); return }
+      if (observation && req.method === 'POST') {
+        const row = rows.find(row => row.id === id)
+        if (!row) { respond(404, { error: 'missing profile' }); return }
+        observationRequests.push({ resource, id, observation })
+        if (resource === 'hosts') {
+          respond(200, { version: 1, project: 'pangolin-lab', freeBytes: 2147483648, ports: [{ protocol: 'udp', port: 51820, busy: true }] })
+        } else if (observation === 'provider-check') {
+          respond(200, { status: 'match', proxied: true, providerWarning: false })
+        } else {
+          respond(200, { status: row.recordType === 'AAAA' ? 'not_found' : 'different', expectedIp: row.expectedIp, answers: row.recordType === 'AAAA' ? [] : ['203.0.113.222'] })
+        }
+        return
+      }
+      if (req.method === 'POST' || req.method === 'PUT') {
+        const buffers = []
+        for await (const chunk of req) buffers.push(chunk)
+        const values = JSON.parse(Buffer.concat(buffers).toString())
+        inventoryWrites.push({ resource, method: req.method, values })
+        const row = { ...values, id: id || Math.max(0, ...rows.map(item => item.id)) + 1 }
+        if (id) {
+          const index = rows.findIndex(item => item.id === id)
+          if (index === -1) { respond(404, { error: 'missing profile' }); return }
+          rows.splice(index, 1, row)
+        } else rows.push(row)
+        respond(id ? 200 : 201, row)
+        return
+      }
+      if (req.method === 'DELETE') {
+        inventoryWrites.push({ resource, method: 'DELETE', id })
+        const index = rows.findIndex(row => row.id === id)
+        if (index === -1) { respond(404, { error: 'missing profile' }); return }
+        rows.splice(index, 1)
+        res.writeHead(204).end()
+        return
+      }
+      respond(405, { error: 'invalid fixture method' })
+      return
+    }
     const asset = files.get(req.url)
     if (!asset) { res.writeHead(404).end(); return }
     res.writeHead(200, { 'Content-Type': contentTypes[asset[0]] ?? 'application/octet-stream' })
@@ -120,6 +175,11 @@ async function withPage(run) {
     overview = { ...originalOverview }
     entries = []
     settingsRequests = 0
+    inventoryFail = false
+    inventoryWrites = []
+    inventoryHosts = []
+    inventoryDomains = []
+    observationRequests = []
     unblock?.()
     unblock = undefined
   }
@@ -267,4 +327,152 @@ test('settings lock, failed save and retry, reflected overview, and recorded act
   await page.click('[aria-label="Main navigation"] a[href="#settings"]')
   await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('Settings saved'))
   await capture(page, 'settings-dark')
+}))
+
+async function inventoryButton(page, name) {
+  await page.locator('::-p-aria([name="' + name + '"][role="button"])').click()
+}
+async function inventoryField(page, name, value) {
+  const field = await page.waitForSelector('::-p-aria([name="' + name + '"][role="textbox"])', { visible: true })
+  await field.focus()
+  await page.keyboard.down('Control')
+  await page.keyboard.press('A')
+  await page.keyboard.up('Control')
+  await page.keyboard.type(value)
+  assert.equal(await field.evaluate(input => input.value), value)
+}
+async function mainText(page, value) {
+  await page.waitForFunction(text => document.querySelector('main')?.innerText.includes(text), {}, value)
+}
+
+test('real inventory UI reviews VPS and DNS records before writes, then runs only explicit observations', () => withPage(async page => {
+  await page.setViewport({ width: 1150, height: 900 })
+  inventoryFail = true
+  await page.goto(origin + '/#hosts')
+  await mainText(page, 'Couldn’t load VPS hosts and domains.')
+  inventoryFail = false
+  await inventoryButton(page, 'Retry')
+  await mainText(page, 'No VPS hosts yet')
+  await inventoryButton(page, 'Add VPS')
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Add a VPS host')
+  await inventoryField(page, 'Host label', 'Gateway lab')
+  await inventoryField(page, 'IP address', '10.20.30.40')
+  await inventoryField(page, 'SSH username', 'pangolin_ops')
+  await inventoryField(page, 'Verified SHA256 host fingerprint', 'SHA256:' + 'A'.repeat(43))
+  await inventoryButton(page, 'Source')
+  await inventoryButton(page, 'Review details')
+  await mainText(page, 'Review VPS host')
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Review VPS host')
+  assert.equal(inventoryWrites.length, 0)
+  await inventoryButton(page, 'Save host')
+  await mainText(page, 'Not enrolled')
+  assert.equal(inventoryHosts[0].credentialRef, '')
+  assert.equal(observationRequests.length, 0)
+  await page.waitForSelector('button[aria-label="Run SSH preflight for Gateway lab"]:disabled', { visible: true })
+  await inventoryButton(page, 'Edit Gateway lab')
+  await inventoryButton(page, 'mounted-gateway')
+  await inventoryButton(page, 'Review details')
+  await inventoryButton(page, 'Save host')
+  await mainText(page, 'SSH not checked')
+  assert.equal(inventoryHosts[0].credentialRef, 'mounted-gateway')
+  assert.equal(observationRequests.length, 0)
+  await inventoryButton(page, 'Run SSH preflight for Gateway lab')
+  await mainText(page, 'UDP 51820: Busy on host')
+  assert.deepEqual(observationRequests, [{ resource: 'hosts', id: 1, observation: 'preflight' }])
+
+  await inventoryButton(page, 'Add domain')
+  await inventoryField(page, 'Exact domain', 'GATEWAY.EXAMPLE.TEST.')
+  await inventoryButton(page, 'Cloudflare')
+  await inventoryField(page, 'Cloudflare zone ID', 'a'.repeat(32))
+  await inventoryField(page, 'Expected public IP', '203.0.113.15')
+  await inventoryButton(page, 'Gateway lab')
+  await inventoryButton(page, 'Review details')
+  assert.equal(inventoryWrites.length, 2)
+  await inventoryButton(page, 'Save domain')
+  await mainText(page, 'DNS not checked')
+  assert.deepEqual(inventoryDomains[0], {
+    id: 1, name: 'gateway.example.test', provider: 'cloudflare', zoneId: 'a'.repeat(32), hostId: 1,
+    recordType: 'A', expectedIp: '203.0.113.15',
+  })
+  assert.equal(observationRequests.length, 1)
+  await inventoryButton(page, 'Check DNS for gateway.example.test A')
+  await mainText(page, 'DNS answer differs from the expected address')
+  await mainText(page, 'Cloudflare proxying can return edge IPs')
+  assert.equal(observationRequests.length, 2)
+  await inventoryButton(page, 'Check provider record for gateway.example.test A')
+  await mainText(page, 'Cloudflare API observation')
+  await mainText(page, 'Proxy on')
+  await mainText(page, 'DNS answer differs from the expected address')
+  assert.equal(observationRequests[2].observation, 'provider-check')
+
+  await inventoryButton(page, 'Add domain')
+  await inventoryField(page, 'Exact domain', 'gateway.example.test')
+  await inventoryButton(page, 'AAAA (IPv6)')
+  await inventoryField(page, 'Expected public IP', '2001:db8::42')
+  await inventoryButton(page, 'Gateway lab')
+  await inventoryButton(page, 'Review details')
+  await inventoryButton(page, 'Save domain')
+  await mainText(page, '2001:db8::42')
+  assert.equal(inventoryDomains.length, 2)
+  assert.equal(inventoryDomains[1].recordType, 'AAAA')
+  await inventoryButton(page, 'Edit gateway.example.test AAAA')
+  await inventoryField(page, 'Expected public IP', '2001:db8::43')
+  await inventoryButton(page, 'Review details')
+  await mainText(page, 'Review domain')
+  await inventoryButton(page, 'Save domain')
+  await mainText(page, '2001:db8::43')
+  assert.equal(inventoryDomains[1].expectedIp, '2001:db8::43')
+  assert.equal(await page.$eval('button[aria-label="Remove Gateway lab"]', element => element.disabled), true)
+  await inventoryButton(page, 'Remove gateway.example.test AAAA')
+  await mainText(page, 'Remove gateway.example.test AAAA?')
+  assert.equal(inventoryDomains.length, 2)
+  await inventoryButton(page, 'Cancel')
+  assert.equal(inventoryDomains.length, 2)
+  await inventoryButton(page, 'Remove gateway.example.test AAAA')
+  await inventoryButton(page, 'Confirm removal')
+  await page.waitForFunction(() => !document.querySelector('button[aria-label="Remove gateway.example.test AAAA"]'))
+  await inventoryButton(page, 'Remove gateway.example.test A')
+  await inventoryButton(page, 'Confirm removal')
+  await mainText(page, 'No domain profiles yet')
+  await inventoryButton(page, 'Remove Gateway lab')
+  await inventoryButton(page, 'Confirm removal')
+  await mainText(page, 'No VPS hosts yet')
+  assert.equal(inventoryHosts.length, 0)
+}))
+
+test('mobile Hosts & DNS review keeps focus and content within the viewport', () => withPage(async page => {
+  await page.setViewport({ width: 400, height: 740, isMobile: true, hasTouch: true })
+  await page.goto(origin + '/#hosts')
+  await mainText(page, 'No VPS hosts yet')
+  await inventoryButton(page, 'Add VPS')
+  await inventoryField(page, 'Host label', 'Mobile gateway')
+  await inventoryField(page, 'IP address', '2001:db8::42')
+  await inventoryField(page, 'SSH username', 'operator')
+  await inventoryField(page, 'Verified SHA256 host fingerprint', 'SHA256:' + 'A'.repeat(43))
+  await inventoryButton(page, 'Review details')
+  await mainText(page, 'Review VPS host')
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Review VPS host')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth), true)
+  assert.equal(inventoryWrites.length, 0)
+  await inventoryButton(page, 'Cancel')
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Add VPS')
+}))
+
+
+test('dashboard actions deep-link to the VPS and domain sections on a phone', () => withPage(async page => {
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await page.goto(origin)
+  await page.waitForFunction(() => {
+    const setup = document.querySelector('section[aria-labelledby="setup-heading"]')
+    return setup?.textContent?.match(/0 saved/g)?.length === 2
+  })
+  await capture(page, 'dashboard-phone')
+  await page.focus('a[href="#hosts/vps"]')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => location.hash === '#hosts/vps' && document.activeElement?.id === 'registered-vps')
+  await page.goBack()
+  await page.waitForSelector('section[aria-labelledby="setup-heading"] a[href="#hosts/domains"]')
+  await page.click('section[aria-labelledby="setup-heading"] a[href="#hosts/domains"]')
+  await page.waitForFunction(() => location.hash === '#hosts/domains' && document.activeElement?.id === 'registered-domains')
+  assert.equal(await page.$eval('html', html => html.scrollWidth <= html.clientWidth), true)
 }))

@@ -10,6 +10,12 @@ import { readActivity, type ActivityEntry } from './controller'
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const labels: Record<string, string> = {
   settings_updated: 'Settings updated',
+  host_added: 'VPS added',
+  host_updated: 'VPS updated',
+  host_deleted: 'VPS removed from inventory',
+  domain_added: 'Domain mapping added',
+  domain_updated: 'Domain mapping updated',
+  domain_deleted: 'Domain mapping removed',
 }
 
 export function Activity() {

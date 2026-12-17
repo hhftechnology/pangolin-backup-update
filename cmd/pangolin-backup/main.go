@@ -85,7 +85,12 @@ func run(ctx context.Context) (result error) {
 	handler, err := controller.WithSettings(root.FS(), controller.Overview{
 		Version: version, Project: project, BackupDirectory: directory,
 		ProjectLocked: projectLocked, BackupDirectoryLocked: backupDirectoryLocked,
-	}, token, env("PABU_PUBLIC_ORIGIN", ""), db)
+	}, token, env("PABU_PUBLIC_ORIGIN", ""), db, controller.InventoryOptions{
+		DNSReadEnrollmentsJSON: env("PABU_DNS_READ_ENROLLMENTS", ""),
+		DNSSecretDirectory:     env("PABU_DNS_SECRET_DIR", "/run/secrets"),
+		EnrollmentsJSON:        env("PABU_SSH_ENROLLMENTS", ""),
+		SSHSecretDirectory:     env("PABU_SSH_SECRET_DIR", ""),
+	})
 	if err != nil {
 		return fmt.Errorf("web controller: %w", err)
 	}

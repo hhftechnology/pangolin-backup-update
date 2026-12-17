@@ -30,6 +30,10 @@
 
 </details>
 
+## VPS and domain setup
+
+Use [Hosts & DNS setup](docs/host-and-domain-setup.md) to enroll an SSH identity, map A/AAAA records across domains, and run independent provider and resolver checks. Saved inventory does not provision a VPS or change DNS.
+
 ## Kiri design preview: all screens
 
 These 29 screenshots show the isolated, fake-data Kiri preview. The preview simulates actions; it cannot manage a live Pangolin stack, SSH host, DNS record, or notification channel. The application and container above remain the real controller.
