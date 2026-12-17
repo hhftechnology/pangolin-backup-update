@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/controller"
+	"github.com/hhftechnology/pangolin-backup-update/internal/notices"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
@@ -138,6 +139,12 @@ func run(ctx context.Context) (result error) {
 	if err != nil {
 		return err
 	}
+	setup, stopSetup := context.WithTimeout(ctx, 2*time.Second)
+	webhook, webhookErr := notices.Configure(setup, env("PABU_NOTIFICATION_HTTPS_URL", ""), env("PABU_NOTIFICATION_PUBLIC_IPV4", ""), db)
+	stopSetup()
+	if webhookErr != nil {
+		return webhookErr
+	}
 	handler, err := controller.WithSettings(root.FS(), controller.Overview{
 		Version: version, Project: project, BackupDirectory: directory,
 		ProjectLocked: projectLocked, BackupDirectoryLocked: backupDirectoryLocked,
@@ -189,6 +196,12 @@ func run(ctx context.Context) (result error) {
 	slog.Info("controller listening", "address", listener.Addr().String(), "origin_configured", origin != "", "version", version)
 	exit := make(chan error, 1)
 	go func() { exit <- server.Serve(listener) }()
+	if webhook != nil {
+		notifyCtx, cancelNotify := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() { defer close(done); webhook.Run(notifyCtx) }()
+		defer func() { cancelNotify(); <-done }()
+	}
 	if automatic != nil {
 		updateCtx, cancelUpdate := context.WithCancel(ctx)
 		updateDone := make(chan struct{})

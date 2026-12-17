@@ -13,7 +13,7 @@ func TestReleaseNoticeMigrationDedupAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	if _, err := prior.db.ExecContext(ctx, "ALTER TABLE automatic_update DROP COLUMN last_notice;"+backupAuditSchema+"PRAGMA user_version=11; INSERT INTO audit_history(occurred_at,action) VALUES('2026-12-17T00:00:00Z','backup_sealed');"); err != nil {
+	if _, err := prior.db.ExecContext(ctx, "ALTER TABLE automatic_update DROP COLUMN last_notice;"+backupAuditSchema+"DROP TABLE webhook_cursor; PRAGMA user_version=11; INSERT INTO audit_history(occurred_at,action) VALUES('2026-12-17T00:00:00Z','backup_sealed');"); err != nil {
 		t.Fatal(err)
 	}
 	if err := prior.Close(); err != nil {

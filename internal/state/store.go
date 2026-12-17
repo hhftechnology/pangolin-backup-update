@@ -20,7 +20,7 @@ import (
 
 const (
 	maxHistory    = 500
-	schemaVersion = 12
+	schemaVersion = 13
 	applicationID = 0x50414255 // PABU
 	openTimeout   = 5 * time.Second
 )
@@ -293,13 +293,20 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		if _, err := tx.ExecContext(ctx, updateNoticeSchema); err != nil {
 			return fmt.Errorf("enable update notices: %w", err)
 		}
+
+		version = 12
+	}
+	if version == 12 {
+		if _, err := tx.ExecContext(ctx, webhookSchema); err != nil {
+			return fmt.Errorf("enable webhook cursor schema: %w", err)
+		}
 	}
 
 	var inventoryTables int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive', 'stage_archive_protection', 'automatic_update', 'schedule_pause', 'pending_recovery_challenge', 'latest_recovery_receipt')").Scan(&inventoryTables); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive', 'stage_archive_protection', 'automatic_update', 'schedule_pause', 'pending_recovery_challenge', 'latest_recovery_receipt', 'webhook_cursor')").Scan(&inventoryTables); err != nil {
 		return fmt.Errorf("verify inventory schema: %w", err)
 	}
-	if inventoryTables != 9 {
+	if inventoryTables != 10 {
 		return ErrIncompatibleSchema
 	}
 	var dangling int

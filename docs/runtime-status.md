@@ -108,8 +108,7 @@ When automatic Pangolin release checks are enrolled, Activity records a
 redacted notice when a newer stable release is first found or the checker
 becomes unavailable. Unchanged checks do not create a new notice every day.
 Open Overview for the comparison, which is based on the administrator’s
-enrolled version. This is not an external notification and does not install
-or approve an update.
+enrolled version. These notices do not install or approve an update.
 
 ### Discover versions across enrolled local services
 
@@ -123,3 +122,21 @@ upstreams are shown as such rather than guessed. Each official endpoint is
 queried at most once per run. The configured tag is not proof of the binary’s
 running version or compatibility. This command never pulls or applies an
 image, and does not mount the Docker socket into the controller.
+
+
+### Optional outbound Activity webhook
+
+External delivery is off by default. To authorize future backup and release
+notices to an approved receiver, set both `PABU_NOTIFICATION_HTTPS_URL` (an
+exact HTTPS hostname/path on port 443) and `PABU_NOTIFICATION_PUBLIC_IPV4`
+(the receiver’s pinned public IPv4 literal). Reserve this path for this
+controller; the receiver must have a certificate for the configured hostname.
+No credentials, query strings, redirects, proxies, DNS resolution, or private
+destinations are supported. Only the Activity event ID, timestamp and action
+are sent. No historical notices or test messages are sent at enrollment.
+
+Delivery is best effort, at most one durably reserved attempt per notice, up to
+one per minute. An interrupted or uncertain attempt is deliberately not
+retried; check the controller log and Activity history. A backlog can age out
+of bounded Activity history. A new receiver or re-enrollment after disable
+starts at the then-current Activity tail. Use one controller per state database.
