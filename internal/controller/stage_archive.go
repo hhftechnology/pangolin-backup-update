@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ const maxStagedArchiveBytes = 64 << 20
 
 type StageArchiveOptions struct {
 	ID, StageDirectory, VaultDirectory, Recipient string
+	SQLiteSourceDirectory                         string
 }
 
 type stageArchiveStore interface {
@@ -34,6 +36,7 @@ type stagedArchiveEndpoints struct {
 type stageArchiveResponse struct {
 	Enabled     bool                `json:"enabled"`
 	StageID     string              `json:"stageId,omitempty"`
+	Source      string              `json:"source,omitempty"`
 	ArchiveName string              `json:"archiveName,omitempty"`
 	Attempt     *state.StageArchive `json:"attempt"`
 }
@@ -43,9 +46,9 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 	if opts == (StageArchiveOptions{}) {
 		return e, nil
 	}
-	if !state.ValidStageID(opts.ID) || !privateIndependentDirectories(opts.StageDirectory, opts.VaultDirectory) ||
+	if !state.ValidStageID(opts.ID) || !validArchiveDirectories(opts) ||
 		backup.ValidateRecipient(opts.Recipient) != nil || settings.origin == "" {
-		return nil, errors.New("staged archive requires a stage ID, disjoint private stage and vault, a public hybrid age recipient, and the configured controller origin")
+		return nil, errors.New("staged archive requires a stage ID, disjoint private stage and vault, a public hybrid age recipient, and the configured controller origin; SQLite capture also requires an independent, canonical Linux source directory")
 	}
 	archiveDB, ok := db.(stageArchiveStore)
 	if !ok {
@@ -53,6 +56,35 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 	}
 	e.db, e.config = archiveDB, opts
 	return e, nil
+}
+
+func validArchiveDirectories(opts StageArchiveOptions) bool {
+	if !privateIndependentDirectories(opts.StageDirectory, opts.VaultDirectory) {
+		return false
+	}
+	source := opts.SQLiteSourceDirectory
+	if source == "" {
+		return true
+	}
+	if runtime.GOOS != "linux" || !ValidBackupDirectory(source) {
+		return false
+	}
+	info, ok := canonicalArchiveDirectory(source, false)
+	if !ok {
+		return false
+	}
+	for _, target := range []string{opts.StageDirectory, opts.VaultDirectory} {
+		targetInfo, ok := privateDirectory(target)
+		if !ok || os.SameFile(info, targetInfo) || !disjointDirs(source, target) {
+			return false
+		}
+	}
+	return true
+}
+
+func disjointDirs(a, b string) bool {
+	return a != b && !strings.HasPrefix(a, b+string(filepath.Separator)) &&
+		!strings.HasPrefix(b, a+string(filepath.Separator))
 }
 
 func privateIndependentDirectories(stage, vault string) bool {
@@ -65,17 +97,20 @@ func privateIndependentDirectories(stage, vault string) bool {
 		return false
 	}
 	// Both paths are already normalized, absolute and symlink-free.
-	return stage != vault && !strings.HasPrefix(stage, vault+string(filepath.Separator)) &&
-		!strings.HasPrefix(vault, stage+string(filepath.Separator))
+	return disjointDirs(stage, vault)
 }
 
 func privateDirectory(path string) (os.FileInfo, bool) {
+	return canonicalArchiveDirectory(path, true)
+}
+
+func canonicalArchiveDirectory(path string, private bool) (os.FileInfo, bool) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil || resolved != path {
 		return nil, false
 	}
 	info, err := os.Lstat(path)
-	return info, err == nil && info.IsDir() && info.Mode().Perm()&0077 == 0
+	return info, err == nil && info.IsDir() && (!private || info.Mode().Perm()&0077 == 0)
 }
 
 func (e *stagedArchiveEndpoints) status(w http.ResponseWriter, r *http.Request) {
@@ -92,8 +127,12 @@ func (e *stagedArchiveEndpoints) respond(w http.ResponseWriter, ctx context.Cont
 		problem(w, http.StatusServiceUnavailable, "Could not read the archive attempt")
 		return
 	}
+	source := "staged"
+	if e.config.SQLiteSourceDirectory != "" {
+		source = "pangolin-sqlite"
+	}
 	respondJSON(w, http.StatusOK, stageArchiveResponse{
-		Enabled: true, StageID: e.config.ID, ArchiveName: e.config.ID + ".age", Attempt: attempt,
+		Source: source, Enabled: true, StageID: e.config.ID, ArchiveName: e.config.ID + ".age", Attempt: attempt,
 	})
 }
 
@@ -109,8 +148,8 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 	if !noRequestBody(w, r) {
 		return
 	}
-	if !privateIndependentDirectories(e.config.StageDirectory, e.config.VaultDirectory) {
-		problem(w, http.StatusServiceUnavailable, "The approved stage or vault is no longer available")
+	if !validArchiveDirectories(e.config) {
+		problem(w, http.StatusServiceUnavailable, "The approved source, stage, or vault is no longer available")
 		return
 	}
 	if err := e.db.ReserveStageArchive(r.Context(), e.config.ID, time.Now()); err != nil {
@@ -121,9 +160,11 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 		problem(w, http.StatusServiceUnavailable, "Could not reserve the archive attempt")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	err := backup.PublishEncrypted(ctx, e.config.StageDirectory, filepath.Join(e.config.VaultDirectory, e.config.ID+".age"),
-		backup.Limits{MaxBytes: maxStagedArchiveBytes, MaxFiles: 1000}, e.config.Recipient)
+	// The operation was accepted and recorded. A disconnected browser must
+	// not cancel it or encourage a duplicate. A stopped process still leaves
+	// the reservation unconfirmed.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	err := e.publish(ctx)
 	cancel()
 	// Preserve the result of an accepted attempt even if the browser closed.
 	// A crash leaves reserved (unconfirmed); we never infer the file's state
@@ -135,4 +176,21 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	e.respond(w, cleanup)
+}
+
+func (e *stagedArchiveEndpoints) publish(ctx context.Context) (resultErr error) {
+	stage := e.config.StageDirectory
+	if e.config.SQLiteSourceDirectory != "" {
+		workspace, err := os.MkdirTemp(stage, ".pabu-capture-")
+		if err != nil {
+			return err
+		}
+		defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(workspace)) }()
+		stage = filepath.Join(workspace, "snapshot")
+		if err := backup.StagePangolinSQLite(ctx, e.config.SQLiteSourceDirectory, stage); err != nil {
+			return err
+		}
+	}
+	return backup.PublishEncrypted(ctx, stage, filepath.Join(e.config.VaultDirectory, e.config.ID+".age"),
+		backup.Limits{MaxBytes: maxStagedArchiveBytes, MaxFiles: 1000}, e.config.Recipient)
 }

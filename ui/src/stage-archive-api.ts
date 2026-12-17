@@ -5,7 +5,7 @@ export type ArchiveAttempt = {
 }
 
 export type StageArchive = { enabled: false; attempt: null } |
-  { enabled: true; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }
+  { enabled: true; source: 'staged' | 'pangolin-sqlite'; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -28,7 +28,8 @@ export async function fetchStageArchive(method: 'GET' | 'POST', abort?: AbortSig
   if (object(json) && json.enabled === true && typeof json.stageId === 'string' &&
     /^[a-z0-9][a-z0-9_-]{0,62}$/.test(json.stageId) && json.archiveName === json.stageId + '.age' &&
     (json.attempt === null || attempt(json.attempt))) {
-    return { enabled: true, stageId: json.stageId, archiveName: json.archiveName, attempt: json.attempt }
+    if (json.source !== undefined && json.source !== 'staged' && json.source !== 'pangolin-sqlite') throw new Error('The controller returned an invalid backup source.')
+    return { enabled: true, source: json.source ?? 'staged', stageId: json.stageId, archiveName: json.archiveName, attempt: json.attempt }
   }
   throw new Error('The controller returned an invalid archive status.')
 }

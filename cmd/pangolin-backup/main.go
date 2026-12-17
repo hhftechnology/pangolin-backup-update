@@ -124,7 +124,8 @@ func run(ctx context.Context) (result error) {
 	}, token, origin, db, controller.InventoryOptions{
 		StageArchive: controller.StageArchiveOptions{
 			ID: env("PABU_ARCHIVE_STAGE_ID", ""), StageDirectory: env("PABU_ARCHIVE_STAGE_DIRECTORY", ""),
-			VaultDirectory: env("PABU_ARCHIVE_VAULT_DIRECTORY", ""), Recipient: env("PABU_ARCHIVE_PUBLIC_RECIPIENT", ""),
+			SQLiteSourceDirectory: env("PABU_ARCHIVE_SQLITE_SOURCE_DIRECTORY", ""),
+			VaultDirectory:        env("PABU_ARCHIVE_VAULT_DIRECTORY", ""), Recipient: env("PABU_ARCHIVE_PUBLIC_RECIPIENT", ""),
 		},
 		DNSReadEnrollmentsJSON: env("PABU_DNS_READ_ENROLLMENTS", ""),
 		DNSSecretDirectory:     env("PABU_DNS_SECRET_DIR", "/run/secrets"),

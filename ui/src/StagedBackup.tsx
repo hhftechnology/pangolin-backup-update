@@ -47,10 +47,11 @@ export function StagedBackup() {
   }
 
   const attempt = value?.attempt
+  const sqlite = value?.enabled === true && value.source === 'pangolin-sqlite'
   return <div className="flex max-w-240 flex-col gap-4">
     <Card padding={4} className="gap-2 sm:p-6">
-      <Heading level={2} size="xl">Staged encrypted backup</Heading>
-      <Text color="subtle">Seal an operator-prepared, consistent copy into the private vault. This does not capture a live database or run a restore.</Text>
+      <Heading level={2} size="xl">{sqlite ? 'Encrypted Pangolin database backup' : 'Staged encrypted backup'}</Heading>
+      <Text color="subtle">{sqlite ? 'Capture the running Pangolin SQLite database into the encrypted vault. This excludes Compose configuration, keys, certificates, and all other services.' : 'Seal an operator-prepared, consistent copy into the private vault. This does not capture a live database or run a restore.'}</Text>
     </Card>
     <Card padding={4} className="gap-4 sm:p-6">
       {problem ? <>
@@ -70,14 +71,14 @@ export function StagedBackup() {
           <Banner type="warning" title="Do not retry this stage automatically">The operation may still be running, or the result may not have been recorded. Check the private vault before using another stage ID.</Banner>}
         <div><Button type="button" appearance="secondary" onClick={refresh}>Refresh status</Button></div>
       </> : <>
-        <Heading ref={reviewHeading} tabIndex={-1} level={3} size="lg">{review ? 'Review archive creation' : 'Ready to archive'}</Heading>
+        <Heading ref={reviewHeading} tabIndex={-1} level={3} size="lg">{review ? (sqlite ? 'Review database capture' : 'Review archive creation') : 'Ready to archive'}</Heading>
         <Text className="wrap-anywhere">{value.stageId} → {value.archiveName}</Text>
-        <Text color="subtle">{review ? 'Confirm this is a consistent staged copy. The controller will not contact a server, change DNS, or replace an existing file.' : 'Only the configured staged copy is in scope. The recovery identity stays off the controller.'}</Text>
+        <Text color="subtle">{sqlite ? 'Capture only the configured SQLite database. The controller will not stop services, change DNS, or overwrite an existing file. The recovery identity stays off the controller.' : review ? 'Confirm this is a consistent staged copy. The controller will not contact a server, change DNS, or replace an existing file.' : 'Only the configured staged copy is in scope. The recovery identity stays off the controller.'}</Text>
         <div className="flex flex-wrap gap-2">
           {review ? <>
-            <Button type="button" disabled={busy} onClick={() => { void create() }}>{busy ? 'Sealing…' : 'Create encrypted archive'}</Button>
+            <Button type="button" disabled={busy} onClick={() => { void create() }}>{busy ? (sqlite ? 'Capturing…' : 'Sealing…') : (sqlite ? 'Capture and encrypt database' : 'Create encrypted archive')}</Button>
             <Button type="button" disabled={busy} appearance="secondary" onClick={() => { setReview(false); requestAnimationFrame(() => reviewHeading.current?.focus()) }}>Back</Button>
-          </> : <Button type="button" onClick={() => { setReview(true); requestAnimationFrame(() => reviewHeading.current?.focus()) }}>Review stage</Button>}
+          </> : <Button type="button" onClick={() => { setReview(true); requestAnimationFrame(() => reviewHeading.current?.focus()) }}>{sqlite ? 'Review database backup' : 'Review stage'}</Button>}
         </div>
       </>}
     </Card>

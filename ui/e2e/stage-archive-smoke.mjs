@@ -40,11 +40,16 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
     const config = await status.json()
     assert.equal(config.enabled, true)
     assert.equal(config.attempt, null)
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(b => b.textContent === 'Review stage' && !b.disabled))
-    await page.locator('button::-p-text(Review stage)').click()
-    await page.waitForFunction(() => document.activeElement?.textContent === 'Review archive creation')
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(b => b.textContent === 'Create encrypted archive' && !b.disabled))
-    await page.locator('button::-p-text(Create encrypted archive)').click()
+    const sqlite = process.env.PABU_TEST_SQLITE_CAPTURE === '1'
+    assert.equal(config.source, sqlite ? 'pangolin-sqlite' : 'staged')
+    const review = sqlite ? 'Review database backup' : 'Review stage'
+    const reviewTitle = sqlite ? 'Review database capture' : 'Review archive creation'
+    const create = sqlite ? 'Capture and encrypt database' : 'Create encrypted archive'
+    await page.waitForFunction(label => Array.from(document.querySelectorAll('button')).some(b => b.textContent === label && !b.disabled), {}, review)
+    await page.locator(`button::-p-text(${review})`).click()
+    await page.waitForFunction(title => document.activeElement?.textContent === title, {}, reviewTitle)
+    await page.waitForFunction(label => Array.from(document.querySelectorAll('button')).some(b => b.textContent === label && !b.disabled), {}, create)
+    await page.locator(`button::-p-text(${create})`).click()
     await page.waitForFunction(() => document.activeElement?.textContent === 'Archive result')
     await page.waitForFunction(() => document.body.innerText.includes('Sealed, not restore-tested'))
     assert.equal(await page.$eval('html', element => element.scrollWidth <= element.clientWidth), true)
