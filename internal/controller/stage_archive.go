@@ -159,13 +159,7 @@ func (e *stagedArchiveEndpoints) respond(w http.ResponseWriter, ctx context.Cont
 			problem(w, http.StatusServiceUnavailable, "Could not read the archive attempt")
 			return
 		}
-		status.Source = "staged"
-		if e.config.SQLiteSourceDirectory != "" {
-			status.Source = "pangolin-sqlite"
-		}
-		if e.config.StackStageDirectory != "" {
-			status.Source = "pangolin-bundle"
-		}
+		status.Source = e.sourceKind()
 		status.Enabled, status.StageID = true, e.config.ID
 		status.ArchiveName, status.Attempt = e.config.ID+".age", attempt
 	}

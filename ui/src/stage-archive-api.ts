@@ -112,3 +112,40 @@ export async function relocateRetentionArchive(id: string, digest: string, plan?
   })
   return readStageArchiveResponse(response)
 }
+
+export const archivePreflightReasons = {
+  'status-unavailable': 'Could not read the archive history.',
+  'attempt-exists': 'An attempt already exists for this stage. Refresh its recorded result.',
+  'directory-unavailable': 'An enrolled source, stage, or private vault is no longer available.',
+  'destination-exists': 'The archive filename already exists in the vault. Nothing will be overwritten.',
+  'destination-unavailable': 'Could not check the destination filename.',
+  'sqlite-unavailable': 'The enrolled SQLite file is missing, unsupported, or not ready to capture.',
+  'stage-invalid': 'The prepared stage is empty, invalid, or over its limits. Ask the administrator to check the approved files.',
+} as const
+
+type PreflightReason = keyof typeof archivePreflightReasons
+export type ArchivePreflight = {
+  state: 'reviewed' | 'blocked'; stageId: string; source: Extract<StageArchive, { enabled: true }>['source'];
+  preparedEntries?: number; preparedBytes: number; reason?: PreflightReason;
+}
+
+export async function fetchArchivePreflight(abort: AbortSignal): Promise<ArchivePreflight> {
+  const response = await fetch('/api/v1/staged-archive/preflight', {
+    signal: AbortSignal.any([abort, AbortSignal.timeout(8000)]),
+    credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' },
+  })
+  const value: unknown = response.ok ? await response.json() : null
+  if (!object(value) || (value.state !== 'reviewed' && value.state !== 'blocked') ||
+    typeof value.stageId !== 'string' || !stagePattern.test(value.stageId) ||
+    (value.source !== 'staged' && value.source !== 'pangolin-sqlite' && value.source !== 'pangolin-bundle') ||
+    typeof value.preparedBytes !== 'number' || !Number.isInteger(value.preparedBytes) ||
+    value.preparedBytes < 0 || value.preparedBytes > 64 * 1024 * 1024 ||
+    (value.preparedEntries !== undefined && (typeof value.preparedEntries !== 'number' ||
+      !Number.isInteger(value.preparedEntries) || value.preparedEntries < 1 || value.preparedEntries > 1000)) ||
+    (value.state === 'blocked' && (typeof value.reason !== 'string' || !Object.hasOwn(archivePreflightReasons, value.reason))) ||
+    (value.state === 'reviewed' && value.reason !== undefined)) throw new Error('Invalid backup review')
+  return {
+    state: value.state, stageId: value.stageId, source: value.source, preparedEntries: value.preparedEntries,
+    preparedBytes: value.preparedBytes, reason: value.reason as PreflightReason | undefined,
+  }
+}

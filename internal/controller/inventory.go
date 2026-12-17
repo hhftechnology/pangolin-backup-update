@@ -139,6 +139,7 @@ func (e *inventoryEndpoints) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/v1/backup-schedule/pause", e.setSchedulePause)
 	mux.HandleFunc("PUT /api/v1/backup-schedule/cadence", e.setScheduleCadence)
 	mux.HandleFunc("GET /api/v1/staged-archive", e.archive.status)
+	mux.HandleFunc("GET /api/v1/staged-archive/preflight", e.archive.reviewArchive)
 	mux.HandleFunc("POST /api/v1/staged-archive", e.archive.create)
 	mux.HandleFunc("PUT /api/v1/staged-archives/{id}/protection", e.archive.protect)
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/check-copy", e.archive.checkCopy)

@@ -6,7 +6,7 @@ import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
 import { Heading, Text } from './yads/components/Text'
-import { checkStoredCopy, fetchStageArchive, setArchiveProtection, type ArchiveHistoryEntry, type StageArchive, type StoredCopyStatus, type RetentionHold } from './stage-archive-api'
+import { archivePreflightReasons, checkStoredCopy, fetchArchivePreflight, fetchStageArchive, setArchiveProtection, type ArchivePreflight, type ArchiveHistoryEntry, type StageArchive, type StoredCopyStatus, type RetentionHold } from './stage-archive-api'
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -126,6 +126,8 @@ export function StagedBackup() {
   const [generation, setGeneration] = useState(0)
   const [problem, setProblem] = useState('')
   const [review, setReview] = useState(false)
+  const [preflight, setPreflight] = useState<ArchivePreflight | 'failed'>()
+  const reviewRequest = useRef<AbortController | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [protecting, setProtecting] = useState(false)
   const [checking, setChecking] = useState<string>()
@@ -142,24 +144,51 @@ export function StagedBackup() {
     return () => controller.abort()
   }, [generation])
 
+  useEffect(() => () => reviewRequest.current?.abort(), [])
+
+  function closeReview() {
+    reviewRequest.current?.abort()
+    reviewRequest.current = undefined
+    setReview(false)
+    setPreflight(undefined)
+  }
+
+  async function openReview() {
+    if (value?.enabled !== true || value.attempt) return
+    reviewRequest.current?.abort()
+    const controller = new AbortController()
+    reviewRequest.current = controller
+    setReview(true)
+    setPreflight(undefined)
+    requestAnimationFrame(() => reviewHeading.current?.focus())
+    try {
+      const data = await fetchArchivePreflight(controller.signal)
+      if (data.stageId !== value.stageId || data.source !== value.source) throw new Error('The enrollment changed')
+      if (!controller.signal.aborted) setPreflight(data)
+    } catch {
+      if (!controller.signal.aborted) setPreflight('failed')
+    }
+  }
+
   function refresh() {
     if (protecting || checking || busy) return
     setProblem('')
-    setReview(false)
+    closeReview()
     setChecked(undefined)
     setValue(undefined)
     setGeneration(previous => previous + 1)
   }
 
   async function create() {
-    if (busy || protecting || checking || !review || value?.enabled !== true || value.attempt) return
+    if (busy || protecting || checking || !review || preflight === 'failed' || preflight?.state !== 'reviewed' ||
+      value?.enabled !== true || value.attempt) return
     setBusy(true)
     try {
       setValue(await fetchStageArchive('POST'))
-      setReview(false)
+      closeReview()
       requestAnimationFrame(() => resultHeading.current?.focus())
     } catch (err) {
-      setReview(false)
+      closeReview()
       setProblem(err instanceof Error ? err.message : 'The result is unknown. Refresh before taking further action.')
     } finally {
       setBusy(false)
@@ -220,11 +249,26 @@ export function StagedBackup() {
         <Heading ref={reviewHeading} tabIndex={-1} level={3} size="lg">{review ? copy.reviewHeading : 'Ready to archive'}</Heading>
         <Text className="wrap-anywhere">{value.stageId} → {value.archiveName}</Text>
         <Text color="subtle">{review ? copy.confirm : copy.scope}</Text>
+        {review && <div role="status" aria-label="Read-only backup review" className="flex flex-col gap-2">
+          {!preflight ? <Text>Checking the enrolled source and vault…</Text> :
+            preflight === 'failed' ? <Banner type="warning" title="Could not review the backup" /> :
+            preflight.state === 'blocked' ?
+              <Banner type="warning" title="Capture is blocked">{preflight.reason && archivePreflightReasons[preflight.reason]}</Banner> : <>
+                <Badge>Read-only review</Badge>
+                <Text>The archive filename was absent in the private vault. No backup was started.</Text>
+                {preflight.preparedEntries !== undefined && <Text>Prepared files and folders: {preflight.preparedEntries} entries, {preflight.preparedBytes.toLocaleString()} bytes before encryption.</Text>}
+                {preflight.source !== 'staged' && <Text>The SQLite header and sidecar layout were checked. The live snapshot size has not been measured.</Text>}
+                <Text color="subtle">Free space, vault write access, and successful recovery are not proven by this review.</Text>
+              </>}
+        </div>}
         <div className="flex flex-wrap gap-2">
           {review ? <>
-            <Button type="button" disabled={busy || protecting || Boolean(checking)} onClick={() => { void create() }}>{busy ? copy.pending : copy.createButton}</Button>
-            <Button type="button" disabled={busy} appearance="secondary" onClick={() => { setReview(false); requestAnimationFrame(() => reviewHeading.current?.focus()) }}>Back</Button>
-          </> : <Button type="button" onClick={() => { setReview(true); requestAnimationFrame(() => reviewHeading.current?.focus()) }}>{copy.reviewButton}</Button>}
+            {preflight && preflight !== 'failed' && preflight.state === 'reviewed' &&
+              <Button type="button" disabled={busy || protecting || Boolean(checking)} onClick={() => { void create() }}>{busy ? copy.pending : copy.createButton}</Button>}
+            {(preflight === 'failed' || (preflight && preflight.state === 'blocked')) &&
+              <Button type="button" onClick={() => { void openReview() }}>Check again</Button>}
+            <Button type="button" disabled={busy} appearance="secondary" onClick={() => { closeReview(); requestAnimationFrame(() => reviewHeading.current?.focus()) }}>Back</Button>
+          </> : <Button type="button" onClick={() => { void openReview() }}>{copy.reviewButton}</Button>}
         </div>
       </>}
     </Card>

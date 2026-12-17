@@ -189,3 +189,13 @@ selected observations and targets when you click **Preview changes**.
 The existing two-file workflow still works. Neither mode validates
 cross-service compatibility or authorizes an update; recheck live identity
 and verify recovery separately.
+
+Before creating an archive in Backups, use the **Review** button. The
+controller reads only the enrolled source, stage metadata, archive attempt,
+and target filename. A live SQLite review reads its header and checks the
+sidecar paths without creating a SQLite connection or snapshot. For staged
+files the counts and bytes are measured from metadata; they exclude the live
+database copy and encryption overhead. The review does not prove free space,
+write access, consistency, or recovery. A blocked review does not reserve an
+attempt. Use a separate encrypted-copy check and an isolated restore
+rehearsal to verify a created backup.

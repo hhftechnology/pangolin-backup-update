@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { sign } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import puppeteer from 'puppeteer-core'
@@ -53,10 +53,30 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
     const review = bundle ? 'Review recovery bundle' : sqlite ? 'Review database backup' : 'Review stage'
     const reviewTitle = bundle ? 'Review bundle capture' : sqlite ? 'Review database capture' : 'Review archive creation'
     const create = bundle ? 'Capture and encrypt bundle' : sqlite ? 'Capture and encrypt database' : 'Create encrypted archive'
+    const vaultFixture = process.env.PABU_TEST_PREFLIGHT_VAULT
+    if (vaultFixture) {
+      assert.deepEqual(await readdir(vaultFixture), [], 'use an empty disposable vault directory')
+      const occupied = join(vaultFixture, config.archiveName)
+      await writeFile(occupied, 'keep this', { mode: 0o600, flag: 'wx' })
+      await page.locator(`button::-p-text(${review})`).click()
+      await page.waitForFunction(() => document.body.innerText.includes('The archive filename already exists in the vault'))
+      assert.equal(await readFile(occupied, 'utf8'), 'keep this')
+      assert.equal((await (await client('GET')).json()).attempt, null)
+      assert.equal(await page.evaluate(label => Array.from(document.querySelectorAll('button')).some(b => b.textContent === label), create), false)
+      await page.locator('button::-p-text(Back)').click()
+      await unlink(occupied)
+    }
     await page.waitForFunction(label => Array.from(document.querySelectorAll('button')).some(b => b.textContent === label && !b.disabled), {}, review)
     await page.locator(`button::-p-text(${review})`).click()
     await page.waitForFunction(title => document.activeElement?.textContent === title, {}, reviewTitle)
     await page.waitForFunction(label => Array.from(document.querySelectorAll('button')).some(b => b.textContent === label && !b.disabled), {}, create)
+    await page.waitForFunction(() => document.body.innerText.includes('No backup was started.'))
+    assert.equal((await (await client('GET')).json()).attempt, null)
+    if (vaultFixture) assert.deepEqual(await readdir(vaultFixture), [])
+    if (process.env.PABU_TEST_PREFLIGHT_CAPTURE) {
+      await page.evaluate(() => document.querySelector('[aria-label="Read-only backup review"]')?.scrollIntoView({ block: 'center' }))
+      await page.screenshot({ path: process.env.PABU_TEST_PREFLIGHT_CAPTURE, type: 'webp', quality: 90 })
+    }
     await page.locator(`button::-p-text(${create})`).click()
     await page.waitForFunction(() => document.activeElement?.textContent === 'Archive result')
     await page.waitForFunction(() => document.body.innerText.includes('Sealed, not restore-tested'))
