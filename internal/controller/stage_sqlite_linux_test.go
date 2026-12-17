@@ -4,6 +4,7 @@ package controller
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +16,15 @@ import (
 )
 
 func TestControllerCapturesLivePangolinSQLite(t *testing.T) {
+	testControllerCapture(t, false)
+}
+
+func TestControllerCapturesPangolinRecoveryBundle(t *testing.T) {
+	testControllerCapture(t, true)
+}
+
+func testControllerCapture(t *testing.T, bundle bool) {
+	t.Helper()
 	root := filepath.Join(t.TempDir(), "source")
 	stages, vault := t.TempDir(), t.TempDir()
 	for _, path := range []string{stages, vault, filepath.Join(root, "config", "db")} {
@@ -64,6 +74,28 @@ func TestControllerCapturesLivePangolinSQLite(t *testing.T) {
 		ID: "sqlite-capture", StageDirectory: stages, VaultDirectory: vault,
 		SQLiteSourceDirectory: root, Recipient: key.Recipient().String(),
 	}
+	expectedSource := "pangolin-sqlite"
+	if bundle {
+		expectedSource = "pangolin-bundle"
+		opts.StackStageDirectory = t.TempDir()
+		if err := os.Chmod(opts.StackStageDirectory, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(opts.StackStageDirectory, "config"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(opts.StackStageDirectory, "compose.yaml"), []byte("services: {}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(opts.StackStageDirectory, "config", "config.yml"), []byte("fixture: true"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		invalid := opts
+		invalid.SQLiteSourceDirectory = ""
+		if validArchiveDirectories(invalid) {
+			t.Fatal("a bundle without SQLite capture was accepted")
+		}
+	}
 	if !validArchiveDirectories(opts) {
 		t.Fatal("independent capture directories rejected")
 	}
@@ -75,7 +107,7 @@ func TestControllerCapturesLivePangolinSQLite(t *testing.T) {
 	h, _ := inventoryFixture(t, InventoryOptions{StageArchive: opts})
 	r := inventoryRequest(t, h, http.MethodPost, stageArchivePath, nil, inventoryOrigin, true)
 	status := assertDecoded[stageArchiveResponse](t, r, http.StatusOK)
-	if status.Source != "pangolin-sqlite" || status.Attempt == nil || status.Attempt.Status != "sealed" || strings.Contains(r.Body.String(), root) {
+	if status.Source != expectedSource || status.Attempt == nil || status.Attempt.Status != "sealed" || strings.Contains(r.Body.String(), root) {
 		t.Fatalf("unexpected capture response: %+v", status)
 	}
 	entries, err := os.ReadDir(stages)
@@ -96,8 +128,16 @@ func TestControllerCapturesLivePangolinSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries, err = os.ReadDir(dest)
-	if err != nil || len(entries) != 1 || entries[0].Name() != "config" {
-		t.Fatalf("archive included unexpected files: %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundle {
+		config, err := os.ReadFile(filepath.Join(dest, "config", "config.yml"))
+		if err != nil || string(config) != "fixture: true" || len(entries) != 2 || entries[0].Name() != "compose.yaml" {
+			t.Fatalf("bundle did not include the prepared files: %v", err)
+		}
+	} else if len(entries) != 1 || entries[0].Name() != "config" {
+		t.Fatal("database-only archive included unexpected files")
 	}
 	restored, err := sql.Open("sqlite", filepath.Join(dest, relative))
 	if err != nil {
@@ -113,4 +153,23 @@ func TestControllerCapturesLivePangolinSQLite(t *testing.T) {
 		t.Fatalf("restored wrong transaction boundary: %q %v", value, err)
 	}
 	assertStatus(t, inventoryRequest(t, h, http.MethodPost, stageArchivePath, nil, inventoryOrigin, true), http.StatusConflict)
+	if bundle {
+		opts.ID = "rejected-bundle"
+		if err := os.WriteFile(filepath.Join(opts.StackStageDirectory, "crowdsec.db-wal"), []byte("active sidecar"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		rejected, _ := inventoryFixture(t, InventoryOptions{StageArchive: opts})
+		r := inventoryRequest(t, rejected, http.MethodPost, stageArchivePath, nil, inventoryOrigin, true)
+		got := assertDecoded[stageArchiveResponse](t, r, http.StatusOK)
+		if got.Attempt == nil || got.Attempt.Status != "unconfirmed" {
+			t.Fatalf("unsafe staged files were accepted: %+v", got)
+		}
+		if _, err := os.Lstat(filepath.Join(vault, "rejected-bundle.age")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a rejected bundle left an output file: %v", err)
+		}
+		entries, err = os.ReadDir(stages)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("rejected attempt left plaintext: %v", err)
+		}
+	}
 }

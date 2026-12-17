@@ -42,10 +42,11 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
     assert.equal(config.enabled, true)
     assert.equal(config.attempt, null)
     const sqlite = process.env.PABU_TEST_SQLITE_CAPTURE === '1'
-    assert.equal(config.source, sqlite ? 'pangolin-sqlite' : 'staged')
-    const review = sqlite ? 'Review database backup' : 'Review stage'
-    const reviewTitle = sqlite ? 'Review database capture' : 'Review archive creation'
-    const create = sqlite ? 'Capture and encrypt database' : 'Create encrypted archive'
+    const bundle = process.env.PABU_TEST_STACK_CAPTURE === '1'
+    assert.equal(config.source, bundle ? 'pangolin-bundle' : sqlite ? 'pangolin-sqlite' : 'staged')
+    const review = bundle ? 'Review recovery bundle' : sqlite ? 'Review database backup' : 'Review stage'
+    const reviewTitle = bundle ? 'Review bundle capture' : sqlite ? 'Review database capture' : 'Review archive creation'
+    const create = bundle ? 'Capture and encrypt bundle' : sqlite ? 'Capture and encrypt database' : 'Create encrypted archive'
     await page.waitForFunction(label => Array.from(document.querySelectorAll('button')).some(b => b.textContent === label && !b.disabled), {}, review)
     await page.locator(`button::-p-text(${review})`).click()
     await page.waitForFunction(title => document.activeElement?.textContent === title, {}, reviewTitle)

@@ -5,7 +5,7 @@
   <p><a href="#run-the-dev-preview">Run the dev preview</a> · <a href="docs/architecture.md">Architecture</a> · <a href="https://github.com/hhftechnology/pangolin-backup-update/releases">Releases</a> · <a href="https://forum.hhf.technology/">HHF community</a></p>
 </div>
 
-> **Development branch.** This is a clean rewrite in progress, not a replacement you can deploy for production recovery yet. This preview runs the authenticated YADS dashboard, VPS and DNS inventory, rehearsal planning, Settings, Activity, and safety guide. Optional archive creation seals an operator-prepared copy or captures an enrolled local Pangolin SQLite database into a private vault. Full-stack capture, backup scheduling, provider writes, CrowdSec migration, and automated upgrade are not enabled in the controller.
+> **Development branch.** This is a clean rewrite in progress, not a replacement you can deploy for production recovery yet. This preview runs the authenticated YADS dashboard, VPS and DNS inventory, rehearsal planning, Settings, Activity, and safety guide. Optional archive creation seals an operator-prepared copy or captures an enrolled local Pangolin SQLite database into a private vault. Recovery bundles can also include prepared Compose and recovery files. Automated full-stack capture, backup scheduling, provider writes, CrowdSec migration, and automated upgrade are not enabled in the controller.
 
 ## Screenshots from a running test deployment
 

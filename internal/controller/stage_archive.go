@@ -18,7 +18,7 @@ const maxStagedArchiveBytes = 64 << 20
 
 type StageArchiveOptions struct {
 	ID, StageDirectory, VaultDirectory, Recipient string
-	SQLiteSourceDirectory                         string
+	SQLiteSourceDirectory, StackStageDirectory    string
 }
 
 type stageArchiveStore interface {
@@ -51,7 +51,7 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 	}
 	if !state.ValidStageID(opts.ID) || !validArchiveDirectories(opts) ||
 		backup.ValidateRecipient(opts.Recipient) != nil || settings.origin == "" {
-		return nil, errors.New("staged archive requires a stage ID, disjoint private stage and vault, a public hybrid age recipient, and the configured controller origin; SQLite capture also requires an independent, canonical Linux source directory")
+		return nil, errors.New("staged archive requires a stage ID, disjoint private stage and vault, a public hybrid age recipient, and the configured controller origin; SQLite capture also requires an independent, canonical Linux source directory; a prepared stack stage must be separate and requires SQLite capture")
 	}
 	if archiveDB == nil {
 		return nil, errors.New("staged archive requires durable controller state")
@@ -61,25 +61,36 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 }
 
 func validArchiveDirectories(opts StageArchiveOptions) bool {
-	if !privateIndependentDirectories(opts.StageDirectory, opts.VaultDirectory) {
+	source, stack := opts.SQLiteSourceDirectory, opts.StackStageDirectory
+	if (source != "" && runtime.GOOS != "linux") || (stack != "" && source == "") {
 		return false
 	}
-	source := opts.SQLiteSourceDirectory
-	if source == "" {
-		return true
+	type inputDirectory struct {
+		path    string
+		private bool
 	}
-	if runtime.GOOS != "linux" || !ValidBackupDirectory(source) {
-		return false
+	inputs := []inputDirectory{{opts.StageDirectory, true}, {opts.VaultDirectory, true}}
+	if source != "" {
+		inputs = append(inputs, inputDirectory{source, false})
 	}
-	info, ok := canonicalArchiveDirectory(source, false)
-	if !ok {
-		return false
+	if stack != "" {
+		inputs = append(inputs, inputDirectory{stack, true})
 	}
-	for _, target := range []string{opts.StageDirectory, opts.VaultDirectory} {
-		targetInfo, ok := privateDirectory(target)
-		if !ok || os.SameFile(info, targetInfo) || !disjointDirs(source, target) {
+	seen := make([]os.FileInfo, 0, len(inputs))
+	for _, input := range inputs {
+		if !ValidBackupDirectory(input.path) {
 			return false
 		}
+		info, ok := canonicalArchiveDirectory(input.path, input.private)
+		if !ok {
+			return false
+		}
+		for j, other := range seen {
+			if os.SameFile(info, other) || !disjointDirs(input.path, inputs[j].path) {
+				return false
+			}
+		}
+		seen = append(seen, info)
 	}
 	return true
 }
@@ -87,23 +98,6 @@ func validArchiveDirectories(opts StageArchiveOptions) bool {
 func disjointDirs(a, b string) bool {
 	return a != b && !strings.HasPrefix(a, b+string(filepath.Separator)) &&
 		!strings.HasPrefix(b, a+string(filepath.Separator))
-}
-
-func privateIndependentDirectories(stage, vault string) bool {
-	if !ValidBackupDirectory(stage) || !ValidBackupDirectory(vault) {
-		return false
-	}
-	stageInfo, stageOK := privateDirectory(stage)
-	vaultInfo, vaultOK := privateDirectory(vault)
-	if !stageOK || !vaultOK || os.SameFile(stageInfo, vaultInfo) {
-		return false
-	}
-	// Both paths are already normalized, absolute and symlink-free.
-	return disjointDirs(stage, vault)
-}
-
-func privateDirectory(path string) (os.FileInfo, bool) {
-	return canonicalArchiveDirectory(path, true)
 }
 
 func canonicalArchiveDirectory(path string, private bool) (os.FileInfo, bool) {
@@ -138,6 +132,9 @@ func (e *stagedArchiveEndpoints) respond(w http.ResponseWriter, ctx context.Cont
 		status.Source = "staged"
 		if e.config.SQLiteSourceDirectory != "" {
 			status.Source = "pangolin-sqlite"
+		}
+		if e.config.StackStageDirectory != "" {
+			status.Source = "pangolin-bundle"
 		}
 		status.Enabled, status.StageID = true, e.config.ID
 		status.ArchiveName, status.Attempt = e.config.ID+".age", attempt
@@ -188,6 +185,7 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 }
 
 func (e *stagedArchiveEndpoints) publish(ctx context.Context) (resultErr error) {
+	limits := backup.Limits{MaxBytes: maxStagedArchiveBytes, MaxFiles: 1000}
 	stage := e.config.StageDirectory
 	if e.config.SQLiteSourceDirectory != "" {
 		workspace, err := os.MkdirTemp(stage, ".pabu-capture-")
@@ -195,11 +193,16 @@ func (e *stagedArchiveEndpoints) publish(ctx context.Context) (resultErr error) 
 			return err
 		}
 		defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(workspace)) }()
-		stage = filepath.Join(workspace, "snapshot")
-		if err := backup.StagePangolinSQLite(ctx, e.config.SQLiteSourceDirectory, stage); err != nil {
+		if e.config.StackStageDirectory != "" {
+			stage, err = backup.StagePangolinBundle(ctx, e.config.SQLiteSourceDirectory, e.config.StackStageDirectory, workspace, limits)
+		} else {
+			stage = filepath.Join(workspace, "snapshot")
+			err = backup.StagePangolinSQLite(ctx, e.config.SQLiteSourceDirectory, stage)
+		}
+		if err != nil {
 			return err
 		}
 	}
 	return backup.PublishEncrypted(ctx, stage, filepath.Join(e.config.VaultDirectory, e.config.ID+".age"),
-		backup.Limits{MaxBytes: maxStagedArchiveBytes, MaxFiles: 1000}, e.config.Recipient)
+		limits, e.config.Recipient)
 }

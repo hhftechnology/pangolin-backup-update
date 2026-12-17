@@ -91,7 +91,8 @@ func TestStageArchiveLeavesExistingArtifactUntouched(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if privateIndependentDirectories(source, filepath.Join(source, "vault")) || privateIndependentDirectories(vault, vault) {
+	if validArchiveDirectories(StageArchiveOptions{StageDirectory: source, VaultDirectory: filepath.Join(source, "vault")}) ||
+		validArchiveDirectories(StageArchiveOptions{StageDirectory: vault, VaultDirectory: vault}) {
 		t.Fatal("nested or identical stage and vault accepted")
 	}
 	if err := os.WriteFile(filepath.Join(source, "marker"), []byte("fixture"), 0600); err != nil {
