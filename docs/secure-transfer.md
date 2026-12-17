@@ -108,3 +108,15 @@ The command checks a bundle up to 64 MiB, boots a disposable copy of its databas
 For an enrolled SQLite source and private vault, set `PABU_ARCHIVE_RETENTION_SCOPE` to a unique administrator-assigned identifier for that source/vault pairing. Use a new ID when the source or vault is replaced, even if it reuses the same paths. Only reservations made after enrollment can be bound to that scope; old records are never reassigned. Set `PABU_ARCHIVE_KEEP_RECENT` to 1–30 (default 7 when enabled).
 
 Backups shows the policy on the last 30 ledger entries. Protected backups, old unscoped entries, unconfirmed attempts and the newest sealed backups stay held. Older in-scope archives also stay held until recovery can be proven. Neither a sealed archive, a matching encrypted copy, nor standalone SQLite boot alone authorizes deletion. This preview never scans, purges or modifies vault files.
+
+
+When a recovery verifier is enrolled, **Backups → Retention review** checks
+the same private vault on demand. It looks at up to 30 recorded attempts,
+keeps the configured count of newest sealed backups, and never considers
+unconfirmed, protected or differently enrolled copies. It reviews at most
+one older copy. The newest retained set must include a verified rehearsal
+within the past seven days and newer than the candidate, and every retained
+file plus the candidate must still match its stored fingerprint. A timeout,
+missing file or mismatch holds the plan. Review does not move or delete
+anything. The review fingerprint identifies the exact set at that time; it
+is not authorization or long-lived proof of a stored copy.

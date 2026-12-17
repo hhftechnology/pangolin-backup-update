@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { RetentionReview } from './RetentionReview'
 import { RecoveryEvidence } from './RecoveryEvidence'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
@@ -226,5 +227,6 @@ export function StagedBackup() {
     {value && <ArchiveHistory entries={value.history} disabled={busy || protecting || Boolean(checking) || problem !== ''}
       onToggle={entry => { void toggleProtection(entry) }} checked={checked} checking={checking} retentionKeep={value.retentionKeep} onEvidence={setValue}
       onCheck={value.enabled ? entry => { void checkCopy(entry) } : undefined} />}
+    {value?.enabled && value.retentionReviewAvailable && <RetentionReview disabled={busy || protecting || Boolean(checking) || problem !== ''} />}
   </div>
 }

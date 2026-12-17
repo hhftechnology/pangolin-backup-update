@@ -43,13 +43,14 @@ type stagedArchiveEndpoints struct {
 }
 
 type stageArchiveResponse struct {
-	Enabled       bool                  `json:"enabled"`
-	StageID       string                `json:"stageId,omitempty"`
-	Source        string                `json:"source,omitempty"`
-	ArchiveName   string                `json:"archiveName,omitempty"`
-	Attempt       *state.StageArchive   `json:"attempt"`
-	History       []archiveHistoryEntry `json:"history"`
-	RetentionKeep int                   `json:"retentionKeep,omitempty"`
+	Enabled                  bool                  `json:"enabled"`
+	StageID                  string                `json:"stageId,omitempty"`
+	Source                   string                `json:"source,omitempty"`
+	ArchiveName              string                `json:"archiveName,omitempty"`
+	Attempt                  *state.StageArchive   `json:"attempt"`
+	History                  []archiveHistoryEntry `json:"history"`
+	RetentionKeep            int                   `json:"retentionKeep,omitempty"`
+	RetentionReviewAvailable bool                  `json:"retentionReviewAvailable,omitempty"`
 }
 
 func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts StageArchiveOptions) (*stagedArchiveEndpoints, error) {
@@ -131,7 +132,7 @@ func (e *stagedArchiveEndpoints) status(w http.ResponseWriter, r *http.Request) 
 }
 
 func (e *stagedArchiveEndpoints) respond(w http.ResponseWriter, ctx context.Context) {
-	status := stageArchiveResponse{History: []archiveHistoryEntry{}, RetentionKeep: e.keep}
+	status := stageArchiveResponse{History: []archiveHistoryEntry{}, RetentionKeep: e.keep, RetentionReviewAvailable: e.verifier != nil && e.scope != ""}
 	if e.db != nil {
 		history, err := e.db.StageArchiveHistory(ctx)
 		if err != nil {

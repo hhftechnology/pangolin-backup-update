@@ -137,6 +137,20 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
       assert.ok((await (await client('GET')).json()).history.find(entry => entry.stageId === config.stageId).recoveryVerifiedAt)
       console.log('PASS: the live controller made a stored receipt visible, separately from cutover readiness')
     }
+    if (process.env.PABU_TEST_RETENTION_REVIEW === '1') {
+      const [preview] = await Promise.all([
+        page.waitForResponse(response => response.url().endsWith('/retention-plan') && response.request().method() === 'POST'),
+        page.locator('button::-p-text(Check retention plan)').click(),
+      ])
+      assert.equal(preview.status(), 200)
+      const plan = await preview.json()
+      assert.equal(plan.status, 'reviewable')
+      assert.equal(plan.anchorStageId, config.stageId)
+      assert.equal(plan.candidate.stageId, 'older-copy')
+      await page.waitForFunction(() => document.body.innerText.includes('Older copy: older-copy.age') &&
+        document.body.innerText.includes('No files were moved or deleted.'))
+      console.log('PASS: authentic scoped rehearsal and confirmed vault copies produced a read-only retention review')
+    }
     assert.equal(await page.$eval('html', element => element.scrollWidth <= element.clientWidth), true)
     assert.equal((await client('POST')).status, 409)
     assert.deepEqual(external, [])

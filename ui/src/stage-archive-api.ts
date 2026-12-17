@@ -10,7 +10,7 @@ export type RetentionHold = 'protected' | 'unconfirmed' | 'unscoped' | 'recent' 
 export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string; protected?: boolean; retention?: RetentionHold; recoveryVerifiedAt?: string; recoveryEvidenceAvailable?: boolean }
 
 export type StageArchive = ({ enabled: false; attempt: null; history: ArchiveHistoryEntry[] } |
-  { enabled: true; history: ArchiveHistoryEntry[]; source: 'staged' | 'pangolin-sqlite' | 'pangolin-bundle'; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }) & { retentionKeep?: number }
+  { enabled: true; history: ArchiveHistoryEntry[]; source: 'staged' | 'pangolin-sqlite' | 'pangolin-bundle'; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }) & { retentionKeep?: number; retentionReviewAvailable?: boolean }
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -66,6 +66,8 @@ async function readStageArchiveResponse(response: Response): Promise<StageArchiv
   const history = json.history ?? []
   if (!Array.isArray(history) || history.length > 30 || !history.every(isHistoryEntry)) throw new Error('The controller returned invalid backup history.')
   const retentionKeep = json.retentionKeep
+  const retentionReviewAvailable = json.retentionReviewAvailable
+  if (retentionReviewAvailable !== undefined && typeof retentionReviewAvailable !== 'boolean') throw new Error('Invalid retention review status.')
   if (retentionKeep !== undefined && (typeof retentionKeep !== 'number' || !Number.isInteger(retentionKeep) || retentionKeep < 1 || retentionKeep > 30)) {
     throw new Error('The controller returned an invalid retention preview.')
   }
@@ -74,7 +76,7 @@ async function readStageArchiveResponse(response: Response): Promise<StageArchiv
     stagePattern.test(json.stageId) && json.archiveName === json.stageId + '.age' &&
     (json.attempt === null || attempt(json.attempt))) {
     if (json.source !== undefined && json.source !== 'staged' && json.source !== 'pangolin-sqlite' && json.source !== 'pangolin-bundle') throw new Error('The controller returned an invalid backup source.')
-    return { enabled: true, source: json.source ?? 'staged', history, retentionKeep, stageId: json.stageId, archiveName: json.archiveName, attempt: json.attempt }
+    return { enabled: true, source: json.source ?? 'staged', history, retentionKeep, retentionReviewAvailable, stageId: json.stageId, archiveName: json.archiveName, attempt: json.attempt }
   }
   throw new Error('The controller returned an invalid archive status.')
 }
