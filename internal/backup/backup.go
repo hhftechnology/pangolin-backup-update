@@ -250,13 +250,23 @@ func Restore(src io.Reader, destination string, limits Limits) (_ Manifest, err 
 	if err = errors.Join(err, root.Close()); err != nil {
 		return Manifest{}, err
 	}
-	if err := requireAbsent(destination); err != nil {
+	// The archive requires parent directories before their children. Sync
+	// the directory entries bottom-up after all nested files have been synced.
+	for i := len(m.Entries) - 1; i >= 0; i-- {
+		if entry := m.Entries[i]; entry.Directory {
+			name, localErr := filepath.Localize(entry.Path)
+			if localErr != nil {
+				return Manifest{}, fmt.Errorf("resolve verified directory: %w", localErr)
+			}
+			if err := syncDirectory(filepath.Join(stage, name)); err != nil {
+				return Manifest{}, fmt.Errorf("sync verified directory: %w", err)
+			}
+		}
+	}
+	published, err = publishSyncedTree(stage, destination)
+	if err != nil {
 		return Manifest{}, err
 	}
-	if err := publishRestore(stage, destination); err != nil {
-		return Manifest{}, fmt.Errorf("publish verified staging tree: %w", err)
-	}
-	published = true
 	return m, nil
 }
 

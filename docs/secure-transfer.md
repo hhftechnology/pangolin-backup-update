@@ -48,3 +48,19 @@ The opt-in **Backups** screen can seal one operator-staged copy (up to 64 MiB ac
 Review the stage and select **Create encrypted archive**. It attempts to produce `<stage-id>.age` without overwriting anything. Concurrent or repeated requests for the same stage cannot start another attempt. The ledger records the reservation before file publication and completion only after publication and sync. An interrupted or unconfirmed result is not safe to retry blindly: inspect the vault separately. Keep the same SQLite state on restart. The schema is v4; preserve an earlier controller-state backup if you may need to run an earlier binary.
 
 A sealed status is not proof of recovery. Copy the artifact through the approved private channel, then verify it and restore it to an empty, isolated destination with the recovery identity as documented above. Check expected contents before relying on it.
+
+## Local capture for Pangolin’s SQLite Compose layout
+
+Confirm the deployment uses **SQLite**, not the PostgreSQL image or connection configuration. Pangolin documents [both database backends](https://docs.pangolin.net/self-host/advanced/postgresql) and places the SQLite database at [`config/db/db.sqlite`](https://docs.pangolin.net/self-host/manual/docker-compose). A leftover SQLite file is not evidence of which backend is active.
+
+On a Linux operator machine with a trusted source tree and a separate private staging parent, run:
+
+```sh
+pangolin-backup stage-pangolin-sqlite \
+  --compose-dir /path/to/confirmed-sqlite-install \
+  --new-stage /path/to/private-stages/pangolin-db-stage
+```
+
+The command uses the [SQLite Online Backup API](https://www.sqlite.org/backup.html) over a read-only connection, not a filesystem copy. It reads a fixed database path, uses a short bounded read, and writes a standalone private database under the new stage. It limits the snapshot to 64 MiB, rejects existing destinations, verifies the result with SQLite `quick_check` and syncs it before publication. If the source uses WAL, the regular WAL and SHM files must already exist; use a read-only source mount and do not use SQLite’s immutable option with a running writer. If prerequisites fail, leave the source alone and use an approved stopped-stack export or a separately verified method.
+
+This stage contains **only the database**. It does not capture Compose manifests, server secrets, Gerbil keys, certificates, Traefik or CrowdSec state, or PostgreSQL; it does not prove those pieces are from the same point in time. Treat the output as sensitive plaintext until it is sealed with your public recovery recipient. Verify and restore the resulting archive to an isolated new path. A restored SQLite file alone is not readiness to cut over or roll back a stack.

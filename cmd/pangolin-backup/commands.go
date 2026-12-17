@@ -18,15 +18,17 @@ import (
 
 func command(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("expected archive or host-preflight command")
+		return errors.New("expected archive, stage-pangolin-sqlite, or host-preflight command")
 	}
 	switch args[0] {
 	case "archive":
 		return archiveCommand(ctx, args[1:], out)
+	case "stage-pangolin-sqlite":
+		return stagePangolinSQLite(ctx, args[1:], out)
 	case "host-preflight":
 		return hostPreflight(ctx, args[1:], out)
 	default:
-		return errors.New("expected archive or host-preflight command")
+		return errors.New("expected archive, stage-pangolin-sqlite, or host-preflight command")
 	}
 }
 
@@ -34,6 +36,20 @@ func flagsFor(name string) *flag.FlagSet {
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	return f
+}
+
+func stagePangolinSQLite(ctx context.Context, args []string, out io.Writer) error {
+	f := flagsFor("stage-pangolin-sqlite")
+	root := f.String("compose-dir", "", "trusted Pangolin Compose directory for a confirmed SQLite deployment")
+	dest := f.String("new-stage", "", "new private staging tree; must not exist")
+	if err := f.Parse(args); err != nil || f.NArg() != 0 || *root == "" || *dest == "" {
+		return errors.New("use stage-pangolin-sqlite --compose-dir DIR --new-stage NEWDIR")
+	}
+	if err := backup.StagePangolinSQLite(ctx, *root, *dest); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintln(out, "Consistent Pangolin SQLite snapshot staged; this is not a full stack backup")
+	return err
 }
 
 func archiveCommand(ctx context.Context, args []string, out io.Writer) error {
