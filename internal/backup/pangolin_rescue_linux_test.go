@@ -58,6 +58,17 @@ func TestPreparePangolinRescuePublishesOnlyACheckedBundle(t *testing.T) {
 	}
 	payload, digest := create()
 	target := filepath.Join(parent, "checked")
+	before, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := PreviewPangolinRescue(t.Context(), bytes.NewReader(payload), target, DefaultLimits(), key.String(), digest); err != nil || len(got.Entries) < 3 {
+		t.Fatalf("valid restore preview: entries=%d, %v", len(got.Entries), err)
+	}
+	after, err := os.ReadDir(parent)
+	if err != nil || len(before) != len(after) {
+		t.Fatalf("preview changed destination parent: %v", err)
+	}
 	if _, err := PreparePangolinRescue(t.Context(), bytes.NewReader(payload), target, DefaultLimits(), key.String(), digest); err != nil {
 		t.Fatal(err)
 	}
@@ -65,8 +76,15 @@ func TestPreparePangolinRescuePublishesOnlyACheckedBundle(t *testing.T) {
 	if _, err := PreparePangolinRescue(t.Context(), bytes.NewReader(payload), target, DefaultLimits(), key.String(), digest); err == nil {
 		t.Fatal("existing destination was reused")
 	}
+	if _, err := PreviewPangolinRescue(t.Context(), bytes.NewReader(payload), target, DefaultLimits(), key.String(), digest); err == nil {
+		t.Fatal("preview accepted an occupied destination")
+	}
 	if err := os.WriteFile(filepath.Join(stage, filepath.FromSlash(pangolinSQLiteRelative)), []byte("not SQLite"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	fail("corrupt-db")
+	payload, digest = create()
+	if _, err := PreviewPangolinRescue(t.Context(), bytes.NewReader(payload), filepath.Join(parent, "corrupt-preview"), DefaultLimits(), key.String(), digest); err == nil {
+		t.Fatal("preview accepted a corrupt SQLite bundle")
+	}
 }

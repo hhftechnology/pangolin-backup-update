@@ -223,8 +223,12 @@ func archiveCommand(ctx context.Context, args []string, out io.Writer) error {
 		if args[0] != "verify" {
 			destination = f.String("destination", "", "new directory; must not already exist")
 		}
+		var dryRun bool
+		if args[0] == "prepare-rescue" {
+			f.BoolVar(&dryRun, "dry-run", false, "check the bundle using private local scratch without preparing the destination")
+		}
 		if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || *input == "" || *identityFile == "" || (destination != nil && *destination == "") {
-			return errors.New("use archive verify, restore, or prepare-rescue with --archive ARCHIVE and --identity-file FILE; extraction also needs --destination NEWDIR")
+			return errors.New("use archive verify, restore, or prepare-rescue with --archive ARCHIVE and --identity-file FILE; extraction also needs --destination NEWDIR; prepare-rescue accepts --dry-run")
 		}
 		provided := false
 		f.Visit(func(option *flag.Flag) { provided = provided || option.Name == "expected-sha256" })
@@ -235,7 +239,7 @@ func archiveCommand(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return checkEncrypted(ctx, *input, destination, limits, key, *expected, args[0] == "prepare-rescue", out)
+		return checkEncrypted(ctx, *input, destination, limits, key, *expected, args[0], dryRun, out)
 	default:
 		return errors.New("expected archive create, verify, restore, or prepare-rescue")
 	}
@@ -294,7 +298,7 @@ func readAgeKey(path string, private bool) (string, error) {
 	return key, nil
 }
 
-func checkEncrypted(ctx context.Context, input string, destination *string, limits backup.Limits, identity, expected string, rescue bool, out io.Writer) (resultErr error) {
+func checkEncrypted(ctx context.Context, input string, destination *string, limits backup.Limits, identity, expected, operation string, dryRun bool, out io.Writer) (resultErr error) {
 	f, err := openRegular(input, false)
 	if err != nil {
 		return err
@@ -311,7 +315,29 @@ func checkEncrypted(ctx context.Context, input string, destination *string, limi
 		_, err = fmt.Fprintln(out, "Encrypted archive verified")
 		return err
 	}
-	if rescue {
+	if dryRun {
+		manifest, err := backup.PreviewPangolinRescue(ctx, cancelReader{ctx, f}, *destination, limits, identity, expected)
+		if err != nil {
+			return err
+		}
+		var files int
+		var bytes int64
+		for _, entry := range manifest.Entries {
+			if !entry.Directory {
+				files++
+				bytes += entry.Size
+			}
+		}
+		return json.NewEncoder(out).Encode(struct {
+			DryRun              bool   `json:"dryRun"`
+			CiphertextSHA256    string `json:"ciphertextSHA256"`
+			BundleFiles         int    `json:"bundleFiles"`
+			BundleBytes         int64  `json:"bundleBytes"`
+			DestinationAbsent   bool   `json:"destinationAbsent"`
+			DestinationPrepared bool   `json:"destinationPrepared"`
+		}{DryRun: true, CiphertextSHA256: expected, BundleFiles: files, BundleBytes: bytes, DestinationAbsent: true})
+	}
+	if operation == "prepare-rescue" {
 		if _, err := backup.PreparePangolinRescue(ctx, cancelReader{ctx, f}, *destination, limits, identity, expected); err != nil {
 			return err
 		}

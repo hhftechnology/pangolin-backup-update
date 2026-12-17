@@ -379,6 +379,19 @@ grep -q 'could not consume rehearsal approval' "$lab/replay-error"
 test "$(docker container inspect --format '{{.Id}} {{.State.Status}}' "$name-app")" = "$source_instance running"
 printf '%s\n' 'Operator command booted the candidate against the source working SQLite database and rolled back from untouched pre-upgrade bytes.'
 printf '%s\n' 'One-use approval matched the exact isolated plan; replay was rejected and the enrolled container stayed running unchanged.'
+phase=restore-dry-run
+preview_rescue=("$binary" archive prepare-rescue --dry-run --archive "$lab/pre-upgrade.age"
+  --identity-file "$lab/recovery" --expected-sha256 "$update_archive_sha")
+"${preview_rescue[@]}" --destination "$update_candidate" |
+  jq -e --arg digest "$update_archive_sha" '.dryRun and .destinationAbsent and (.destinationPrepared|not) and .ciphertextSHA256 == $digest and .bundleFiles > 1 and .bundleBytes > 0' >/dev/null
+test ! -e "$update_candidate"
+if "${preview_rescue[@]}" --destination "$update_source" >"$lab/held-rescue-preview" 2>"$lab/held-rescue-error"; then
+  echo 'Dry run accepted an occupied destination.' >&2
+  exit 1
+fi
+test ! -s "$lab/held-rescue-preview"
+grep -q 'restore destination already exists' "$lab/held-rescue-error"
+printf '%s\n' 'Dry run verified the genuine encrypted Pangolin backup without preparing its destination; an occupied destination was refused.'
 phase=update-fixture-checkpoint
 "$binary" archive prepare-rescue --archive "$lab/pre-upgrade.age" --identity-file "$lab/recovery" \
   --expected-sha256 "$update_archive_sha" --destination "$update_candidate"

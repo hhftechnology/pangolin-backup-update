@@ -81,6 +81,30 @@ review after container recreation, source-image drift, or a changed target.
 A match applies only to the instant of observation. It does not lock Docker
 state, verify recovery, grant approval, or start an update.
 
+### Dry-run offline Quick Rescue
+
+On your trusted Linux recovery machine, use the selected bundle's encrypted-file
+SHA-256 from Backups and your offline recovery identity:
+
+```sh
+pangolin-backup archive prepare-rescue --dry-run --archive ./backup.age \
+  --expected-sha256 "$BACKUP_SHA256" --identity-file ./recovery.identity \
+  --destination /private/rescue/restored
+```
+
+The command verifies the exact encrypted bundle, the required Compose and config file entries,
+and Pangolin
+SQLite integrity. It checks that the destination is absent under a private parent
+without creating anything in that parent. It returns the encrypted fingerprint and
+verified file count and bytes, not file names or contents. An occupied or invalid
+destination, wrong key or digest, or invalid bundle fails without a success report.
+
+The check uses private plaintext scratch under `TMPDIR` (or the system default)
+and removes it on ordinary exit. Use an encrypted or memory-backed scratch location
+and inspect it if the process is forcibly interrupted. The result does not reserve
+the destination, test free space there, or prove that services will start. A separate
+run without `--dry-run` rechecks and prepares the destination; it does not start services.
+
 ### Rehearse a Pangolin SQLite update on an isolated Docker host
 
 The one supported pair is the pinned community SQLite 1.28.2 → 1.28.3

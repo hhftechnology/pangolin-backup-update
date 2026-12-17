@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -22,11 +23,8 @@ func PreparePangolinRescue(ctx context.Context, src io.Reader, destination strin
 	if expected == "" {
 		return Manifest{}, errors.New("a trusted encrypted archive SHA-256 is required for rescue")
 	}
-	if !filepath.IsAbs(destination) || filepath.Clean(destination) != destination {
-		return Manifest{}, errors.New("rescue destination must be an absolute normalized path")
-	}
-	if _, err := canonicalDirectory(filepath.Dir(destination), true); err != nil {
-		return Manifest{}, errors.New("rescue destination parent must be private and symlink-free")
+	if err := checkRescueDestination(destination); err != nil {
+		return Manifest{}, err
 	}
 	if err := limits.validate(); err != nil {
 		return Manifest{}, err
@@ -39,6 +37,41 @@ func PreparePangolinRescue(ctx context.Context, src io.Reader, destination strin
 		return checkRescueBundle(ctx, stage, manifest)
 	})
 	return m, failure(err)
+}
+
+// PreviewPangolinRescue checks the same encrypted bundle as a preparation,
+// using a temporary local copy and without writing to the intended destination
+// or its parent. The destination observation is not a reservation.
+func PreviewPangolinRescue(ctx context.Context, src io.Reader, destination string, limits Limits, identity, expected string) (_ Manifest, resultErr error) {
+	if runtime.GOOS != "linux" {
+		return Manifest{}, errors.ErrUnsupported
+	}
+	if err := checkRescueDestination(destination); err != nil {
+		return Manifest{}, err
+	}
+	scratch, err := os.MkdirTemp("", "pabu-rescue-preview-")
+	if err != nil {
+		return Manifest{}, fmt.Errorf("create private rescue preview scratch: %w", err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(scratch)) }()
+	manifest, err := PreparePangolinRescue(ctx, src, filepath.Join(scratch, "checked"), limits, identity, expected)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if err := checkRescueDestination(destination); err != nil {
+		return Manifest{}, err
+	}
+	return manifest, ctx.Err()
+}
+
+func checkRescueDestination(destination string) error {
+	if !filepath.IsAbs(destination) || filepath.Clean(destination) != destination {
+		return errors.New("rescue destination must be an absolute normalized path")
+	}
+	if _, err := canonicalDirectory(filepath.Dir(destination), true); err != nil {
+		return errors.New("rescue destination parent must be private and symlink-free")
+	}
+	return requireAbsent(destination)
 }
 
 func checkRescueBundle(ctx context.Context, stage string, manifest Manifest) error {
