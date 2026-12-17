@@ -211,10 +211,12 @@ start_crowdsec() {
     -e DISABLE_AGENT=true -e DISABLE_ONLINE_API=true -e USE_WAL=false \
     -e HOME=/tmp "$crowdsec" >/dev/null
   for ((attempt=0; attempt<25; attempt++)); do
-    if docker exec "$name-crowdsec" cscli lapi status >/dev/null 2>&1; then return 0; fi
+    if docker exec "$name-crowdsec" cscli lapi status > "$lab/lapi-health.log" 2>&1; then return 0; fi
     [[ $(docker inspect --format '{{.State.Running}}' "$name-crowdsec") == true ]] || break
     sleep 1
   done
+  grep -Eo 'no such file or directory|[Ii]nvalid credentials|[Ff]orbidden|[Pp]ermission denied|connection refused|hub index|cannot load|[Uu]nauthorized' \
+    "$lab/lapi-health.log" | sort -u >&2 || true
   return 1
 }
 crowdsec_volume_io() {
@@ -399,13 +401,24 @@ printf '%s\n' 'Cold recovery retained the Gerbil key and original Newt site, and
 
 phase=crowdsec-cold-restore
 cmp -s "$tunnel_stage/crowdsec/data/crowdsec.db" "$final/crowdsec/data/crowdsec.db"
+# The image's stock ancillary config is immutable. Seed it before the archive
+# overrides its exact config, local credentials, profiles, and database.
+# Startup skips the stock copy when restored local credentials already exist.
 tar -C "$final/crowdsec" -cf - "${crowd_files[@]}" |
-  crowdsec_volume_io "$name-cs-final" 'umask 077; tar --no-same-owner -xf - -C /snapshot'
+  crowdsec_volume_io "$name-cs-final" '
+    umask 077
+    rsync -a --ignore-existing /staging/etc/crowdsec/ /snapshot/etc/
+    tar --no-same-owner -xf - -C /snapshot
+  '
+phase=crowdsec-restored-readiness
 start_crowdsec "$name-final" "$name-cs-final"
+phase=crowdsec-restored-decision
 has_decision "$old_decision"
+phase=crowdsec-invalid-key
 bad_status=$(docker exec "$name-app" curl -qsS --noproxy '*' --max-time 5 -o /dev/null -w '%{http_code}' \
   -H 'X-Api-Key: unknown-fixture-key' 'http://crowdsec:8080/v1/decisions/stream?startup=true')
 [[ $bad_status == 401 || $bad_status == 403 ]]
+phase=crowdsec-fresh-decision
 fresh_decision=192.0.2.58
 docker exec "$name-crowdsec" cscli decisions add --ip "$fresh_decision" --duration 20m >/dev/null
 has_decision "$fresh_decision"
