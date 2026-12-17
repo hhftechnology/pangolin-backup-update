@@ -33,6 +33,8 @@ let origin
 let updateMode = 'fresh'
 let updatePayload
 let scheduleMode = 'off'
+let schedulePause = { paused: false, revision: 0 }
+let schedulePauseRequests = []
 let automaticReleaseMode = 'off'
 let selectivePreviewRequests = []
 let selectivePreviewMode = 'review'
@@ -74,14 +76,26 @@ before(async () => {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result))
       return
     }
+    if (req.url === '/api/v1/backup-schedule/pause' && req.method === 'PUT') {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const change = JSON.parse(Buffer.concat(chunks).toString())
+      schedulePauseRequests.push({ ...change, origin: req.headers.origin })
+      if (change.revision !== schedulePause.revision) { res.writeHead(412).end(); return }
+      schedulePause = { paused: change.paused, revision: schedulePause.revision + 1 }
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(schedulePause))
+      return
+    }
     if (req.url === '/api/v1/backup-schedule') {
       if (scheduleMode === 'unavailable') { res.writeHead(503).end(); return }
       const status = scheduleMode === 'off' ? { enabled: false } : {
         enabled: true, atUtc: '02:15', nextUtc: '2026-12-18T02:15:00Z',
+        ...(scheduleMode === 'operator' ? { canPause: true, pause: schedulePause,
+          nextUtc: schedulePause.paused ? undefined : '2026-12-18T02:15:00Z' } : {}),
         ...(scheduleMode === 'weekly' ? { atLocal: '03:25', timezone: 'America/New_York', weekday: 'Sunday' } : {}),
         ...(scheduleMode === 'selected-days' || scheduleMode === 'bad-days' ? { atLocal: '03:25', timezone: 'Asia/Kolkata',
           weekdays: scheduleMode === 'selected-days' ? ['Monday', 'Wednesday', 'Friday'] : ['Monday', 'Monday'] } : {}),
-        latest: { stageId: 'scheduled-pangolin-20261217', status: ['weekly', 'selected-days', 'bad-days'].includes(scheduleMode) ? 'sealed' : scheduleMode, startedAt: '2026-12-17T02:15:00Z' },
+        latest: { stageId: 'scheduled-pangolin-20261217', status: ['weekly', 'selected-days', 'bad-days', 'operator'].includes(scheduleMode) ? 'sealed' : scheduleMode, startedAt: '2026-12-17T02:15:00Z' },
       }
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(status))
       return
@@ -655,6 +669,37 @@ test('Backups shows schedule off, sealed, unconfirmed and unavailable without of
   scheduleMode = 'unavailable'
   await refresh()
   await see('Could not read the backup schedule')
+}))
+
+test('enrolled schedule can be paused or resumed, and refreshes after stale revision', () => withPage(async page => {
+  scheduleMode = 'operator'
+  schedulePause = { paused: false, revision: 0 }
+  schedulePauseRequests = []
+  try {
+    await page.setViewport({ width: 390, height: 844 })
+    await page.goto(origin + '/#backups')
+    const pause = () => page.locator('::-p-aria([name="Pause scheduled backups"][role="button"])').click()
+    const resume = () => page.locator('::-p-aria([name="Resume scheduled backups"][role="button"])').click()
+    const see = text => page.waitForFunction(value => document.querySelector('section[aria-labelledby="backup-schedule-heading"]')?.innerText.includes(value), {}, text)
+    await see('Next regular slot:')
+    assert.equal(schedulePauseRequests.length, 0)
+    await pause()
+    await see('Scheduled capture is paused. Manual backups are still available.')
+    assert.deepEqual(schedulePauseRequests[0], { revision: 0, paused: true, origin })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await see('Scheduled capture is paused.')
+    schedulePause = { paused: true, revision: 2 }
+    await resume()
+    await see('The schedule changed in another session.')
+    await see('Scheduled capture is paused.')
+    await resume()
+    await see('Next regular slot:')
+    assert.deepEqual(schedulePauseRequests[2], { revision: 2, paused: false, origin })
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+  } finally {
+    scheduleMode = 'off'
+    schedulePauseRequests = []
+  }
 }))
 
 test('automatic release status distinguishes off, enrolled, stale, rate-limited and unavailable', () => withPage(async page => {

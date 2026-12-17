@@ -17,18 +17,23 @@ const scheduleGrace = 10 * time.Minute
 
 type scheduledArchiveStore interface {
 	stageArchiveStore
+	SchedulePause(context.Context) (state.SchedulePause, error)
+	SetSchedulePause(context.Context, int64, bool, time.Time) (state.SchedulePause, error)
+	ReserveScheduledArchive(context.Context, string, time.Time, time.Time, string) (bool, error)
 	LatestScheduledArchive(context.Context) (*state.StageArchiveEntry, error)
 }
 
 type BackupSchedule struct {
-	at       time.Time
-	location *time.Location
-	days     uint8
-	archive  *stagedArchiveEndpoints
-	db       scheduledArchiveStore
+	at         time.Time
+	location   *time.Location
+	days       uint8
+	allowPause bool
+	archive    *stagedArchiveEndpoints
+	db         scheduledArchiveStore
 }
 
 type BackupScheduleOptions struct {
+	AllowPause     bool
 	LegacyDailyUTC string
 	Time           string
 	Timezone       string
@@ -71,7 +76,7 @@ func NewBackupSchedule(options BackupScheduleOptions) (*BackupSchedule, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &BackupSchedule{at: at, location: location, days: selected}, nil
+	return &BackupSchedule{at: at, location: location, days: selected, allowPause: options.AllowPause}, nil
 }
 
 func scheduleDays(input string) (uint8, error) {
@@ -176,14 +181,16 @@ func (s *BackupSchedule) nextSlot(now time.Time) *time.Time {
 
 func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 	type response struct {
-		Enabled bool                     `json:"enabled"`
-		AtLocal string                   `json:"atLocal,omitempty"`
-		AtUTC   string                   `json:"atUtc,omitempty"`
-		Zone    string                   `json:"timezone,omitempty"`
-		Weekday string                   `json:"weekday,omitempty"`
-		Days    []string                 `json:"weekdays,omitempty"`
-		NextUTC *time.Time               `json:"nextUtc,omitempty"`
-		Latest  *state.StageArchiveEntry `json:"latest,omitempty"`
+		Enabled  bool                     `json:"enabled"`
+		Pause    *state.SchedulePause     `json:"pause,omitempty"`
+		CanPause bool                     `json:"canPause,omitempty"`
+		AtLocal  string                   `json:"atLocal,omitempty"`
+		AtUTC    string                   `json:"atUtc,omitempty"`
+		Zone     string                   `json:"timezone,omitempty"`
+		Weekday  string                   `json:"weekday,omitempty"`
+		Days     []string                 `json:"weekdays,omitempty"`
+		NextUTC  *time.Time               `json:"nextUtc,omitempty"`
+		Latest   *state.StageArchiveEntry `json:"latest,omitempty"`
 	}
 	if s == nil {
 		respondJSON(w, http.StatusOK, response{})
@@ -194,8 +201,16 @@ func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusServiceUnavailable, "Could not read the latest scheduled archive")
 		return
 	}
+	pause, err := s.db.SchedulePause(r.Context())
+	if err != nil {
+		problem(w, http.StatusServiceUnavailable, "Could not read backup schedule control")
+		return
+	}
 	result := response{Enabled: true, AtLocal: s.at.Format("15:04"), Zone: s.location.String(),
-		NextUTC: s.nextSlot(time.Now()), Latest: latest}
+		Latest: latest, Pause: &pause, CanPause: s.allowPause}
+	if !pause.Paused {
+		result.NextUTC = s.nextSlot(time.Now())
+	}
 	if s.location == time.UTC {
 		result.AtUTC = result.AtLocal // Retain the legacy UTC field.
 	}
@@ -241,11 +256,18 @@ func (s *BackupSchedule) capture(ctx context.Context, id string, now time.Time) 
 	default:
 		return false, nil // manual capture is active; retry within the grace window
 	}
-	if err := s.db.ReserveScopedStageArchive(ctx, id, now, s.archive.scope); err != nil {
-		if errors.Is(err, state.ErrStageArchiveExists) {
-			return true, nil
-		}
+	const prefix = "scheduled-pangolin-"
+	day, err := time.Parse("20060102", strings.TrimPrefix(id, prefix))
+	if err != nil || !state.IsScheduledArchiveID(id) {
+		return false, errors.New("invalid scheduled archive day")
+	}
+	slot := s.slotOn(day)
+	reserved, err := s.db.ReserveScheduledArchive(ctx, id, now, slot, s.archive.scope)
+	if err != nil {
 		return false, fmt.Errorf("reserve scheduled archive: %w", err)
+	}
+	if !reserved {
+		return true, nil // Already reserved, paused, or deliberately skipped after resume.
 	}
 	capture, cancel := context.WithTimeout(ctx, 10*time.Second)
 	digest, err := s.captureArchive(capture, id)

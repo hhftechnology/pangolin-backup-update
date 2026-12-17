@@ -20,7 +20,7 @@ import (
 
 const (
 	maxHistory    = 500
-	schemaVersion = 9
+	schemaVersion = 10
 	applicationID = 0x50414255 // PABU
 	openTimeout   = 5 * time.Second
 )
@@ -269,12 +269,21 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		`); err != nil {
 			return fmt.Errorf("bind new archive reservations to retention scope: %w", err)
 		}
+		version = 9
+	}
+	if version == 9 {
+		if _, err := tx.ExecContext(ctx, schedulePauseSchema); err != nil {
+			return fmt.Errorf("create backup schedule control state: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 10"); err != nil {
+			return fmt.Errorf("mark backup schedule control schema: %w", err)
+		}
 	}
 	var inventoryTables int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive', 'stage_archive_protection', 'automatic_update')").Scan(&inventoryTables); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive', 'stage_archive_protection', 'automatic_update', 'schedule_pause')").Scan(&inventoryTables); err != nil {
 		return fmt.Errorf("verify inventory schema: %w", err)
 	}
-	if inventoryTables != 6 {
+	if inventoryTables != 7 {
 		return ErrIncompatibleSchema
 	}
 	var dangling int

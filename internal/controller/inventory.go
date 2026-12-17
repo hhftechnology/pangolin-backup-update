@@ -135,6 +135,7 @@ func makeInventory(settings *settingsEndpoints, db inventoryStore, opts Inventor
 
 func (e *inventoryEndpoints) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/backup-schedule", e.schedule.status)
+	mux.HandleFunc("PUT /api/v1/backup-schedule/pause", e.setSchedulePause)
 	mux.HandleFunc("GET /api/v1/staged-archive", e.archive.status)
 	mux.HandleFunc("POST /api/v1/staged-archive", e.archive.create)
 	mux.HandleFunc("PUT /api/v1/staged-archives/{id}/protection", e.archive.protect)

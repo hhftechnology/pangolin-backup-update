@@ -109,6 +109,15 @@ after a reservation, including after a restart or an edit to a slot on the same
 local date. “Sealed” means the encrypted file was written, not restore-tested.
 Monitor vault space and keep the enrolled bundle staging files current.
 
+To allow the authenticated operator to pause and resume an existing schedule
+from **Backups**, set `PABU_BACKUP_ALLOW_OPERATOR_PAUSE=1` and restart the
+controller. The pause survives a restart and still applies if the button is
+disabled later. Re-enable the control to resume. It does not block manual
+backups, interrupt a reserved backup, or backfill skipped slots. Existing
+daily and weekly cadence settings remain administrator-managed. Back up the
+controller SQLite state before updating; older versions cannot open newer
+schema versions.
+
 ## Secure transfer tools (dev)
 
 See the [staged archive, independent recovery, and read-only SSH preflight guide](docs/secure-transfer.md). The tools require an already-consistent snapshot and a separately enrolled helper. They do not yet stop services, migrate a live VPS, or write DNS.

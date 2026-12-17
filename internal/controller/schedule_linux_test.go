@@ -177,3 +177,61 @@ func TestBackupScheduleOffAndProtected(t *testing.T) {
 		t.Fatalf("default backup scheduling not off: %v", result)
 	}
 }
+
+func TestSchedulePauseAPIRequiresEnrollmentOriginAndCurrentRevision(t *testing.T) {
+	root := t.TempDir()
+	key, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := StageArchiveOptions{
+		ID: "manual", StageDirectory: filepath.Join(root, "work"), VaultDirectory: filepath.Join(root, "vault"),
+		SQLiteSourceDirectory: filepath.Join(root, "source"), Recipient: key.Recipient().String(),
+	}
+	for _, path := range []string{opts.StageDirectory, opts.VaultDirectory, filepath.Join(opts.SQLiteSourceDirectory, "config", "db")} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const path = "/backup-schedule/pause"
+	payload := map[string]any{"revision": 0, "paused": true}
+	for _, allowed := range []bool{false, true} {
+		schedule, err := NewBackupSchedule(BackupScheduleOptions{LegacyDailyUTC: "02:15", AllowPause: allowed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, _ := inventoryFixture(t, InventoryOptions{StageArchive: opts, BackupSchedule: schedule})
+		if code := inventoryRequest(t, h, http.MethodPut, path, payload, inventoryOrigin, false).Code; code != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated change returned %d", code)
+		}
+		if code := inventoryRequest(t, h, http.MethodPut, path, payload, "https://other.example.test", true).Code; code != http.StatusForbidden {
+			t.Fatalf("cross-origin change returned %d", code)
+		}
+		if !allowed {
+			if code := inventoryRequest(t, h, http.MethodPut, path, payload, inventoryOrigin, true).Code; code != http.StatusConflict {
+				t.Fatalf("unapproved pause returned %d", code)
+			}
+			continue
+		}
+		for _, body := range []string{`{"revision":0}`, `{"paused":true}`, `{"revision":0,"paused":null}`, `{"revision":0,"paused":true,"time":"1"}`, `{"revision":0,"paused":true,"paused":false}`} {
+			if code := inventoryRequest(t, h, http.MethodPut, path, body, inventoryOrigin, true).Code; code != http.StatusBadRequest {
+				t.Fatalf("malformed command returned %d", code)
+			}
+		}
+		pause := assertDecoded[state.SchedulePause](t, inventoryRequest(t, h, http.MethodPut, path, payload, inventoryOrigin, true), http.StatusOK)
+		if !pause.Paused || pause.Revision != 1 {
+			t.Fatalf("unexpected pause state: %+v", pause)
+		}
+		snapshot := assertDecoded[struct {
+			CanPause bool                `json:"canPause"`
+			Pause    state.SchedulePause `json:"pause"`
+			NextUTC  *time.Time          `json:"nextUtc"`
+		}](t, inventoryRequest(t, h, http.MethodGet, "/backup-schedule", nil, "", true), http.StatusOK)
+		if !snapshot.CanPause || snapshot.Pause != pause || snapshot.NextUTC != nil {
+			t.Fatalf("paused schedule advertised a next slot: %+v", snapshot)
+		}
+		if code := inventoryRequest(t, h, http.MethodPut, path, map[string]any{"revision": 0, "paused": false}, inventoryOrigin, true).Code; code != http.StatusPreconditionFailed {
+			t.Fatalf("stale controller change returned %d", code)
+		}
+	}
+}

@@ -18,7 +18,7 @@ func TestStageDigestMigrationPreservesLegacyArchives(t *testing.T) {
 	if _, err := db.ExecContext(t.Context(), `
 		DROP TABLE stage_archive_protection;
 		ALTER TABLE stage_archive DROP COLUMN ciphertext_sha256;
-		ALTER TABLE stage_archive DROP COLUMN retention_scope; DROP TABLE automatic_update; PRAGMA user_version = 4;
+		ALTER TABLE stage_archive DROP COLUMN retention_scope; DROP TABLE automatic_update; DROP TABLE schedule_pause; PRAGMA user_version = 4;
 		INSERT INTO stage_archive(stage_id,status,started_at,finished_at) VALUES ('legacy','sealed',?,?)
 	`, now.UTC().Format(time.RFC3339Nano), now.UTC().Format(time.RFC3339Nano)); err != nil {
 		if closeErr := first.Close(); closeErr != nil {

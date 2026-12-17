@@ -119,6 +119,7 @@ func run(ctx context.Context) (result error) {
 		}
 	}()
 	schedule, err := controller.NewBackupSchedule(controller.BackupScheduleOptions{
+		AllowPause:     env("PABU_BACKUP_ALLOW_OPERATOR_PAUSE", "") == "1",
 		LegacyDailyUTC: env("PABU_BACKUP_DAILY_UTC", ""),
 		Time:           env("PABU_BACKUP_TIME", ""),
 		Timezone:       env("PABU_BACKUP_TIMEZONE", ""),

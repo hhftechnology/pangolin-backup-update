@@ -5,7 +5,8 @@ import { Card } from './yads/components/Card'
 import { Heading, Text } from './yads/components/Text'
 
 type Attempt = { stageId: string; status: 'reserved' | 'unconfirmed' | 'sealed'; startedAt: string }
-type Schedule = { enabled: false } | { enabled: true; time: string; timezone: string; nextUtc?: string; days: string[]; latest?: Attempt }
+type Pause = { revision: number; paused: boolean }
+type Schedule = { enabled: false } | { enabled: true; time: string; timezone: string; nextUtc?: string; days: string[]; latest?: Attempt; pause?: Pause; canPause: boolean }
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
@@ -33,6 +34,15 @@ function parseSchedule(input: unknown): Schedule {
         new Set(rawDays).size !== rawDays.length) throw new Error('Invalid scheduled days')
     days = rawDays
   }
+  let pause: Pause | undefined
+  if (value.pause !== undefined) {
+    const control = record(value.pause)
+    if (typeof control?.revision !== 'number' || !Number.isSafeInteger(control.revision) || control.revision < 0 ||
+      typeof control.paused !== 'boolean') throw new Error('Invalid pause state')
+    pause = { revision: control.revision, paused: control.paused }
+  }
+  if ((value.canPause !== undefined && typeof value.canPause !== 'boolean') ||
+      (value.canPause === true && !pause) || (pause?.paused && value.nextUtc !== undefined)) throw new Error('Invalid schedule control')
   let latest: Attempt | undefined
   if (value.latest !== undefined) {
     const attempt = record(value.latest)
@@ -41,12 +51,39 @@ function parseSchedule(input: unknown): Schedule {
       (attempt.status !== 'reserved' && attempt.status !== 'unconfirmed' && attempt.status !== 'sealed')) throw new Error('Invalid scheduled attempt')
     latest = { stageId: attempt.stageId, status: attempt.status, startedAt: attempt.startedAt }
   }
-  return { enabled: true, time, timezone, nextUtc: value.nextUtc, days, latest }
+  return { enabled: true, time, timezone, nextUtc: value.nextUtc, days, latest, pause, canPause: value.canPause === true }
 }
 
 export function BackupSchedule() {
   const [result, setResult] = useState<Schedule | 'unavailable'>()
   const [request, setRequest] = useState(0)
+  const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useState('')
+  function refresh() {
+    setResult(undefined)
+    setRequest(value => value + 1)
+  }
+  async function setPaused(control: Pause) {
+    setSaving(true)
+    setFailure('')
+    try {
+      const response = await fetch('/api/v1/backup-schedule/pause', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision: control.revision, paused: !control.paused }),
+        signal: AbortSignal.timeout(8_000),
+      })
+      if (response.status === 412) {
+        setFailure('The schedule changed in another session. Review the current setting before trying again.')
+      } else if (!response.ok) {
+        setFailure('Could not confirm the schedule change. The current setting is shown below.')
+      }
+    } catch {
+      setFailure('Could not confirm the schedule change. The current setting is shown below.')
+    } finally {
+      setSaving(false)
+      refresh()
+    }
+  }
   useEffect(() => {
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)])
@@ -63,14 +100,15 @@ export function BackupSchedule() {
     <Card padding={4} className="max-w-240 gap-3 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Heading level={2} size="lg" id="backup-schedule-heading">Backup schedule</Heading>
-        <Button type="button" appearance="secondary" disabled={!result} onClick={() => { setResult(undefined); setRequest(value => value + 1) }}>Refresh schedule</Button>
+        <Button type="button" appearance="secondary" disabled={!result || saving} onClick={() => { setFailure(''); refresh() }}>Refresh schedule</Button>
       </div>
+      {failure && <Text role="alert">{failure}</Text>}
       <div role="status" className="flex flex-col items-start gap-2">
         {!result ? <Text>Loading backup schedule…</Text> :
           result === 'unavailable' ? <Text>Could not read the backup schedule.</Text> :
           !result.enabled ? <><Badge>Off</Badge><Text>An administrator can enable scheduled capture on an enrolled controller.</Text></> : <>
             <Badge>{result.days.length ? `Weekly on ${result.days.join(', ')}` : 'Daily'} at {result.time} {result.timezone}</Badge>
-            {result.nextUtc ? <Text>Next regular slot: <time dateTime={result.nextUtc}>{new Date(result.nextUtc).toUTCString()}</time>.</Text>
+            {result.pause?.paused ? <><Badge>Paused</Badge><Text>Scheduled capture is paused. Manual backups are still available.</Text></> : result.nextUtc ? <Text>Next regular slot: <time dateTime={result.nextUtc}>{new Date(result.nextUtc).toUTCString()}</time>.</Text>
               : <Text>Next regular slot is not available.</Text>}
             {!result.latest ? <Text>No scheduled attempt recorded yet.</Text> : <>
               <Text>Latest scheduled attempt: {result.latest.stageId}.age</Text>
@@ -79,6 +117,13 @@ export function BackupSchedule() {
             <Text color="subtle">Missed windows are not backfilled. Unconfirmed attempts are not retried. Archives are not automatically pruned.</Text>
           </>}
       </div>
+      {result && result !== 'unavailable' && result.enabled && result.canPause && result.pause &&
+        <div className="flex flex-col items-start gap-2">
+          <Button type="button" appearance="secondary" disabled={saving} onClick={() => { if (result.pause) void setPaused(result.pause) }}>
+            {saving ? 'Saving…' : result.pause.paused ? 'Resume scheduled backups' : 'Pause scheduled backups'}
+          </Button>
+          <Text color="subtle">Pausing doesn’t stop a backup already running. Resuming starts with the next regular slot.</Text>
+        </div>}
     </Card>
   </section>
 }
