@@ -73,7 +73,7 @@ before(async () => {
       for await (const chunk of req) chunks.push(chunk)
       receivedPayload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
       if (settingsMode === 'unavailable') {
-        res.writeHead(503).end()
+        res.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Could not save settings to controller storage' }))
         return
       }
       if (settingsMode === 'hold') await new Promise(resolve => { unblock = resolve })
@@ -288,7 +288,7 @@ test('settings lock, failed save and retry, reflected overview, and recorded act
   await page.keyboard.type('pangolin-restore-lab')
   settingsMode = 'unavailable'
   await page.click('form button[type="submit"]')
-  await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes('Couldn’t save settings'))
+  await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes('Could not save settings to controller storage'))
   assert.equal(await page.$eval('input[name="project"]', input => input.value), 'pangolin-restore-lab')
   assert.equal(settingsRequests, 1)
   assert.equal(entries.length, 0)

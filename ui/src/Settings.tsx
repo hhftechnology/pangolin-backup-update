@@ -19,6 +19,7 @@ type SaveStatus = 'idle' | 'saving' | 'saved' | 'failed' | 'saved-unverified'
 export function Settings({ snapshot, onSaved }: Props) {
   const [draft, setDraft] = useState<Partial<SettingsValues>>({})
   const [status, setStatus] = useState<SaveStatus>('idle')
+  const [saveError, setSaveError] = useState('')
   const running = useRef(false)
 
   const locked = snapshot.projectLocked && snapshot.backupDirectoryLocked
@@ -48,7 +49,8 @@ export function Settings({ snapshot, onSaved }: Props) {
       } catch {
         setStatus('saved-unverified')
       }
-    } catch {
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'The save could not be confirmed.')
       setStatus('failed')
     } finally {
       running.current = false
@@ -79,7 +81,7 @@ export function Settings({ snapshot, onSaved }: Props) {
       </div>
       {status === 'saved' && <Banner type="success" title="Settings saved">The controller is using the updated settings.</Banner>}
       {status === 'failed' && (
-        <Banner type="danger" title="Couldn’t save settings">Your edits are still here. Check the values and connection, then retry.</Banner>
+        <Banner type="danger" title="Couldn’t save settings">{saveError} Your edits are still here.</Banner>
       )}
       {status === 'saved-unverified' && (
         <Banner type="warning" title="Settings saved, but the current values couldn’t be verified">

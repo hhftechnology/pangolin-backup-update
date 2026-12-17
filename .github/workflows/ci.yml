@@ -97,14 +97,17 @@ jobs:
           }
           trap cleanup EXIT
           openssl rand -hex 32 > "$fixture/operator_token"
-          chmod 644 "$fixture/operator_token"
+          sudo chgrp 65532 "$fixture/operator_token"
+          chmod 640 "$fixture/operator_token"
           docker build -t "$image" .
           start_controller() {
+            port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+            origin="http://127.0.0.1:$port"
             docker run -d --name "$name" --read-only --cap-drop ALL --security-opt=no-new-privileges \
               --mount "type=bind,src=$fixture/operator_token,dst=/run/secrets/operator_token,readonly" \
               --mount "type=volume,src=$volume,dst=/data" \
-              -p 127.0.0.1::8080 "$image"
-            origin="http://$(docker port "$name" 8080/tcp)"
+              -e PABU_LISTEN=:8080 -e PABU_ALLOW_PRIVATE_BIND=1 -e "PABU_PUBLIC_ORIGIN=$origin" \
+              -p "127.0.0.1:$port:8080" "$image"
             for attempt in $(seq 1 40); do
               anonymous=$(curl -q -s -o /dev/null -w '%{http_code}' --max-time 2 "$origin/" || true)
               if [ "$anonymous" = 401 ]; then return 0; fi

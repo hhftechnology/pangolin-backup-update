@@ -100,20 +100,22 @@ chmod 700 .secrets
 if [ ! -e .secrets/operator_token ]; then
   openssl rand -hex 32 > .secrets/operator_token
 fi
-chmod 444 .secrets/operator_token
+sudo chgrp 65532 .secrets/operator_token
+chmod 640 .secrets/operator_token
 docker compose -f compose.example.yml up --build
 ```
 
-Open **http://127.0.0.1:8088/** and enter username `operator` and the value stored in `.secrets/operator_token`. The host directory is private to its owner. Docker mounts the credential file read-only for the non-root container. Do not move this secret into an environment variable, paste it into diagnostic output, or open the controller port on the Internet. If accessing it from elsewhere, use a private, authenticated TLS ingress or SSH tunnel.
+Open **http://127.0.0.1:8088/** and enter username `operator` and the value stored in `.secrets/operator_token`. The host directory is private to its owner. Docker mounts the credential file read-only for the non-root container. Grant the container’s trusted mapped group read access (65532 on ordinary Linux Docker); do not make the file world-readable. Do not move this secret into an environment variable, paste it into diagnostic output, or open the controller port on the Internet. If accessing it from elsewhere, use a private, authenticated TLS ingress or SSH tunnel.
 
 | Environment | Default | What it sets |
 | --- | --- | --- |
-| `PABU_LISTEN` | `:8080` | Address inside the container; Compose publishes it to host loopback only |
+| `PABU_LISTEN` | `127.0.0.1:8080` | Standalone listening address. Compose explicitly binds inside its private bridge and publishes only to host loopback. |
+| `PABU_ALLOW_PRIVATE_BIND` | off | Set to `1` only when a private bridge or trusted ingress isolates the listener, and set the exact public origin. This flag does not configure TLS. |
 | `PABU_PROJECT` | `pangolin` | Override and lock the Compose project shown in Settings |
 | `PABU_BACKUP_DIRECTORY` | `/data/backups` | Override and lock the backup path shown in Settings. Staged archive creation uses its separately configured vault. |
 | `PABU_STATE_PATH` | `/data/controller.sqlite` | Local SQLite state in the private persistent volume |
 | `PABU_PUBLIC_ORIGIN` | Loopback only unless configured | Exact trusted HTTPS origin (or loopback HTTP) for settings changes |
-| `PABU_OPERATOR_TOKEN_FILE` | `/run/secrets/operator_token` | A readable file containing a strong operator credential |
+| `PABU_OPERATOR_TOKEN_FILE` | `/run/secrets/operator_token` | One line of 32–256 bytes, in a regular file readable only by the owner or trusted group |
 
 Settings saved through the UI and the last 500 settings activity events are stored in SQLite. An environment variable overrides the saved setting and locks its control. The app uses one SQLite driver, `modernc.org/sqlite`, so both target architectures build without CGO. The database does not contain the operator credential. Keep the Docker volume private.
 

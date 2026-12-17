@@ -112,12 +112,12 @@ func TestSettingsAPIWithSQLite(t *testing.T) {
 func TestOriginValidation(t *testing.T) {
 	t.Parallel()
 	for _, s := range []string{"https://backup.example.test", "http://127.0.0.1:8088", "http://[::1]:8088"} {
-		if !validOrigin(s) {
+		if !ValidOrigin(s) {
 			t.Errorf("valid origin rejected: %s", s)
 		}
 	}
 	for _, s := range []string{"http://backup.example.test", "https://backup.example.test/q", "https://backup.example.test#", "https://user@backup.example.test", "//backup.example.test", "null"} {
-		if validOrigin(s) {
+		if ValidOrigin(s) {
 			t.Errorf("invalid origin accepted: %s", s)
 		}
 	}

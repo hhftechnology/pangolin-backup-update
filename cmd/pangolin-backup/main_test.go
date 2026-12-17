@@ -59,3 +59,65 @@ func TestConfigBlocksInvalidValuesBeforeListening(t *testing.T) {
 		t.Fatalf("want missing UI refusal, got %v", err)
 	}
 }
+
+func TestPrivateListenerPolicy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, listen, origin string
+		privateBind, allowed bool
+	}{
+		{"loopback IPv4", "127.0.0.1:8080", "", false, true},
+		{"loopback IPv6", "[::1]:8080", "", false, true},
+		{"accidental bind all", ":8080", "", false, false},
+		{"opt-in without exact origin", ":8080", "", true, false},
+		{"origin without opt-in", ":8080", "https://backup.example.test", false, false},
+		{"no public HTTP", ":8080", "http://backup.example.test", true, false},
+		{"private HTTPS ingress", ":8080", "https://backup.example.test", true, true},
+		{"private container to localhost", ":8080", "http://127.0.0.1:8088", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := controllerListen(tc.listen, tc.origin, tc.privateBind); (err == nil) != tc.allowed {
+				t.Fatalf("listener acceptance = %v, want %v", err == nil, tc.allowed)
+			}
+		})
+	}
+}
+
+func TestCredentialRejectsUnsafeFileAndTruncatedInput(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	name := filepath.Join(dir, "operator")
+	token := strings.Repeat("a", 256)
+	for _, tc := range []struct {
+		label, content string
+		mode           os.FileMode
+		allowed        bool
+	}{
+		{"maximum with CRLF", token + "\r\n", 0600, true},
+		{"trusted group", token, 0640, true},
+		{"world readable", token, 0644, false},
+		{"group writable", token, 0660, false},
+		{"truncated prefix", strings.Repeat("b", 32) + strings.Repeat("\n", 300), 0600, false},
+		{"two trailing lines", token + "\n\n", 0600, false},
+		{"internal newline", token[:128] + "\n" + token[128:], 0600, false},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			if err := os.WriteFile(name, []byte(tc.content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(name, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := readCredential(name); (err == nil) != tc.allowed {
+				t.Fatalf("credential acceptance = %v, want %v", err == nil, tc.allowed)
+			}
+		})
+	}
+	link := filepath.Join(dir, "operator-link")
+	if err := os.Symlink(name, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readCredential(link); err == nil {
+		t.Fatal("accepted linked credential")
+	}
+}

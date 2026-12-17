@@ -58,7 +58,14 @@ export async function saveSettings(values: SettingsValues) {
     signal: AbortSignal.timeout(8000),
     body: JSON.stringify(values),
   })
-  if (!response.ok) throw new Error('Settings not accepted')
+  if (!response.ok) {
+    const problem: unknown = await response.json().catch(() => null)
+    if (typeof problem === 'object' && problem !== null && 'error' in problem &&
+      typeof problem.error === 'string' && problem.error.length > 0 && problem.error.length <= 240) {
+      throw new Error(problem.error)
+    }
+    throw new Error('The controller did not accept the save. Check the connection before retrying.')
+  }
   return response
 }
 

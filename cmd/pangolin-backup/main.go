@@ -28,26 +28,62 @@ func env(name, fallback string) string {
 }
 
 func readCredential(name string) (string, error) {
-	info, err := os.Stat(name)
+	info, err := os.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() {
-		return "", errors.New("PABU_OPERATOR_TOKEN_FILE must reference a regular file readable by the app")
+		return "", errors.New("PABU_OPERATOR_TOKEN_FILE must reference a regular file, not a link")
+	}
+	if info.Mode().Perm()&0037 != 0 {
+		return "", errors.New("PABU_OPERATOR_TOKEN_FILE must not grant access to others or group write or execute permissions")
 	}
 	f, err := os.Open(name)
 	if err != nil {
 		return "", errors.New("could not open the operator credential file")
 	}
-	value, readErr := io.ReadAll(io.LimitReader(f, 260))
+	opened, statErr := f.Stat()
+	current, pathErr := os.Lstat(name)
+	if statErr != nil || pathErr != nil || !opened.Mode().IsRegular() || opened.Mode().Perm()&0037 != 0 ||
+		!current.Mode().IsRegular() || current.Mode().Perm()&0037 != 0 ||
+		!os.SameFile(info, opened) || !os.SameFile(current, opened) {
+		return "", errors.Join(errors.New("operator credential file changed while opening"), f.Close())
+	}
+	const maxBytes = 258 // 256-byte token plus one optional CRLF.
+	value, readErr := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err := errors.Join(readErr, f.Close()); err != nil {
 		return "", errors.New("could not read the operator credential file")
 	}
-	return strings.TrimRight(string(value), "\r\n"), nil
+	defer clear(value)
+	if len(value) > maxBytes {
+		return "", errors.New("operator credential file exceeds its size limit")
+	}
+	token := string(value)
+	if strings.HasSuffix(token, "\n") {
+		token = strings.TrimSuffix(strings.TrimSuffix(token, "\n"), "\r")
+	}
+	if len(token) < 32 || len(token) > 256 || strings.ContainsAny(token, "\r\n\x00") {
+		return "", errors.New("operator credential must be a single line of 32 to 256 bytes")
+	}
+	return token, nil
+}
+
+func controllerListen(listen, origin string, privateBind bool) (*net.TCPAddr, error) {
+	addr, err := net.ResolveTCPAddr("tcp", listen)
+	if err != nil || addr.Port == 0 {
+		return nil, errors.New("PABU_LISTEN must specify a TCP address with a nonzero port")
+	}
+	if origin != "" && !controller.ValidOrigin(origin) {
+		return nil, errors.New("PABU_PUBLIC_ORIGIN must be the exact HTTPS origin or a loopback HTTP origin")
+	}
+	if !addr.IP.IsLoopback() && (!privateBind || origin == "") {
+		return nil, errors.New("non-loopback PABU_LISTEN requires PABU_ALLOW_PRIVATE_BIND=1 and PABU_PUBLIC_ORIGIN; use only a private bridge or trusted TLS ingress")
+	}
+	return addr, nil
 }
 
 func run(ctx context.Context) (result error) {
-	listen := env("PABU_LISTEN", ":8080")
-	addr, err := net.ResolveTCPAddr("tcp", listen)
-	if err != nil || addr.Port == 0 {
-		return errors.New("PABU_LISTEN must specify a TCP address with a nonzero port")
+	origin := env("PABU_PUBLIC_ORIGIN", "")
+	addr, err := controllerListen(env("PABU_LISTEN", "127.0.0.1:8080"), origin, env("PABU_ALLOW_PRIVATE_BIND", "") == "1")
+	if err != nil {
+		return err
 	}
 
 	project := env("PABU_PROJECT", "pangolin")
@@ -85,7 +121,7 @@ func run(ctx context.Context) (result error) {
 	handler, err := controller.WithSettings(root.FS(), controller.Overview{
 		Version: version, Project: project, BackupDirectory: directory,
 		ProjectLocked: projectLocked, BackupDirectoryLocked: backupDirectoryLocked,
-	}, token, env("PABU_PUBLIC_ORIGIN", ""), db, controller.InventoryOptions{
+	}, token, origin, db, controller.InventoryOptions{
 		StageArchive: controller.StageArchiveOptions{
 			ID: env("PABU_ARCHIVE_STAGE_ID", ""), StageDirectory: env("PABU_ARCHIVE_STAGE_DIRECTORY", ""),
 			VaultDirectory: env("PABU_ARCHIVE_VAULT_DIRECTORY", ""), Recipient: env("PABU_ARCHIVE_PUBLIC_RECIPIENT", ""),
@@ -111,6 +147,7 @@ func run(ctx context.Context) (result error) {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
+	slog.Info("controller listening", "address", listener.Addr().String(), "origin_configured", origin != "", "version", version)
 	exit := make(chan error, 1)
 	go func() { exit <- server.Serve(listener) }()
 	select {

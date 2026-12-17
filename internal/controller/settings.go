@@ -45,7 +45,7 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 	if db == nil {
 		return nil, errors.New("settings store required")
 	}
-	if origin != "" && !validOrigin(origin) {
+	if origin != "" && !ValidOrigin(origin) {
 		return nil, errors.New("PABU_PUBLIC_ORIGIN must be a canonical HTTPS origin or a loopback HTTP origin")
 	}
 	settings := &settingsEndpoints{defaults: defaults, origin: origin, db: db}
@@ -168,7 +168,7 @@ func (e *settingsEndpoints) put(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, e.effective(next))
 }
 
-func validOrigin(value string) bool {
+func ValidOrigin(value string) bool {
 	u, err := url.Parse(value)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" ||
 		u.RawQuery != "" || u.Fragment != "" || value != u.Scheme+"://"+u.Host {
