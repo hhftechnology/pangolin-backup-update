@@ -317,8 +317,18 @@ jq -n --arg container "$name-app" --arg image "$pangolin" --arg imageId "$image_
 fixture_target="docker.io/fosrl/pangolin:99.0.0@sha256:$(printf '%064d' 1)"
 jq -n --arg container "$name-app" --arg image "$fixture_target" --arg imageId "$image_id" \
   '{targets:[{container:$container,expectedImageId:$imageId,targetImage:$image}]}' > "$lab/update-targets.json"
-"$binary" plan-update --inventory "$lab/observed-services.json" --targets "$lab/update-targets.json" |
-  jq -e '.dryRun and (.canApply|not) and (.planSha256 | test("^[0-9a-f]{64}$")) and (.changes[0].status == "review_required")' >/dev/null
+reviewed_sha=$("$binary" plan-update --inventory "$lab/observed-services.json" --targets "$lab/update-targets.json" |
+  jq -er 'select(.dryRun and (.canApply|not) and (.changes[0].status == "review_required")) |
+    .planSha256 | select(test("^[0-9a-f]{64}$"))')
+recheck=("$binary" recheck-update --local-docker --manifest "$lab/services.json" --targets "$lab/update-targets.json")
+"${recheck[@]}" --reviewed-sha256 "$reviewed_sha" |
+  jq -e --arg reviewed "$reviewed_sha" '.dryRun and (.canApply|not) and .planSha256 == $reviewed' >/dev/null
+if "${recheck[@]}" --reviewed-sha256 "$(printf '%064d' 0)" >"$lab/invalid-recheck.json" 2>"$lab/invalid-recheck.log"; then
+  printf '%s\n' 'A mismatched review fingerprint was accepted.' >&2
+  exit 1
+fi
+test ! -s "$lab/invalid-recheck.json"
+printf '%s\n' 'Live update recheck matched the reviewed fingerprint and refused a mismatched review.'
 test "$(docker container inspect --format '{{.Id}} {{.Image}}' "$name-app")" = "$container_id $image_id"
 printf '%s\n' 'Selective update preview fingerprinted a proposal against the actual container and image identities without changing either.'
 phase=bootstrap

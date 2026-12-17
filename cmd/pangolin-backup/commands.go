@@ -18,11 +18,12 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
 	"github.com/hhftechnology/pangolin-backup-update/internal/migration"
 	"github.com/hhftechnology/pangolin-backup-update/internal/rescueboot"
+	"github.com/hhftechnology/pangolin-backup-update/internal/serviceinventory"
 	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
 )
 
 func command(ctx context.Context, args []string, out io.Writer) error {
-	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, probe-staged-pangolin, boot-rescue, check-upstream, service-inventory, or plan-update"
+	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, probe-staged-pangolin, boot-rescue, check-upstream, service-inventory, plan-update, or recheck-update"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -43,6 +44,8 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 		return serviceInventory(ctx, args[1:], out)
 	case "plan-update":
 		return planUpdate(ctx, args[1:], out)
+	case "recheck-update":
+		return recheckUpdate(ctx, args[1:], out, serviceinventory.RunLocal)
 	case "check-upstream":
 		return checkUpstream(ctx, args[1:], out, upstream.Check)
 	default:

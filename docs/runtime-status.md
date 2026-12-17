@@ -67,3 +67,16 @@ targets. Reordering the selection does not change it. Recreating a container
 under the same name does change it. Older inventories without full container
 IDs can still be previewed but cannot produce a fingerprint. A fingerprint is
 not an approval, an authenticated inventory, or a recovery proof.
+
+From the same trusted Linux operator host, compare the reviewed fingerprint
+with a fresh Docker observation before proceeding:
+
+```sh
+pangolin-backup recheck-update --local-docker --manifest inventory.json \
+  --targets update-targets.json --reviewed-sha256 "$REVIEWED_PLAN_SHA256"
+```
+
+A mismatch returns an error with no successful preview. It requires a new
+review after container recreation, source-image drift, or a changed target.
+A match applies only to the instant of observation. It does not lock Docker
+state, verify recovery, grant approval, or start an update.
