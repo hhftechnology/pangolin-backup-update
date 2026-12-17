@@ -8,6 +8,13 @@ import { fetchStageArchive, type ArchiveHistoryEntry, type StageArchive } from '
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
+function ArchiveDigest({ digest }: { digest: string }) {
+  return <div className="min-w-0">
+    <Text color="subtle">Encrypted file SHA-256. Compare it with your off-host copy before running a restore.</Text>
+    <code className="block wrap-anywhere">{digest}</code>
+  </div>
+}
+
 function ArchiveHistory({ entries }: { entries: ArchiveHistoryEntry[] }) {
   return <section aria-labelledby="backup-history">
     <Card padding={4} className="gap-3 sm:p-6">
@@ -18,6 +25,10 @@ function ArchiveHistory({ entries }: { entries: ArchiveHistoryEntry[] }) {
           <div className="min-w-0">
             <Text weight="semibold" className="wrap-anywhere">{entry.stageId}.age</Text>
             <Text color="subtle">Started <time dateTime={entry.startedAt}>{dateTime.format(new Date(entry.startedAt))}</time></Text>
+            {entry.ciphertextSHA256 && <details>
+              <summary className="cursor-pointer">Archive identity</summary>
+              <ArchiveDigest digest={entry.ciphertextSHA256} />
+            </details>}
           </div>
           <Badge>{entry.status === 'sealed' ? 'Sealed at creation' : entry.status === 'reserved' ? 'In progress or interrupted' : 'Not confirmed'}</Badge>
         </li>)}
@@ -119,6 +130,7 @@ export function StagedBackup() {
           <Badge>{attempt.status === 'sealed' ? 'Sealed, not restore-tested' : 'Not confirmed'}</Badge>
         </div>
         <Text className="wrap-anywhere">{value.archiveName}</Text>
+        {attempt.ciphertextSHA256 && <ArchiveDigest digest={attempt.ciphertextSHA256} />}
         {attempt.status === 'sealed' ?
           <Text color="subtle">The encrypted archive was written. Verify and restore it separately with the off-host recovery identity before relying on it.</Text> :
           <Banner type="warning" title="Do not retry this stage automatically">The operation may still be running, or the result may not have been recorded. Check the private vault before using another stage ID.</Banner>}

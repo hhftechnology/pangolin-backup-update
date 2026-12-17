@@ -20,7 +20,7 @@ import (
 
 const (
 	maxHistory    = 500
-	schemaVersion = 4
+	schemaVersion = 5
 	applicationID = 0x50414255 // PABU
 	openTimeout   = 5 * time.Second
 )
@@ -218,6 +218,18 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		}
 		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 4"); err != nil {
 			return fmt.Errorf("mark staged archive schema: %w", err)
+		}
+		version = 4
+	}
+	if version == 4 {
+		if _, err := tx.ExecContext(ctx, `
+			ALTER TABLE stage_archive ADD COLUMN ciphertext_sha256 TEXT CHECK(
+				ciphertext_sha256 IS NULL OR
+				(status = 'sealed' AND length(ciphertext_sha256) = 64 AND ciphertext_sha256 NOT GLOB '*[^0-9a-f]*')
+			);
+			PRAGMA user_version = 5;
+		`); err != nil {
+			return fmt.Errorf("add ciphertext digests to archive history: %w", err)
 		}
 	}
 	var inventoryTables int

@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"os"
@@ -49,6 +51,14 @@ func TestStageArchiveSealsAndRecoversFixture(t *testing.T) {
 	}
 	assertStatus(t, inventoryRequest(t, h, http.MethodPost, stageArchivePath, nil, inventoryOrigin, true), http.StatusConflict)
 	path := filepath.Join(vault, "fixture-01.age")
+	ciphertext, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(ciphertext)
+	if made.Attempt.CiphertextSHA256 != hex.EncodeToString(digest[:]) {
+		t.Fatal("recorded digest does not identify the encrypted archive")
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +140,7 @@ func TestStageArchiveHistoryOutlivesActiveConfiguration(t *testing.T) {
 			t.Fatal(err)
 		}
 		if i == 30 {
-			if err := db.FinishStageArchive(t.Context(), id, true, now.Add(time.Second)); err != nil {
+			if err := db.FinishStageArchive(t.Context(), id, strings.Repeat("a", 64), now.Add(time.Second)); err != nil {
 				t.Fatal(err)
 			}
 		}

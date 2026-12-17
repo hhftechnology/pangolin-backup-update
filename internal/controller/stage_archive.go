@@ -25,7 +25,7 @@ type stageArchiveStore interface {
 	StageArchive(context.Context, string) (*state.StageArchive, error)
 	StageArchiveHistory(context.Context) ([]state.StageArchiveEntry, error)
 	ReserveStageArchive(context.Context, string, time.Time) error
-	FinishStageArchive(context.Context, string, bool, time.Time) error
+	FinishStageArchive(context.Context, string, string, time.Time) error
 }
 
 type stagedArchiveEndpoints struct {
@@ -170,27 +170,30 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 	// not cancel it or encourage a duplicate. A stopped process still leaves
 	// the reservation unconfirmed.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
-	err := e.publish(ctx)
+	digest, err := e.publish(ctx)
 	cancel()
+	if err != nil {
+		digest = ""
+	}
 	// Preserve the result of an accepted attempt even if the browser closed.
 	// A crash leaves reserved (unconfirmed); we never infer the file's state
 	// or retry with the same ID after an interrupted publish.
 	cleanup, done := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
 	defer done()
-	if finishErr := e.db.FinishStageArchive(cleanup, e.config.ID, err == nil, time.Now()); finishErr != nil {
+	if finishErr := e.db.FinishStageArchive(cleanup, e.config.ID, digest, time.Now()); finishErr != nil {
 		problem(w, http.StatusServiceUnavailable, "Archive completion could not be recorded. Check the vault before retrying")
 		return
 	}
 	e.respond(w, cleanup)
 }
 
-func (e *stagedArchiveEndpoints) publish(ctx context.Context) (resultErr error) {
+func (e *stagedArchiveEndpoints) publish(ctx context.Context) (_ string, resultErr error) {
 	limits := backup.Limits{MaxBytes: maxStagedArchiveBytes, MaxFiles: 1000}
 	stage := e.config.StageDirectory
 	if e.config.SQLiteSourceDirectory != "" {
 		workspace, err := os.MkdirTemp(stage, ".pabu-capture-")
 		if err != nil {
-			return err
+			return "", err
 		}
 		defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(workspace)) }()
 		if e.config.StackStageDirectory != "" {
@@ -200,9 +203,9 @@ func (e *stagedArchiveEndpoints) publish(ctx context.Context) (resultErr error) 
 			err = backup.StagePangolinSQLite(ctx, e.config.SQLiteSourceDirectory, stage)
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 	}
-	return backup.PublishEncrypted(ctx, stage, filepath.Join(e.config.VaultDirectory, e.config.ID+".age"),
+	return backup.PublishEncryptedWithDigest(ctx, stage, filepath.Join(e.config.VaultDirectory, e.config.ID+".age"),
 		limits, e.config.Recipient)
 }

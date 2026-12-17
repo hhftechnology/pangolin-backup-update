@@ -20,14 +20,16 @@ const stageArchiveSchema = `
 `
 
 var stageIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+var archiveDigestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var ErrStageArchiveExists = errors.New("this stage already has a recorded attempt")
 
 func ValidStageID(id string) bool { return stageIDPattern.MatchString(id) }
 
 type StageArchive struct {
-	Status     string     `json:"status"`
-	StartedAt  time.Time  `json:"startedAt"`
-	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+	Status           string     `json:"status"`
+	StartedAt        time.Time  `json:"startedAt"`
+	FinishedAt       *time.Time `json:"finishedAt,omitempty"`
+	CiphertextSHA256 string     `json:"ciphertextSHA256,omitempty"`
 }
 
 type StageArchiveEntry struct {
@@ -37,7 +39,7 @@ type StageArchiveEntry struct {
 
 func (s *Store) StageArchive(ctx context.Context, id string) (*StageArchive, error) {
 	value, err := readArchiveRow(s.db.QueryRowContext(ctx,
-		"SELECT stage_id, status, started_at, finished_at FROM stage_archive WHERE stage_id = ?", id))
+		"SELECT stage_id, status, started_at, finished_at, ciphertext_sha256 FROM stage_archive WHERE stage_id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -54,8 +56,8 @@ type archiveScanner interface {
 func readArchiveRow(row archiveScanner) (StageArchiveEntry, error) {
 	var value StageArchiveEntry
 	var started string
-	var finished sql.NullString
-	if err := row.Scan(&value.ID, &value.Status, &started, &finished); err != nil {
+	var finished, digest sql.NullString
+	if err := row.Scan(&value.ID, &value.Status, &started, &finished, &digest); err != nil {
 		return value, fmt.Errorf("read stage archive state: %w", err)
 	}
 	var err error
@@ -70,6 +72,12 @@ func readArchiveRow(row archiveScanner) (StageArchiveEntry, error) {
 		}
 		value.FinishedAt = &stamp
 	}
+	if digest.Valid {
+		if value.Status != "sealed" || !archiveDigestPattern.MatchString(digest.String) {
+			return value, ErrIntegrity
+		}
+		value.CiphertextSHA256 = digest.String
+	}
 	return value, nil
 }
 
@@ -78,7 +86,7 @@ const StageArchiveHistoryLimit = 30
 // StageArchiveHistory is a bounded event list, not evidence that older files still exist.
 func (s *Store) StageArchiveHistory(ctx context.Context) (entries []StageArchiveEntry, resultErr error) {
 	rows, err := s.db.QueryContext(ctx, `
-	 SELECT stage_id, status, started_at, finished_at FROM stage_archive
+	 SELECT stage_id, status, started_at, finished_at, ciphertext_sha256 FROM stage_archive
 	 ORDER BY rowid DESC LIMIT ?
 	`, StageArchiveHistoryLimit)
 	if err != nil {
@@ -120,17 +128,21 @@ func (s *Store) ReserveStageArchive(ctx context.Context, id string, now time.Tim
 	return nil
 }
 
-func (s *Store) FinishStageArchive(ctx context.Context, id string, sealed bool, now time.Time) error {
+func (s *Store) FinishStageArchive(ctx context.Context, id string, ciphertextSHA256 string, now time.Time) error {
 	if !ValidStageID(id) || now.IsZero() {
 		return errors.New("invalid stage archive completion")
 	}
 	status := "unconfirmed"
-	if sealed {
-		status = "sealed"
+	var digest any
+	if ciphertextSHA256 != "" {
+		if !archiveDigestPattern.MatchString(ciphertextSHA256) {
+			return errors.New("invalid archive ciphertext digest")
+		}
+		status, digest = "sealed", ciphertextSHA256
 	}
 	result, err := s.db.ExecContext(ctx, `
-	 UPDATE stage_archive SET status = ?, finished_at = ? WHERE stage_id = ? AND status = 'reserved'
-	`, status, now.UTC().Format(time.RFC3339Nano), id)
+	 UPDATE stage_archive SET status = ?, finished_at = ?, ciphertext_sha256 = ? WHERE stage_id = ? AND status = 'reserved'
+	`, status, now.UTC().Format(time.RFC3339Nano), digest, id)
 	if err != nil {
 		return fmt.Errorf("record archive result: %w", err)
 	}

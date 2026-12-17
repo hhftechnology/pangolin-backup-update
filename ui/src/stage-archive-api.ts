@@ -2,6 +2,7 @@ export type ArchiveAttempt = {
   status: 'reserved' | 'sealed' | 'unconfirmed'
   startedAt: string
   finishedAt?: string
+  ciphertextSHA256?: string
 }
 
 export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string }
@@ -25,7 +26,8 @@ function isHistoryEntry(value: unknown): value is ArchiveHistoryEntry {
 
 function attempt(value: unknown): value is ArchiveAttempt {
   return object(value) && (value.status === 'reserved' || value.status === 'sealed' || value.status === 'unconfirmed') &&
-    validDate(value.startedAt) && (value.status === 'reserved' ? value.finishedAt === undefined : validDate(value.finishedAt))
+    validDate(value.startedAt) && (value.status === 'reserved' ? value.finishedAt === undefined : validDate(value.finishedAt)) &&
+    (value.ciphertextSHA256 === undefined || (value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string' && /^[0-9a-f]{64}$/.test(value.ciphertextSHA256)))
 }
 
 export async function fetchStageArchive(method: 'GET' | 'POST', abort?: AbortSignal): Promise<StageArchive> {
