@@ -180,3 +180,12 @@ Overview shows explicitly when there has been no observation, the file is
 unavailable, or the previous observation is at least two hours old. It
 doesn't show expired comparisons. Configured tags can differ from the
 version the program is actually running. The feed cannot apply updates.
+
+For an interactive selective dry run, choose the local inventory report in
+Overview and click **Select services instead**. Choose only the services to
+review and enter the exact target tag and SHA-256 digest from each observed
+repository. Held services cannot be selected. The browser sends only the
+selected observations and targets when you click **Preview changes**.
+The existing two-file workflow still works. Neither mode validates
+cross-service compatibility or authorizes an update; recheck live identity
+and verify recovery separately.

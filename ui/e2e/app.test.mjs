@@ -770,7 +770,7 @@ test('selective update preview submits bounded local JSON only on click and neve
     for (const label of ['Dry run only', 'Unchanged', 'Review required', 'Held: incomplete observation',
       'Held: current image changed', 'Held: repository changed', 'A verified backup is required.']) await see(label)
     assert.deepEqual(selectivePreviewRequests[0], { body: { inventory: { services }, targets: { targets } }, origin })
-    assert.equal(await page.$eval(section, el => el.querySelectorAll('button').length), 1)
+    assert.equal(await page.$eval(section, el => [...el.querySelectorAll('button')].some(button => /^(Apply|Install|Update now)/.test(button.textContent ?? ''))), false)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
     assert.equal(await page.$eval(section, el => el.textContent.includes('Plan fingerprint')), false)
     selectivePreviewMode = 'fingerprinted'

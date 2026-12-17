@@ -6,6 +6,7 @@ import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
 import { Input } from './yads/components/Input/Input'
 import { Heading, Text } from './yads/components/Text'
+import { focusRing } from './yads/lib/focus'
 
 const inventoryLimit = 16 * 1024
 const targetLimit = 8 * 1024
@@ -45,6 +46,36 @@ function plainSHA256(value: unknown): value is string {
 }
 function digest(value: unknown): value is string {
   return typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value)
+}
+
+const stableRef = /^(?:docker\.io\/)?(fosrl\/(?:pangolin|gerbil|newt)|(?:library\/)?traefik|crowdsecurity\/crowdsec):v?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(@sha256:[a-f0-9]{64})?$/
+
+function approvedRepository(value: unknown, pinned: boolean) {
+  if (typeof value !== 'string' || value.length > 240) return undefined
+  const matched = stableRef.exec(value)
+  if (!matched || (pinned && !matched[2])) return undefined
+  return matched[1] === 'traefik' ? 'library/traefik' : matched[1]
+}
+
+type TargetChoice = { container: string; expectedImageId: string; targetImage: string }
+type Candidate = {
+  container: string; recorded: Record<string, unknown>; source?: string;
+  available?: { imageId: string; repository: string }; held?: string;
+}
+
+function candidates(input: Record<string, unknown>): Candidate[] {
+  if (!Array.isArray(input.services)) return []
+  return input.services.flatMap<Candidate>((value: unknown) => {
+    const row = object(value)
+    if (!row || !name(row.container)) return []
+    const source = image(row.configuredImage) ? row.configuredImage : undefined
+    const repository = approvedRepository(source, false)
+    const item = { container: row.container, recorded: row, source }
+    if (row.state !== 'running') return [{ ...item, held: row.state === 'unavailable' ? 'Observation unavailable' : 'Container not running' }]
+    if (!plainSHA256(row.containerId) || !digest(row.imageId)) return [{ ...item, held: 'Missing immutable observation' }]
+    if (!repository) return [{ ...item, held: 'No supported stable image reference' }]
+    return [{ ...item, available: { imageId: row.imageId, repository } }]
+  })
 }
 
 async function readInput(file: File, kind: 'inventory' | 'targets') {
@@ -133,35 +164,94 @@ function readPreview(input: unknown, enrolled: Set<string>): Preview {
 export function SelectiveUpdatePreview() {
   const [inventory, setInventory] = useState<File>()
   const [targets, setTargets] = useState<File>()
+  const [picker, setPicker] = useState<Candidate[]>()
+  const [choices, setChoices] = useState(() => new Map<string, string>())
   const [preview, setPreview] = useState<Preview>()
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
   const request = useRef<AbortController | undefined>(undefined)
   useEffect(() => () => request.current?.abort(), [])
 
+  function clearPreview() {
+    setProblem('')
+    setPreview(undefined)
+  }
+
+  async function selectServices() {
+    if (!inventory || request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    clearPreview()
+    setBusy(true)
+    try {
+      const input = await readInput(inventory, 'inventory')
+      if (!controller.signal.aborted) {
+        setPicker(candidates(input.data))
+        setChoices(new Map())
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setProblem(error instanceof Error ? error.message : 'Could not read the inventory.')
+    } finally {
+      request.current = undefined
+      if (!controller.signal.aborted) setBusy(false)
+    }
+  }
+
+  function editChoice(container: string, target?: string) {
+    clearPreview()
+    setChoices(previous => {
+      const next = new Map(previous)
+      if (target === undefined) next.delete(container)
+      else next.set(container, target)
+      return next
+    })
+  }
+
+  const selected = picker?.filter(row => choices.has(row.container)) ?? []
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (request.current || !inventory || !targets) return
+    if (request.current || !inventory || (!picker && !targets)) return
     const controller = new AbortController()
     request.current = controller
     setPreview(undefined)
     setProblem('')
     setBusy(true)
     try {
-      let inputs
+      let inventoryData: Record<string, unknown>
+      let targetData: Record<string, unknown>
+      let targetNames: Set<string>
       try {
-        inputs = await Promise.all([readInput(inventory, 'inventory'), readInput(targets, 'targets')])
+        if (picker) {
+          const rows: TargetChoice[] = []
+          for (const row of selected) {
+            const targetImage = (choices.get(row.container) ?? '').trim()
+            if (!row.available || approvedRepository(targetImage, true) !== row.available.repository) {
+              throw new Error(`Enter a stable tag and SHA-256 digest from the same repository for ${row.container}.`)
+            }
+            rows.push({ container: row.container, expectedImageId: row.available.imageId, targetImage })
+          }
+          if (rows.length === 0) throw new Error('Select at least one running service.')
+          inventoryData = { services: selected.map(row => row.recorded) }
+          targetData = { targets: rows }
+          targetNames = new Set(rows.map(row => row.container))
+        } else {
+          if (!targets) return
+          const [inventoryInput, targetInput] = await Promise.all([readInput(inventory, 'inventory'), readInput(targets, 'targets')])
+          inventoryData = inventoryInput.data
+          targetData = targetInput.data
+          targetNames = targetInput.names
+        }
       } catch (error) {
         if (!controller.signal.aborted) setProblem(error instanceof Error ? error.message : 'Could not read the selected JSON files.')
         return
       }
       if (controller.signal.aborted) return
-      const [inventoryInput, targetInput] = inputs
       const response = await fetch('/api/v1/update-plan', {
         method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store',
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]),
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ inventory: inventoryInput.data, targets: targetInput.data }),
+        body: JSON.stringify({ inventory: inventoryData, targets: targetData }),
       })
       if (!response.ok) {
         const validation = response.status === 400 || response.status === 413 || response.status === 422
@@ -170,7 +260,7 @@ export function SelectiveUpdatePreview() {
           : 'Could not create a dry-run preview. Try again.')
         return
       }
-      const result = readPreview(await boundedJSON(response), targetInput.names)
+      const result = readPreview(await boundedJSON(response), targetNames)
       if (!controller.signal.aborted) setPreview(result)
     } catch {
       if (!controller.signal.aborted) setProblem('Could not verify the dry-run preview. Nothing was applied.')
@@ -182,29 +272,61 @@ export function SelectiveUpdatePreview() {
 
   return <section aria-labelledby="selective-update-preview-heading" className="flex min-w-0 flex-col gap-3">
     <Heading level={3} size="base" id="selective-update-preview-heading">Selective update dry run</Heading>
-    <Text color="subtle">Choose a service-inventory JSON report and a target plan. Preview sends the two inputs only to this controller for comparison. It cannot contact Docker, fetch images, or apply updates.</Text>
+    <Text color="subtle">Use a service-inventory report to select services or import an existing target plan. Nothing is sent until you preview. A dry run cannot contact Docker, fetch images, or apply updates.</Text>
     <form onSubmit={submit} className="flex min-w-0 flex-col gap-3">
       <div className="grid min-w-0 gap-3 sm:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-1">
           <label htmlFor="preview-inventory-file">Service inventory JSON</label>
           <Input type="file" id="preview-inventory-file" accept=".json,application/json" aria-describedby="preview-inventory-help"
             disabled={busy} className="w-full min-w-0 overflow-hidden"
-            onChange={event => { setInventory(event.target.files?.[0]); setProblem(''); setPreview(undefined) }} />
+            onChange={event => { setInventory(event.target.files?.[0]); setPicker(undefined); setChoices(new Map()); clearPreview() }} />
           <Text id="preview-inventory-help" color="subtle">Use the output of service-inventory. Maximum 16 KiB.</Text>
         </div>
-        <div className="flex min-w-0 flex-col gap-1">
+        {!picker && <div className="flex min-w-0 flex-col gap-1">
           <label htmlFor="preview-targets-file">Target plan JSON</label>
           <Input type="file" id="preview-targets-file" accept=".json,application/json" aria-describedby="preview-targets-help"
             disabled={busy} className="w-full min-w-0 overflow-hidden"
             onChange={event => { setTargets(event.target.files?.[0]); setProblem(''); setPreview(undefined) }} />
           <Text id="preview-targets-help" color="subtle">Use a targets array with container, expectedImageId, and targetImage. Maximum 8 KiB.</Text>
-        </div>
+        </div>}
       </div>
-      <div><Button type="submit" disabled={busy || !inventory || !targets}>{busy ? 'Preparing preview…' : 'Preview changes'}</Button></div>
+      <div className="flex flex-wrap gap-2">
+        {picker ?
+          <Button type="button" appearance="secondary" disabled={busy} onClick={() => {
+            setPicker(undefined); setChoices(new Map()); setTargets(undefined); clearPreview()
+          }}>Use a target plan file</Button> :
+          <Button type="button" appearance="secondary" disabled={busy || !inventory}
+            onClick={() => void selectServices()}>Select services instead</Button>}
+      </div>
+      {picker && <fieldset className="flex min-w-0 flex-col gap-2" disabled={busy}>
+        <legend>Choose services to review</legend>
+        <Text color="subtle">Targets must use a stable tag and exact digest from the observed repository. Compatibility is not inferred. Recheck the live source before any change.</Text>
+        {picker.map((row, i) => {
+          const checked = choices.has(row.container)
+          return <Card key={row.container} padding={3} emphasis="subtle" className="min-w-0 gap-2">
+            <label className="flex min-w-0 items-baseline gap-2 wrap-anywhere">
+              <input type="checkbox" className={focusRing.join(' ')} disabled={!row.available} checked={checked}
+                aria-describedby={row.held ? `held-update-service-${i}` : undefined}
+                onChange={event => editChoice(row.container, event.target.checked ? '' : undefined)} />
+              <span>{row.container}</span>
+            </label>
+            {row.source && <Text className="wrap-anywhere" color="subtle">Observed: {row.source}</Text>}
+            {row.held && <Text id={`held-update-service-${i}`} color="subtle">Held: {row.held}</Text>}
+            {checked && <div className="flex min-w-0 flex-col gap-1">
+              <label htmlFor={`selected-update-target-${i}`}>Target image for {row.container}</label>
+              <Input id={`selected-update-target-${i}`} value={choices.get(row.container) ?? ''} maxLength={240} autoComplete="off"
+                onChange={event => editChoice(row.container, event.target.value)} />
+            </div>}
+          </Card>
+        })}
+      </fieldset>}
+      <div><Button type="submit" disabled={busy || !inventory || (picker ? selected.length === 0 : !targets)}>
+        {busy ? 'Preparing preview…' : 'Preview changes'}
+      </Button></div>
     </form>
     {problem && <Banner type="danger" title={problem} />}
     <div role="status" aria-label="Selective update preview status" aria-busy={busy} className="flex min-w-0 flex-col gap-3">
-      {busy ? <Text>Checking the supplied files…</Text> : preview ? <>
+      {busy ? <Text>Checking the supplied inputs…</Text> : preview ? <>
         <Badge>Dry run only</Badge>
         {preview.changes.length === 0 ? <Text>No changes to preview.</Text> :
           <ol className="flex min-w-0 flex-col gap-2">
