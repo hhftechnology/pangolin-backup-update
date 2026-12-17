@@ -97,7 +97,8 @@ func (e *stagedArchiveEndpoints) retentionPlanFrom(ctx context.Context, now time
 		}
 		if len(keepers) < e.keep {
 			keepers = append(keepers, target)
-		} else if !entry.Protected && entry.RecoveryVerifiedAt == nil {
+		} else if !entry.Protected && entry.RecoveryVerifiedAt == nil &&
+			(entry.ID != snapshot.PendingID || snapshot.PendingUntil <= now.Unix()) {
 			candidate, candidateFinished, candidateRow = &target, *entry.FinishedAt, index
 		}
 	}

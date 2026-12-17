@@ -99,15 +99,15 @@ func (e *stagedArchiveEndpoints) relocateArchive(w http.ResponseWriter, r *http.
 	// a client disconnect cannot release the guard while the rename returns.
 	lockCtx, release := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer release()
-	err := e.verifier.db.WithRetentionSnapshot(lockCtx, e.scope, e.verifier.fingerprint, func(snapshot state.RetentionSnapshot) error {
+	err := e.verifier.db.WithQuarantineRelocation(lockCtx, e.scope, e.verifier.fingerprint, func(snapshot state.RetentionSnapshot) (*state.QuarantineRelocation, error) {
 		if !restore {
 			plan, err := e.retentionPlanFrom(ctx, time.Now(), snapshot)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if plan.Candidate == nil || plan.Fingerprint != input.PlanSHA256 ||
 				plan.Candidate.ID != id || plan.Candidate.Digest != input.CiphertextSHA256 {
-				return errQuarantineConflict
+				return nil, errQuarantineConflict
 			}
 		} else {
 			found := false
@@ -119,10 +119,13 @@ func (e *stagedArchiveEndpoints) relocateArchive(w http.ResponseWriter, r *http.
 				}
 			}
 			if !found {
-				return errQuarantineConflict
+				return nil, errQuarantineConflict
 			}
 		}
-		return moveVaultArchive(ctx, e.config.VaultDirectory, id+".age", input.CiphertextSHA256, restore)
+		if err := moveVaultArchive(ctx, e.config.VaultDirectory, id+".age", input.CiphertextSHA256, restore); err != nil {
+			return nil, err
+		}
+		return &state.QuarantineRelocation{ID: id, Digest: input.CiphertextSHA256, MovedAt: time.Now(), ReturnToVault: restore}, nil
 	})
 	if errors.Is(err, errQuarantineConflict) {
 		problem(w, http.StatusConflict, "The retention plan or archive has changed. Refresh and review again.")
@@ -153,19 +156,22 @@ func (e *stagedArchiveEndpoints) afterScheduledArchive(ctx context.Context, id, 
 	defer done()
 	lockCtx, release := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer release()
-	return e.verifier.db.WithRetentionSnapshot(lockCtx, e.scope, e.verifier.fingerprint, func(snapshot state.RetentionSnapshot) error {
+	return e.verifier.db.WithQuarantineRelocation(lockCtx, e.scope, e.verifier.fingerprint, func(snapshot state.RetentionSnapshot) (*state.QuarantineRelocation, error) {
 		if len(snapshot.History) == 0 {
-			return errQuarantineConflict
+			return nil, errQuarantineConflict
 		}
 		latest := snapshot.History[0]
 		if latest.ID != id || latest.Status != "sealed" || latest.CiphertextSHA256 != digest || latest.RetentionScope != e.scope {
 			// A newer reservation or a changed scope superseded this run.
-			return nil
+			return nil, nil
 		}
 		plan, err := e.retentionPlanFrom(moveCtx, time.Now(), snapshot)
 		if err != nil || plan.Candidate == nil {
-			return err
+			return nil, err
 		}
-		return moveVaultArchive(moveCtx, e.config.VaultDirectory, plan.Candidate.ID+".age", plan.Candidate.Digest, false)
+		if err := moveVaultArchive(moveCtx, e.config.VaultDirectory, plan.Candidate.ID+".age", plan.Candidate.Digest, false); err != nil {
+			return nil, err
+		}
+		return &state.QuarantineRelocation{ID: plan.Candidate.ID, Digest: plan.Candidate.Digest, MovedAt: time.Now()}, nil
 	})
 }

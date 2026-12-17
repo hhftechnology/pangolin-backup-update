@@ -146,6 +146,7 @@ func (e *inventoryEndpoints) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/export", e.archive.exportEncrypted)
 	mux.HandleFunc("POST /api/v1/retention-plan", e.archive.retentionPlan)
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/quarantine", e.archive.quarantineArchive)
+	mux.HandleFunc("POST /api/v1/staged-archives/{id}/quarantine-review", e.archive.reviewQuarantine)
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/return-from-quarantine", e.archive.returnArchive)
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/recovery-challenge", e.archive.issueRecoveryChallenge)
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/recovery-receipt", e.archive.acceptRecoveryReceipt)

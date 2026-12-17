@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { EncryptedBackupDownload } from './EncryptedBackupDownload'
-import { ArchiveQuarantineAction, RetentionReview } from './RetentionReview'
+import { ArchiveQuarantineAction, QuarantineCloseout, RetentionReview } from './RetentionReview'
 import { RecoveryEvidence } from './RecoveryEvidence'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
@@ -71,6 +71,7 @@ function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checkin
             {entry.quarantined && <Badge>In quarantine</Badge>}
             {allowQuarantine && entry.quarantined && entry.ciphertextSHA256 && <ArchiveQuarantineAction id={entry.stageId}
               digest={entry.ciphertextSHA256} disabled={disabled} onChange={onEvidence} />}
+            {allowQuarantine && entry.quarantined && entry.ciphertextSHA256 && <QuarantineCloseout id={entry.stageId} digest={entry.ciphertextSHA256} disabled={disabled} />}
             {!entry.quarantined && entry.status === 'sealed' && entry.ciphertextSHA256 && <Button
               type="button" appearance="secondary" disabled={disabled}
               aria-label={`${entry.protected ? 'Remove protection for' : 'Protect'} ${entry.stageId}.age`}

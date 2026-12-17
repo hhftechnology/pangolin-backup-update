@@ -49,8 +49,9 @@ type StageArchive struct {
 type StageArchiveEntry struct {
 	ID string `json:"stageId"`
 	StageArchive
-	Protected      bool   `json:"protected,omitempty"`
-	RetentionScope string `json:"-"`
+	Protected      bool       `json:"protected,omitempty"`
+	RetentionScope string     `json:"-"`
+	QuarantinedAt  *time.Time `json:"-"`
 }
 
 func (s *Store) StageArchive(ctx context.Context, id string) (*StageArchive, error) {
@@ -112,7 +113,8 @@ type archiveQueryer interface {
 func readStageArchiveHistory(ctx context.Context, q archiveQueryer) (entries []StageArchiveEntry, resultErr error) {
 	rows, err := q.QueryContext(ctx, `
 	 SELECT a.stage_id, a.status, a.started_at, a.finished_at, a.ciphertext_sha256,
-	   EXISTS(SELECT 1 FROM stage_archive_protection p WHERE p.stage_id = a.stage_id AND p.ciphertext_sha256 = a.ciphertext_sha256), a.retention_scope
+	   EXISTS(SELECT 1 FROM stage_archive_protection p WHERE p.stage_id = a.stage_id AND p.ciphertext_sha256 = a.ciphertext_sha256), a.retention_scope,
+	   (SELECT q.moved_at FROM archive_quarantine_ledger q WHERE q.stage_id=a.stage_id AND q.scope=a.retention_scope AND q.digest=a.ciphertext_sha256)
 	 FROM stage_archive a ORDER BY a.rowid DESC LIMIT ?
 	`, StageArchiveHistoryLimit)
 	if err != nil {
@@ -123,12 +125,17 @@ func readStageArchiveHistory(ctx context.Context, q archiveQueryer) (entries []S
 	for rows.Next() {
 		var protected bool
 		var scope sql.NullString
-		entry, err := readArchiveRow(rows, &protected, &scope)
+		var moved sql.NullInt64
+		entry, err := readArchiveRow(rows, &protected, &scope, &moved)
 		if err != nil {
 			return nil, err
 		}
 		entry.Protected = protected
 		entry.RetentionScope = scope.String
+		if moved.Valid {
+			stamp := time.Unix(moved.Int64, 0).UTC()
+			entry.QuarantinedAt = &stamp
+		}
 		entries = append(entries, entry)
 	}
 	if err := rows.Err(); err != nil {

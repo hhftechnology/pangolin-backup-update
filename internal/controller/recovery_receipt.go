@@ -17,6 +17,7 @@ import (
 
 type recoveryReceiptStore interface {
 	WithRetentionSnapshot(context.Context, string, string, func(state.RetentionSnapshot) error) error
+	WithQuarantineRelocation(context.Context, string, string, func(state.RetentionSnapshot) (*state.QuarantineRelocation, error)) error
 	LatestRecoveryReceipt(context.Context, string, string) (string, rescueproof.Receipt, error)
 	IssueRecoveryChallenge(context.Context, string, string, rescueproof.Challenge, time.Time) error
 	RecordRecoveryReceipt(context.Context, string, string, rescueproof.Receipt, time.Time) error

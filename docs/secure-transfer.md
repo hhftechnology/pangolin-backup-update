@@ -159,3 +159,18 @@ Download one file at a time. Each copy can use up to 72 MiB of temporary
 server memory plus browser memory. Keep the receipt or trusted digest
 and the independently stored age recovery identity off the controller.
 Test recovery in an empty, isolated destination before relying on the copy.
+
+### Review a quarantined copy
+
+Backups offers **Review quarantined copy** for a file moved by the
+retention workflow. The controller checks the exact encrypted bytes in
+quarantine and uses its recorded move time, not file modification time.
+A copy moved before the ledger was introduced, or moved without a
+confirmed record, is held rather than assigned an age. The 24-hour
+waiting period is a minimum, not an instruction to remove anything.
+
+An older review also checks protection, ongoing recovery challenges,
+the latest trusted recovery rehearsal for a newer keeper, and the current
+encrypted files that must be kept. A failed check leaves the archive
+held. Review is read-only, no deletion action is available, and
+**Return to vault** still works without overwriting another file.

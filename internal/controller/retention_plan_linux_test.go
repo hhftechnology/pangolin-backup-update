@@ -13,6 +13,7 @@ import (
 
 	"filippo.io/age"
 	"github.com/hhftechnology/pangolin-backup-update/internal/rescueproof"
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
 func TestRetentionPlanKeepsVerifiedBackupsAndChecksExactCopies(t *testing.T) {
@@ -104,8 +105,72 @@ func TestRetentionPlanKeepsVerifiedBackupsAndChecksExactCopies(t *testing.T) {
 	if status := review(); status.Status != "nothing-to-review" {
 		t.Fatalf("quarantined archive was selected again: %+v", status)
 	}
+	closeoutRoute := "/staged-archives/older/quarantine-review"
+	input := map[string]string{"ciphertextSHA256": ciphertexts["older"]}
+	browserReview := assertDecoded[quarantineCloseout](t, inventoryRequest(t, h, http.MethodPost, closeoutRoute, input, inventoryOrigin, true), http.StatusOK)
+	if browserReview.Reason != "quarantine-too-recent" || browserReview.MovedAt == nil || browserReview.Bytes == 0 || browserReview.CanDelete {
+		t.Fatalf("review did not verify exact quarantined bytes and recent move: %+v", browserReview)
+	}
+	probeCloseout := func(now time.Time, adjust func(*state.RetentionSnapshot)) quarantineCloseout {
+		t.Helper()
+		var output quarantineCloseout
+		err := e.archive.verifier.db.WithRetentionSnapshot(t.Context(), e.archive.scope, e.archive.verifier.fingerprint, func(snapshot state.RetentionSnapshot) error {
+			if adjust != nil {
+				adjust(&snapshot)
+			}
+			var err error
+			output, err = e.archive.quarantineCloseoutFrom(t.Context(), "older", ciphertexts["older"], now, snapshot)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return output
+	}
+	later := browserReview.MovedAt.Add(25 * time.Hour)
+	if checked := probeCloseout(later, nil); checked.Status != "reviewed" || checked.KeeperID != "keeper" || checked.CanDelete {
+		t.Fatalf("reviewed closeout did not verify keeper or claimed deletion: %+v", checked)
+	}
+	if checked := probeCloseout(later, func(s *state.RetentionSnapshot) {
+		s.PendingID, s.PendingUntil = "older", later.Add(time.Minute).Unix()
+	}); checked.Reason != "protected-or-in-use" {
+		t.Fatalf("review failed to honor pending proof: %+v", checked)
+	}
+	if checked := probeCloseout(later, func(s *state.RetentionSnapshot) {
+		for i := range s.History {
+			if s.History[i].ID == "older" {
+				s.History[i].QuarantinedAt = nil
+			}
+		}
+	}); checked.Reason != "relocation-unrecorded" {
+		t.Fatalf("unrecorded legacy move was accepted: %+v", checked)
+	}
+	if checked := probeCloseout(later.Add(8*24*time.Hour), nil); checked.Reason != "fresh-keeper-required" {
+		t.Fatalf("stale keeper proof was accepted: %+v", checked)
+	}
+	if err := os.WriteFile(paths["keeper"], []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if checked := probeCloseout(later, nil); checked.Reason != "keeper-copy-unverified" || checked.CanDelete {
+		t.Fatalf("corrupt keeper was accepted: %+v", checked)
+	}
+	if err := os.WriteFile(paths["keeper"], []byte("sandbox vault copy for keeper"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	returnInput := map[string]string{"ciphertextSHA256": ciphertexts["older"], "confirmArchive": "older.age"}
 	assertStatus(t, inventoryRequest(t, h, http.MethodPost, undoRoute, returnInput, inventoryOrigin, true), http.StatusOK)
+	if checked := probeCloseout(later, nil); checked.Reason != "not-in-quarantine" {
+		t.Fatalf("returned archive was treated as quarantined: %+v", checked)
+	}
+	history, err := e.archive.db.StageArchiveHistory(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range history {
+		if row.ID == "older" && row.QuarantinedAt != nil {
+			t.Fatal("return did not clear the move provenance")
+		}
+	}
 	if data, err := os.ReadFile(paths["older"]); err != nil || string(data) != "sandbox vault copy for older" {
 		t.Fatalf("undo lost the archive: %v", err)
 	}

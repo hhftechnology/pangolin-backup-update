@@ -208,6 +208,20 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
         await page.waitForFunction(() => document.body.innerText.includes('In quarantine'))
         await page.reload()
         await page.waitForFunction(() => document.body.innerText.includes('In quarantine'))
+        const [inspection] = await Promise.all([
+          page.waitForResponse(response => response.url().endsWith('/older-copy/quarantine-review') && response.request().method() === 'POST'),
+          page.locator('button[aria-label="Review quarantine for older-copy.age"]').click(),
+        ])
+        assert.equal(inspection.status(), 200)
+        const hold = await inspection.json()
+        assert.equal(hold.reason, 'quarantine-too-recent')
+        assert.equal(hold.canDelete, false)
+        assert.ok(hold.bytes > 0 && hold.movedAt)
+        await page.waitForFunction(() => document.body.innerText.includes('Keep this copy in quarantine for at least 24 hours'))
+        if (process.env.PABU_TEST_QUARANTINE_REVIEW_CAPTURE) {
+          await page.evaluate(() => document.querySelector('[aria-label="Quarantine review result"]')?.scrollIntoView({ block: 'center' }))
+          await page.screenshot({ path: process.env.PABU_TEST_QUARANTINE_REVIEW_CAPTURE, type: 'webp', quality: 90 })
+        }
         await page.locator('button::-p-text(Review: return to vault)').click()
         const [back] = await Promise.all([
           page.waitForResponse(response => response.url().endsWith('/older-copy/return-from-quarantine') && response.request().method() === 'POST'),
