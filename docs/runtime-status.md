@@ -48,3 +48,13 @@ container. Tags may be mutable; an image ID is not proof of a running binary's
 version nor a registry digest. Stopped containers remain labeled as such.
 Failed, missing, or mismatched observations are reported as unavailable.
 Output excludes raw Docker output, environment, and unrelated containers.
+
+### Preview selected image changes without applying them
+
+Save private `service-inventory` output and supply a separate private JSON file with an explicit `targets` array. Each target has `container`, `expectedImageId` (the reviewed immutable local image ID), and `targetImage` (stable tag **and** manifest digest from an approved repository):
+
+```sh
+pangolin-backup plan-update --inventory observed-services.json --targets update-targets.json
+```
+
+The command does not touch Docker or contact a registry. It holds stopped, missing, unknown or changed source observations and cross-repository substitutions. It prints only selected services. A proposal is not approval and does not prove that a new version works with the source or its companions. Before any applied update, re-observe the live image IDs, verify exact version compatibility, and rehearse recovery and rollback from a verified backup of the same stack. This version cannot apply a plan.
