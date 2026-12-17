@@ -7,7 +7,11 @@ export type ArchiveAttempt = {
 
 export type RetentionHold = 'protected' | 'unconfirmed' | 'unscoped' | 'recent' | 'needs-recovery-proof'
 
-export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string; protected?: boolean; retention?: RetentionHold; recoveryVerifiedAt?: string; recoveryEvidenceAvailable?: boolean; quarantined?: boolean; encryptedExportAvailable?: boolean }
+export const crowdSecRecoveryProfile = 'pabu-isolated-https-gerbil-newt-crowdsec-v1'
+export const transportRecoveryProfile = 'pabu-isolated-https-gerbil-newt-no-crowdsec-v1'
+export type RecoveryProfile = typeof crowdSecRecoveryProfile | typeof transportRecoveryProfile
+
+export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string; protected?: boolean; retention?: RetentionHold; recoveryVerifiedAt?: string; recoveryEvidenceAvailable?: boolean; recoveryProfile?: RecoveryProfile; quarantined?: boolean; encryptedExportAvailable?: boolean }
 
 export type StageArchive = ({ enabled: false; attempt: null; history: ArchiveHistoryEntry[] } |
   { enabled: true; history: ArchiveHistoryEntry[]; source: 'staged' | 'pangolin-sqlite' | 'pangolin-bundle'; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }) & { retentionKeep?: number; retentionReviewAvailable?: boolean; retentionQuarantineAvailable?: boolean }
@@ -31,6 +35,8 @@ function isHistoryEntry(value: unknown): value is ArchiveHistoryEntry {
       typeof value.ciphertextSHA256 === 'string')) &&
     (value.encryptedExportAvailable === undefined || (value.encryptedExportAvailable === true && value.status === 'sealed' &&
       typeof value.ciphertextSHA256 === 'string' && value.quarantined !== true)) &&
+    (value.recoveryProfile === undefined || ((value.recoveryProfile === crowdSecRecoveryProfile ||
+      value.recoveryProfile === transportRecoveryProfile) && value.recoveryEvidenceAvailable === true)) &&
     (value.recoveryEvidenceAvailable === undefined || (value.recoveryEvidenceAvailable === true &&
       value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string')) &&
     (value.recoveryVerifiedAt === undefined || (validDate(value.recoveryVerifiedAt) &&

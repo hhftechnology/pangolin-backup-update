@@ -33,6 +33,7 @@ type HTTPSReport struct {
 	CrowdSecVerified   bool   `json:"crowdSecDecisionsVerified,omitempty"`
 	HTTPGuardVerified  bool   `json:"crowdSecHTTPVerified,omitempty"`
 	HTTPGuardLifecycle bool   `json:"crowdSecLifecycleVerified,omitempty"`
+	NoCrowdSecState    bool   `json:"noCrowdSecStateVerified,omitempty"`
 	CanCutOver         bool   `json:"canCutOver"`
 }
 
@@ -182,7 +183,7 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 		return HTTPSReport{}, err
 	}
 	return HTTPSReport{
-		ArchiveSHA256: digest, LeafSHA256: profile.LeafSHA256, Origin: profile.Origin, SetupComplete: true, AccountPresent: true, RelayVerified: profile.Relay != nil, TunnelVerified: newt != nil, CrowdSecVerified: crowdsec != nil, HTTPGuardVerified: profile.Enforcement, HTTPGuardLifecycle: profile.Enforcement,
+		ArchiveSHA256: digest, LeafSHA256: profile.LeafSHA256, Origin: profile.Origin, SetupComplete: true, AccountPresent: true, RelayVerified: profile.Relay != nil, TunnelVerified: newt != nil, CrowdSecVerified: crowdsec != nil, HTTPGuardVerified: profile.Enforcement, HTTPGuardLifecycle: profile.Enforcement, NoCrowdSecState: profile.RequireNoCrowdSec,
 	}, nil
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { EncryptedBackupDownload } from './EncryptedBackupDownload'
 import { ArchiveQuarantineAction, QuarantineCloseout, RetentionReview } from './RetentionReview'
-import { RecoveryEvidence } from './RecoveryEvidence'
+import { RecoveryEvidence, recoveryProfileLabel } from './RecoveryEvidence'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
@@ -58,7 +58,7 @@ function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checkin
               'Kept: automatic cleanup is off' : retentionLabels[entry.retention]}</Text>}
             {entry.recoveryVerifiedAt && <Text color="subtle">Isolated rehearsal verified on{' '}
               <time dateTime={entry.recoveryVerifiedAt}>{dateTime.format(new Date(entry.recoveryVerifiedAt))}</time>.
-              This is not a current vault or cutover check.</Text>}
+              Verified profile: {recoveryProfileLabel(entry.recoveryProfile)}. This is not a current vault or cutover check.</Text>}
             {entry.recoveryEvidenceAvailable && <RecoveryEvidence entry={entry} disabled={disabled} onVerified={onEvidence} />}
             {entry.ciphertextSHA256 && <details>
               <summary className="cursor-pointer">Archive identity</summary>

@@ -75,7 +75,7 @@ func (e *stagedArchiveEndpoints) issueRecoveryChallenge(w http.ResponseWriter, r
 	now := time.Now()
 	challenge := rescueproof.Challenge{
 		Nonce: hex.EncodeToString(nonce[:]), Scope: e.scope, ArchiveSHA256: input.CiphertextSHA256,
-		IssuedAt: now.Unix(), ExpiresAt: now.Add(15 * time.Minute).Unix(),
+		IssuedAt: now.Unix(), ExpiresAt: now.Add(15 * time.Minute).Unix(), Profile: e.config.RecoveryProfile,
 	}
 	if !challenge.ValidAt(now) {
 		problem(w, http.StatusBadRequest, "Select a sealed backup with its recorded fingerprint")
@@ -98,7 +98,7 @@ func (e *stagedArchiveEndpoints) acceptRecoveryReceipt(w http.ResponseWriter, r 
 	}
 	// The signed fields are checked here; the exact independently issued
 	// challenge is compared and consumed atomically in the state store below.
-	if receipt.Challenge.Scope != e.scope || !rescueproof.Verify(receipt, receipt.Challenge, e.verifier.key, time.Now()) {
+	if receipt.Challenge.Scope != e.scope || receipt.Challenge.Profile != e.config.RecoveryProfile || !rescueproof.Verify(receipt, receipt.Challenge, e.verifier.key, time.Now()) {
 		problem(w, http.StatusConflict, "The receipt is invalid, out of scope, or expired")
 		return
 	}
@@ -143,6 +143,9 @@ func (e *stagedArchiveEndpoints) loadRecoveryEvidence(ctx context.Context, entri
 		item := &entries[i]
 		item.RecoveryEvidenceAvailable = item.RetentionScope == e.scope && item.Status == "sealed" &&
 			item.CiphertextSHA256 != ""
+		if item.RecoveryEvidenceAvailable {
+			item.RecoveryProfile = rescueproof.Challenge{Profile: e.config.RecoveryProfile}.RequiredProfile()
+		}
 	}
 	id, receipt, err := e.verifier.db.LatestRecoveryReceipt(ctx, e.scope, e.verifier.fingerprint)
 	if err != nil {
@@ -158,7 +161,7 @@ func (e *stagedArchiveEndpoints) attachRecoveryEvidence(entries []archiveHistory
 	completed := time.Unix(receipt.CompletedAt, 0).UTC()
 	// A past challenge can be expired now. Verify at the recorded completion
 	// instead of presenting an expired challenge as usable again.
-	if receipt.Challenge.Scope != e.scope || completed.After(now) ||
+	if receipt.Challenge.Scope != e.scope || receipt.Challenge.Profile != e.config.RecoveryProfile || completed.After(now) ||
 		!rescueproof.Verify(receipt, receipt.Challenge, e.verifier.key, completed) {
 		return errors.New("stored recovery evidence failed verification")
 	}

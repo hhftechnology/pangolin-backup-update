@@ -651,6 +651,8 @@ chmod 600 "$tunnel_stage/gerbil.key"
 test -s "$tunnel_stage/gerbil.key"
 relay_public_key=$(docker exec "$name-gerbil" wg show wg0 public-key)
 test -n "$relay_public_key"
+"$binary" archive create --staged "$tunnel_stage" --recipient-file "$lab/recipient" --output "$lab/transport-only.age"
+expected_transport=$(sha256sum "$lab/transport-only.age" | cut -d' ' -f1)
 # This fixture uses a cleanly stopped SQLite engine, not a hot file copy.
 docker stop "$name-crowdsec" >/dev/null
 crowd_files=(etc/config.yaml etc/local_api_credentials.yaml etc/profiles.yaml data/crowdsec.db)
@@ -790,14 +792,45 @@ jq -nce --arg nonce "$(openssl rand -hex 32)" --arg scope "$(openssl rand -hex 3
   --receipt-challenge-file "$lab/receipt-challenge.json" --receipt-signing-key-file "$lab/receipt-key.pem" > "$lab/receipt-report.json"
 jq -e --arg archive "$expected_tunnel" --slurpfile challenge "$lab/receipt-challenge.json" \
   '.archiveSha256 == $archive and .setupComplete and .accountPresent and .relayVerified and .tunnelVerified and .crowdSecDecisionsVerified and .crowdSecHTTPVerified and .crowdSecLifecycleVerified and (.canCutOver|not) and (.receipt.challenge == $challenge[0]) and (.receipt.profile == "pabu-isolated-https-gerbil-newt-crowdsec-v1") and (.receipt.completedAt >= $challenge[0].issuedAt and .receipt.completedAt < $challenge[0].expiresAt) and (.receipt.signature | test("^[0-9a-f]{128}$"))' "$lab/receipt-report.json" >/dev/null
-jq -r '.receipt.signature' "$lab/receipt-report.json" | python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))' > "$lab/receipt.sig"
-{
-  printf 'pabu:isolated-rescue-receipt:v1\0'
-  jq -cj '.receipt | .signature = ""' "$lab/receipt-report.json"
-} > "$lab/receipt.message"
-openssl pkeyutl -verify -rawin -pubin -inkey "$lab/receipt-pub.pem" \
-  -in "$lab/receipt.message" -sigfile "$lab/receipt.sig" >/dev/null
+verify_operator_receipt() {
+  local report=$1
+  jq -r '.receipt.signature' "$report" | python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))' > "$lab/receipt.sig"
+  {
+    printf 'pabu:isolated-rescue-receipt:v1\0'
+    jq -cj '.receipt | .signature = ""' "$report"
+  } > "$lab/receipt.message"
+  openssl pkeyutl -verify -rawin -pubin -inkey "$lab/receipt-pub.pem" \
+    -in "$lab/receipt.message" -sigfile "$lab/receipt.sig" >/dev/null
+}
+verify_operator_receipt "$lab/receipt-report.json"
 printf '%s\n' 'OpenSSL independently verified the isolated Quick Rescue receipt for the expected challenge and archive.'
+
+phase=operator-no-crowdsec-receipt
+issued=$(date +%s)
+jq -nce --arg nonce "$(openssl rand -hex 32)" --arg scope "$(openssl rand -hex 32)" \
+  --arg archive "$expected_transport" --argjson issued "$issued" --argjson expires "$((issued+600))" \
+  '{nonce:$nonce,scope:$scope,archiveSha256:$archive,issuedAt:$issued,expiresAt:$expires,profile:"pabu-isolated-https-gerbil-newt-no-crowdsec-v1"}' > "$lab/transport-challenge.json"
+transport_args=(rehearse-https-rescue --isolated-local-docker --source-version 1.28.3
+  --identity-file "$lab/recovery" --server-secret-file "$lab/server-secret" --origin "$origin" --base-domain fixture.test
+  --leaf-sha256 "$leaf_sha" --ca-file "$lab/ca.pem" --account-sha256 "$expected_account"
+  --relay-hostname "$relay" --relay-public-key "$relay_public_key" --newt-fixture-file "$lab/private-newt.json"
+  --receipt-signing-key-file "$lab/receipt-key.pem")
+"$binary" "${transport_args[@]}" --archive "$lab/transport-only.age" --expected-sha256 "$expected_transport" \
+  --receipt-challenge-file "$lab/transport-challenge.json" > "$lab/transport-report.json"
+jq -e --slurpfile challenge "$lab/transport-challenge.json" \
+  '.archiveSha256 == $challenge[0].archiveSha256 and .setupComplete and .accountPresent and .relayVerified and
+    .tunnelVerified and .noCrowdSecStateVerified and (has("crowdSecHTTPVerified")|not) and (.canCutOver|not) and
+    .receipt.challenge == $challenge[0] and .receipt.profile == $challenge[0].profile' "$lab/transport-report.json" >/dev/null
+verify_operator_receipt "$lab/transport-report.json"
+jq -ce --arg digest "$expected_tunnel" '.archiveSha256 = $digest' "$lab/transport-challenge.json" > "$lab/wrong-transport-challenge.json"
+if "$binary" "${transport_args[@]}" --archive "$lab/tunnel.age" --expected-sha256 "$expected_tunnel" \
+    --receipt-challenge-file "$lab/wrong-transport-challenge.json" > "$lab/wrong-transport-result" 2>"$lab/wrong-transport-error"; then
+  printf '%s\n' 'A CrowdSec archive was accepted for the no-CrowdSec profile.' >&2
+  exit 1
+fi
+test ! -s "$lab/wrong-transport-result"
+grep -q 'CrowdSec state is present' "$lab/wrong-transport-error"
+printf '%s\n' 'OpenSSL independently verified the no-CrowdSec Quick Rescue receipt; the same profile refused an archive containing CrowdSec state.'
 
 test -z "$(docker ps -aq --filter 'label=com.docker.compose.project' --filter 'name=pabu-https-')"
 printf '%s\n' 'Operator rehearsal verified the exact isolated marker through the existing Newt identity; direct access and the stopped-Newt path failed.'

@@ -221,3 +221,20 @@ discover routes, send credentials, follow redirects, or edit DNS. It prints
 a private JSON report and returns a nonzero exit if a listed marker does
 not pass. A successful roster still does not prove you've listed the
 entire wildcard, that dashboard login works, or that a cutover is safe.
+
+### Signed evidence for a deployment without CrowdSec
+
+The default receipt enrollment still requires the full CrowdSec lifecycle,
+including enforcement and fail-closed behavior. For a deployment that does
+not use CrowdSec, an administrator can explicitly set
+`PABU_ARCHIVE_RECOVERY_PROFILE=pabu-isolated-https-gerbil-newt-no-crowdsec-v1`
+with the existing scoped recovery verifier. Treat that as a different
+enrollment: seal a new backup under a new stage ID rather than reusing
+old backup history as evidence.
+
+Run the same isolated HTTPS rescue using the enrolled challenge and the
+original Gerbil, Newt and account evidence. Omit both CrowdSec flags for
+this profile. The runner rejects known CrowdSec archive state instead of
+quietly dropping it from the proof. Only the matching controller
+enrollment accepts the signed result. The no-CrowdSec result does not
+prove enforcement, browser login, public routing, or cutover readiness.

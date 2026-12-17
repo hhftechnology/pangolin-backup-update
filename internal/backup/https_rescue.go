@@ -31,15 +31,16 @@ var rescueServerSecret = regexp.MustCompile(`^[A-Za-z0-9_+/=-]{16,256}$`)
 var rescueHostnameLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 type HTTPSRescueProfile struct {
-	Origin        string
-	BaseDomain    string
-	LeafSHA256    string
-	ServerSecret  string
-	Roots         *x509.CertPool
-	Relay         *RescueRelay
-	FixtureMarker string
-	CrowdSec      bool
-	Enforcement   bool
+	Origin            string
+	BaseDomain        string
+	LeafSHA256        string
+	ServerSecret      string
+	Roots             *x509.CertPool
+	Relay             *RescueRelay
+	FixtureMarker     string
+	CrowdSec          bool
+	Enforcement       bool
+	RequireNoCrowdSec bool
 }
 
 // PrepareHTTPSRescue builds only an isolated rehearsal project. It never uses
@@ -72,6 +73,11 @@ func PrepareHTTPSRescue(ctx context.Context, source io.Reader, dest string, prof
 	manifest, err := PreparePangolinRescue(ctx, source, extracted, Limits{MaxBytes: 128 << 20, MaxFiles: 1000}, identity, digest)
 	if err != nil {
 		return err
+	}
+	if profile.RequireNoCrowdSec {
+		if err := validateNoCrowdSecArchive(profile, manifest); err != nil {
+			return err
+		}
 	}
 	cert, key, err := readRescuePair(extracted, manifest)
 	if err != nil {
@@ -351,4 +357,20 @@ func httpsRescueCompose(hostname, uid string, profile HTTPSRescueProfile) ([]byt
 		return nil, fmt.Errorf("encode generated rehearsal project: %w", err)
 	}
 	return append(data, '\n'), nil
+}
+
+// Only the explicitly enrolled transport profile uses this check. The
+// supported CrowdSec archive layout is never silently omitted from a receipt.
+func validateNoCrowdSecArchive(profile HTTPSRescueProfile, manifest Manifest) error {
+	if profile.CrowdSec || profile.Enforcement {
+		return errors.New("the no-CrowdSec rehearsal must not enable CrowdSec")
+	}
+	for _, entry := range manifest.Entries {
+		for _, part := range strings.Split(strings.ToLower(entry.Path), "/") {
+			if part == "crowdsec" || part == "crowdsec.db" {
+				return errors.New("CrowdSec state is present; use the enrolled CrowdSec recovery profile")
+			}
+		}
+	}
+	return nil
 }

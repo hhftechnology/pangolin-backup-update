@@ -2,7 +2,9 @@ package state
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,7 +50,7 @@ func (s *Store) IssueRecoveryChallenge(ctx context.Context, id, verifier string,
 	  digest = excluded.digest, issued = excluded.issued, expires = excluded.expires
 	 WHERE pending_recovery_challenge.expires <= ? OR pending_recovery_challenge.scope != excluded.scope
 	    OR pending_recovery_challenge.verifier != excluded.verifier
-	`, verifier, c.Nonce, c.IssuedAt, c.ExpiresAt, id, c.Scope, c.ArchiveSHA256, now.Unix())
+	`, pendingRecoveryVerifier(verifier, c), c.Nonce, c.IssuedAt, c.ExpiresAt, id, c.Scope, c.ArchiveSHA256, now.Unix())
 	return recoveryWriteResult(result, err)
 }
 
@@ -57,7 +59,7 @@ func (s *Store) IssueRecoveryChallenge(ctx context.Context, id, verifier string,
 func (s *Store) RecordRecoveryReceipt(ctx context.Context, id, verifier string, r rescueproof.Receipt, now time.Time) (resultErr error) {
 	c := r.Challenge
 	if !ValidStageID(id) || !archiveDigestPattern.MatchString(verifier) || !c.ValidAt(now) ||
-		r.Profile != rescueproof.Profile || r.CompletedAt < c.IssuedAt || r.CompletedAt > now.Unix() || len(r.Signature) != 128 {
+		r.Profile != c.RequiredProfile() || r.CompletedAt < c.IssuedAt || r.CompletedAt > now.Unix() || len(r.Signature) != 128 {
 		return ErrRecoveryChallengeChanged
 	}
 	data, err := json.Marshal(r)
@@ -79,7 +81,7 @@ func (s *Store) RecordRecoveryReceipt(ctx context.Context, id, verifier string, 
 	    AND EXISTS (SELECT 1 FROM stage_archive a WHERE a.stage_id = pending_recovery_challenge.stage_id
 	      AND a.status = 'sealed' AND a.retention_scope = pending_recovery_challenge.scope
 	      AND a.ciphertext_sha256 = pending_recovery_challenge.digest)
-	`, id, verifier, c.Nonce, c.Scope, c.ArchiveSHA256, c.IssuedAt, c.ExpiresAt)
+	`, id, pendingRecoveryVerifier(verifier, c), c.Nonce, c.Scope, c.ArchiveSHA256, c.IssuedAt, c.ExpiresAt)
 	if err := recoveryWriteResult(result, err); err != nil {
 		return err
 	}
@@ -93,6 +95,16 @@ func (s *Store) RecordRecoveryReceipt(ctx context.Context, id, verifier string, 
 		return fmt.Errorf("commit recovery receipt: %w", err)
 	}
 	return nil
+}
+
+// Keep legacy pending challenges usable while binding new pending rows to
+// the exact required profile without changing the stored verifier for receipts.
+func pendingRecoveryVerifier(verifier string, c rescueproof.Challenge) string {
+	if c.Profile == "" {
+		return verifier
+	}
+	sum := sha256.Sum256([]byte("pabu:pending-recovery-profile:v1\x00" + verifier + "\x00" + c.Profile))
+	return hex.EncodeToString(sum[:])
 }
 
 func recoveryWriteResult(result sql.Result, err error) error {

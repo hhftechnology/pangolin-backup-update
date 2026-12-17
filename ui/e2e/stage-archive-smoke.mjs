@@ -159,7 +159,7 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
           if (downloaded === undefined) await new Promise(resolve => setTimeout(resolve, 100))
         }
         assert.deepEqual(JSON.parse(downloaded), challenge)
-        receipt = { challenge, profile: 'pabu-isolated-https-gerbil-newt-crowdsec-v1', completedAt: challenge.issuedAt, signature: '' }
+        receipt = { challenge, profile: challenge.profile ?? 'pabu-isolated-https-gerbil-newt-crowdsec-v1', completedAt: challenge.issuedAt, signature: '' }
         const key = await readFile(process.env.PABU_TEST_RECEIPT_KEY)
         receipt.signature = sign(null, Buffer.from('pabu:isolated-rescue-receipt:v1\0' + JSON.stringify(receipt)), key).toString('hex')
         const file = join(temp, 'rehearsal-report.json')
@@ -182,6 +182,15 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
       await page.waitForFunction(() => document.body.innerText.includes('Isolated rehearsal verified on') &&
         document.body.innerText.includes('not a current vault or cutover check'))
       assert.ok((await (await client('GET')).json()).history.find(entry => entry.stageId === config.stageId).recoveryVerifiedAt)
+      if (process.env.PABU_TEST_TRANSPORT_ONLY === '1') {
+        assert.equal(receipt.profile, 'pabu-isolated-https-gerbil-newt-no-crowdsec-v1')
+        await page.waitForFunction(() => document.body.innerText.includes('Verified profile: HTTPS, Gerbil and Newt, without CrowdSec'))
+        if (process.env.PABU_TEST_TRANSPORT_CAPTURE) {
+          await page.evaluate(() => [...document.querySelectorAll('li')].find(el =>
+            el.textContent?.includes('Verified profile: HTTPS, Gerbil and Newt, without CrowdSec'))?.scrollIntoView({ block: 'center' }))
+          await page.screenshot({ path: process.env.PABU_TEST_TRANSPORT_CAPTURE, type: 'webp', quality: 90 })
+        }
+      }
       console.log('PASS: the live controller made a stored receipt visible, separately from cutover readiness')
     }
     if (process.env.PABU_TEST_RETENTION_REVIEW === '1') {

@@ -13,6 +13,15 @@ import (
 )
 
 func TestRecoveryReceiptSurvivesRestartWithoutReplay(t *testing.T) {
+	for _, profile := range []string{"", rescueproof.ProfileWithoutCrowdSec} {
+		t.Run(rescueproof.Challenge{Profile: profile}.RequiredProfile(), func(t *testing.T) {
+			checkReceiptRestart(t, profile)
+		})
+	}
+}
+
+func checkReceiptRestart(t *testing.T, profile string) {
+	t.Helper()
 	ctx := t.Context()
 	dbPath := filepath.Join(privateTempDir(t), "state.sqlite")
 	s, err := Open(dbPath)
@@ -27,7 +36,7 @@ func TestRecoveryReceiptSurvivesRestartWithoutReplay(t *testing.T) {
 	now := time.Unix(1900000000, 0)
 	c := rescueproof.Challenge{
 		Nonce: strings.Repeat("a", 64), Scope: strings.Repeat("b", 64), ArchiveSHA256: strings.Repeat("c", 64),
-		IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Minute).Unix(),
+		IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Minute).Unix(), Profile: profile,
 	}
 	const id = "accepted"
 	verifier, replacement := strings.Repeat("d", 64), strings.Repeat("e", 64)
@@ -60,6 +69,19 @@ func TestRecoveryReceiptSurvivesRestartWithoutReplay(t *testing.T) {
 		s = opened
 	}
 	reopen()
+	other := c
+	if profile == "" {
+		other.Profile = rescueproof.ProfileWithoutCrowdSec
+	} else {
+		other.Profile = ""
+	}
+	foreign, err := rescueproof.Sign(other, key, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordRecoveryReceipt(ctx, id, verifier, foreign, now); !errors.Is(err, ErrRecoveryChallengeChanged) {
+		t.Fatalf("cross-profile signed evidence consumed the pending challenge: %v", err)
+	}
 	if err := s.RecordRecoveryReceipt(ctx, id, replacement, r, now); !errors.Is(err, ErrRecoveryChallengeChanged) {
 		t.Fatalf("replacement verifier used the old challenge: %v", err)
 	}

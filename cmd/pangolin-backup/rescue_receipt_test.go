@@ -103,3 +103,37 @@ func TestReadRescueReceiptInputs(t *testing.T) {
 		t.Fatal("accepted a key visible to other users")
 	}
 }
+
+func TestNoCrowdSecReceiptIsBoundToExplicitProfile(t *testing.T) {
+	now := time.Now()
+	c := rescueproof.Challenge{
+		Nonce: strings.Repeat("a", 64), Scope: strings.Repeat("b", 64), ArchiveSHA256: strings.Repeat("c", 64),
+		IssuedAt: now.Add(-time.Minute).Unix(), ExpiresAt: now.Add(time.Minute).Unix(), Profile: rescueproof.ProfileWithoutCrowdSec,
+	}
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := rescueboot.HTTPSReport{ArchiveSHA256: c.ArchiveSHA256, SetupComplete: true, AccountPresent: true,
+		RelayVerified: true, TunnelVerified: true, NoCrowdSecState: true}
+	signed, err := signedRescueReceipt(report, c, key, now)
+	if err != nil || signed.Profile != rescueproof.ProfileWithoutCrowdSec || !rescueproof.Verify(signed, c, pub, now) {
+		t.Fatalf("exact enrolled no-CrowdSec receipt failed: %v", err)
+	}
+	forceFull := c
+	forceFull.Profile = ""
+	if rescueproof.Verify(signed, forceFull, pub, now) {
+		t.Fatal("transport-only proof validated as a full protection proof")
+	}
+	if _, err := signedRescueReceipt(report, forceFull, key, now); err == nil {
+		t.Fatal("signed a full CrowdSec profile with no guard evidence")
+	}
+	report.NoCrowdSecState = false
+	if _, err := signedRescueReceipt(report, c, key, now); err == nil {
+		t.Fatal("signed receipt without the verified archive layout")
+	}
+	report.NoCrowdSecState, report.HTTPGuardVerified = true, true
+	if _, err := signedRescueReceipt(report, c, key, now); err == nil {
+		t.Fatal("signed a contradictory no-CrowdSec proof")
+	}
+}

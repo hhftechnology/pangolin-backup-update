@@ -35,7 +35,7 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 	var allowDocker bool
 	var challengeFile, signingFile string
 	if boot {
-		f.StringVar(&challengeFile, "receipt-challenge-file", "", "optional expiring challenge for the full isolated profile")
+		f.StringVar(&challengeFile, "receipt-challenge-file", "", "optional expiring challenge for the enrolled isolated profile")
 		f.StringVar(&signingFile, "receipt-signing-key-file", "", "private PKCS#8 PEM Ed25519 verifier key")
 		f.BoolVar(&allowDocker, "isolated-local-docker", false, "permit boot on a disposable local Docker host")
 		f.StringVar(&account, "account-sha256", "", "independently recorded preexisting account ID SHA-256")
@@ -65,13 +65,24 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 	var challenge rescueproof.Challenge
 	var signingKey ed25519.PrivateKey
 	if challengeFile != "" || signingFile != "" {
-		if challengeFile == "" || signingFile == "" || profile.Relay == nil || newtFile == "" || crowdSecFile == "" || bouncerFile == "" {
-			return errors.New("receipt signing requires the challenge, signing key and full isolated recovery profile")
+		if challengeFile == "" || signingFile == "" || profile.Relay == nil || newtFile == "" {
+			return errors.New("receipt signing requires the challenge, signing key, original relay and isolated Newt fixture")
 		}
 		var err error
 		challenge, signingKey, err = readRescueReceiptInputs(challengeFile, signingFile, *digest, time.Now())
 		if err != nil {
 			return err
+		}
+		switch challenge.RequiredProfile() {
+		case rescueproof.Profile:
+			if crowdSecFile == "" || bouncerFile == "" {
+				return errors.New("the enrolled recovery profile requires CrowdSec and its pinned bouncer")
+			}
+		case rescueproof.ProfileWithoutCrowdSec:
+			if crowdSecFile != "" || bouncerFile != "" {
+				return errors.New("the enrolled no-CrowdSec profile does not accept CrowdSec inputs")
+			}
+			profile.RequireNoCrowdSec = true
 		}
 	}
 	secret, err := readBounded(*secretFile, true, 257)

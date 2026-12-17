@@ -11,6 +11,7 @@ import (
 )
 
 const Profile = "pabu-isolated-https-gerbil-newt-crowdsec-v1"
+const ProfileWithoutCrowdSec = "pabu-isolated-https-gerbil-newt-no-crowdsec-v1"
 
 type Challenge struct {
 	Nonce         string `json:"nonce"`
@@ -18,6 +19,7 @@ type Challenge struct {
 	ArchiveSHA256 string `json:"archiveSha256"`
 	IssuedAt      int64  `json:"issuedAt"`
 	ExpiresAt     int64  `json:"expiresAt"`
+	Profile       string `json:"profile,omitempty"`
 }
 
 type Receipt struct {
@@ -27,9 +29,16 @@ type Receipt struct {
 	Signature   string    `json:"signature"`
 }
 
+func (c Challenge) RequiredProfile() string {
+	if c.Profile == "" {
+		return Profile
+	}
+	return c.Profile
+}
+
 func (c Challenge) ValidAt(now time.Time) bool {
 	t := now.Unix()
-	return isHex(c.Nonce, 32) && isHex(c.Scope, 32) && isHex(c.ArchiveSHA256, 32) &&
+	return (c.Profile == "" || c.Profile == ProfileWithoutCrowdSec) && isHex(c.Nonce, 32) && isHex(c.Scope, 32) && isHex(c.ArchiveSHA256, 32) &&
 		c.IssuedAt > 0 && c.IssuedAt <= t && t < c.ExpiresAt && c.ExpiresAt-c.IssuedAt <= 20*60
 }
 
@@ -37,7 +46,7 @@ func Sign(c Challenge, key ed25519.PrivateKey, completedAt time.Time) (Receipt, 
 	if !c.ValidAt(completedAt) || len(key) != ed25519.PrivateKeySize {
 		return Receipt{}, errors.New("invalid recovery challenge or signing key")
 	}
-	r := Receipt{Challenge: c, Profile: Profile, CompletedAt: completedAt.Unix()}
+	r := Receipt{Challenge: c, Profile: c.RequiredProfile(), CompletedAt: completedAt.Unix()}
 	data, err := r.message()
 	if err != nil {
 		return Receipt{}, err
@@ -49,7 +58,7 @@ func Sign(c Challenge, key ed25519.PrivateKey, completedAt time.Time) (Receipt, 
 // Verify checks an independently issued exact challenge and a provisioned
 // trusted verifier. The caller must also consume the nonce transactionally.
 func Verify(r Receipt, want Challenge, key ed25519.PublicKey, now time.Time) bool {
-	if !want.ValidAt(now) || r.Challenge != want || r.Profile != Profile ||
+	if !want.ValidAt(now) || r.Challenge != want || r.Profile != want.RequiredProfile() ||
 		r.CompletedAt < want.IssuedAt || r.CompletedAt > now.Unix() ||
 		len(key) != ed25519.PublicKeySize || !isHex(r.Signature, ed25519.SignatureSize) {
 		return false

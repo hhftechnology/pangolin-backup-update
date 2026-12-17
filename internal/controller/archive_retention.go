@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hhftechnology/pangolin-backup-update/internal/rescueproof"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
@@ -16,6 +17,7 @@ type archiveHistoryEntry struct {
 	Retention                 string     `json:"retention,omitempty"`
 	RecoveryVerifiedAt        *time.Time `json:"recoveryVerifiedAt,omitempty"`
 	RecoveryEvidenceAvailable bool       `json:"recoveryEvidenceAvailable,omitempty"`
+	RecoveryProfile           string     `json:"recoveryProfile,omitempty"`
 	Quarantined               bool       `json:"quarantined,omitempty"`
 	EncryptedExportAvailable  bool       `json:"encryptedExportAvailable,omitempty"`
 }
@@ -24,6 +26,9 @@ type archiveHistoryEntry struct {
 // An administrator must enroll a new ID when the deployment is replaced,
 // even if it reuses the same paths.
 func retentionScope(opts StageArchiveOptions) (string, int, error) {
+	if opts.RecoveryProfile != "" && (opts.RecoveryProfile != rescueproof.ProfileWithoutCrowdSec || opts.RecoveryVerifier == "" || opts.RetentionScopeID == "") {
+		return "", 0, errors.New("the recovery profile must be the explicit no-CrowdSec profile with a scoped verifier, or left unset")
+	}
 	if opts.RetentionScopeID == "" && opts.RetentionKeep == "" {
 		return "", 0, nil
 	}
@@ -38,9 +43,13 @@ func retentionScope(opts StageArchiveOptions) (string, int, error) {
 		}
 		keep = n
 	}
-	scope := sha256.Sum256([]byte(strings.Join([]string{
-		"pabu-retention-v1", opts.RetentionScopeID, opts.SQLiteSourceDirectory, opts.StackStageDirectory, opts.VaultDirectory, strings.TrimSpace(opts.Recipient),
-	}, "\x00")))
+	fields := []string{"pabu-retention-v1", opts.RetentionScopeID, opts.SQLiteSourceDirectory, opts.StackStageDirectory,
+		opts.VaultDirectory, strings.TrimSpace(opts.Recipient)}
+	if opts.RecoveryProfile != "" {
+		fields[0] = "pabu-retention-profile-v1"
+		fields = append(fields, opts.RecoveryProfile)
+	}
+	scope := sha256.Sum256([]byte(strings.Join(fields, "\x00")))
 	return hex.EncodeToString(scope[:]), keep, nil
 }
 

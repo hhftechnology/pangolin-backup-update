@@ -145,3 +145,15 @@ func statError(path string) error {
 	_, err := os.Lstat(path)
 	return err
 }
+
+func TestNoCrowdSecArchiveRejectsKnownProtectionState(t *testing.T) {
+	profile := HTTPSRescueProfile{RequireNoCrowdSec: true}
+	if err := validateNoCrowdSecArchive(profile, Manifest{Entries: []Entry{{Path: "config/db/db.sqlite"}}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, artifact := range []string{"crowdsec/data/crowdsec.db", "config/CrowdSec/etc/config.yaml", "security/crowdsec.db"} {
+		if err := validateNoCrowdSecArchive(profile, Manifest{Entries: []Entry{{Path: artifact}}}); err == nil {
+			t.Errorf("known protection state ignored: %s", artifact)
+		}
+	}
+}

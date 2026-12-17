@@ -22,6 +22,7 @@ type StageArchiveOptions struct {
 	RetentionScopeID, RetentionKeep               string
 	RecoveryVerifier, RetentionQuarantine         string
 	AllowEncryptedExport                          string
+	RecoveryProfile                               string
 }
 
 type stageArchiveStore interface {

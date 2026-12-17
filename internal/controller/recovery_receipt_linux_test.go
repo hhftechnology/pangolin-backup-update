@@ -18,6 +18,15 @@ import (
 )
 
 func TestRecoveryReceiptRequiresCurrentChallengeAndMatchingVaultCopy(t *testing.T) {
+	for _, profile := range []string{"", rescueproof.ProfileWithoutCrowdSec} {
+		t.Run(rescueproof.Challenge{Profile: profile}.RequiredProfile(), func(t *testing.T) {
+			checkRecoveryEnrollment(t, profile)
+		})
+	}
+}
+
+func checkRecoveryEnrollment(t *testing.T, profile string) {
+	t.Helper()
 	pub, signer, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +38,7 @@ func TestRecoveryReceiptRequiresCurrentChallengeAndMatchingVaultCopy(t *testing.
 	opts := StageArchiveOptions{
 		ID: "receipt-source", Recipient: ageKey.Recipient().String(),
 		StageDirectory: t.TempDir(), VaultDirectory: t.TempDir(), StackStageDirectory: t.TempDir(),
-		SQLiteSourceDirectory: t.TempDir(), RetentionScopeID: "source", RecoveryVerifier: hex.EncodeToString(pub),
+		SQLiteSourceDirectory: t.TempDir(), RetentionScopeID: "source", RecoveryVerifier: hex.EncodeToString(pub), RecoveryProfile: profile,
 	}
 	for _, d := range []string{opts.StageDirectory, opts.VaultDirectory, opts.SQLiteSourceDirectory, opts.StackStageDirectory} {
 		if err := os.Chmod(d, 0700); err != nil {
@@ -64,6 +73,20 @@ func TestRecoveryReceiptRequiresCurrentChallengeAndMatchingVaultCopy(t *testing.
 	assertStatus(t, inventoryRequest(t, h, http.MethodPost, route+"recovery-challenge", selected, inventoryOrigin, false), http.StatusUnauthorized)
 	assertStatus(t, inventoryRequest(t, h, http.MethodPost, route+"recovery-challenge", selected, "https://other.example.test", true), http.StatusForbidden)
 	challenge := assertDecoded[rescueproof.Challenge](t, request(route+"recovery-challenge", selected), http.StatusCreated)
+	if challenge.Profile != profile {
+		t.Fatal("controller did not bind the enrolled profile")
+	}
+	different := challenge
+	if profile == "" {
+		different.Profile = rescueproof.ProfileWithoutCrowdSec
+	} else {
+		different.Profile = ""
+	}
+	otherProfile, err := rescueproof.Sign(different, signer, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, request(route+"recovery-receipt", otherProfile), http.StatusConflict)
 	assertStatus(t, request(route+"recovery-challenge", selected), http.StatusConflict)
 	assertStatus(t, request("/staged-archives/unscoped/recovery-challenge", selected), http.StatusConflict)
 	minted := challenge
@@ -93,7 +116,7 @@ func TestRecoveryReceiptRequiresCurrentChallengeAndMatchingVaultCopy(t *testing.
 	history := assertDecoded[stageArchiveResponse](t, historyResponse, http.StatusOK)
 	for _, entry := range history.History {
 		if entry.ID == opts.ID {
-			if entry.RecoveryVerifiedAt == nil || entry.RecoveryVerifiedAt.Unix() != receipt.CompletedAt {
+			if entry.RecoveryVerifiedAt == nil || entry.RecoveryVerifiedAt.Unix() != receipt.CompletedAt || entry.RecoveryProfile != receipt.Profile {
 				t.Fatal("accepted rehearsal unavailable in backup history")
 			}
 		} else if entry.RecoveryVerifiedAt != nil {

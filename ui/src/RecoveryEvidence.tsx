@@ -3,12 +3,14 @@ import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Input } from './yads/components/Input/Input'
 import { Text } from './yads/components/Text'
-import { fetchStageArchive, type ArchiveHistoryEntry, type StageArchive } from './stage-archive-api'
+import { crowdSecRecoveryProfile, fetchStageArchive, transportRecoveryProfile, type RecoveryProfile, type ArchiveHistoryEntry, type StageArchive } from './stage-archive-api'
 
-type Challenge = { nonce: string; scope: string; archiveSha256: string; issuedAt: number; expiresAt: number }
+type Challenge = { nonce: string; scope: string; archiveSha256: string; issuedAt: number; expiresAt: number; profile?: typeof transportRecoveryProfile }
 
 const digestPattern = /^[0-9a-f]{64}$/
-const profile = 'pabu-isolated-https-gerbil-newt-crowdsec-v1'
+export function recoveryProfileLabel(profile?: RecoveryProfile) {
+  return profile === transportRecoveryProfile ? 'HTTPS, Gerbil and Newt, without CrowdSec' : 'HTTPS, Gerbil, Newt and CrowdSec'
+}
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -18,9 +20,10 @@ function seconds(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 
-function challenge(value: unknown, digest: string): value is Challenge {
+function challenge(value: unknown, digest: string, profile: RecoveryProfile): value is Challenge {
   return object(value) && typeof value.nonce === 'string' && digestPattern.test(value.nonce) &&
     typeof value.scope === 'string' && digestPattern.test(value.scope) && value.archiveSha256 === digest &&
+    (profile === transportRecoveryProfile ? value.profile === transportRecoveryProfile : value.profile === undefined) &&
     seconds(value.issuedAt) && seconds(value.expiresAt) && value.expiresAt > value.issuedAt &&
     value.expiresAt - value.issuedAt <= 1200
 }
@@ -56,6 +59,7 @@ export function RecoveryEvidence({ entry, disabled, onVerified }: {
   const [problem, setProblem] = useState('')
   const [notice, setNotice] = useState('')
   const inputId = `recovery-receipt-${entry.stageId}`
+  const profile = entry.recoveryProfile ?? crowdSecRecoveryProfile
 
   async function issue() {
     const digest = entry.ciphertextSHA256
@@ -70,7 +74,7 @@ export function RecoveryEvidence({ entry, disabled, onVerified }: {
     setBusy(true)
     try {
       const result = await writeEvidence(entry, 'recovery-challenge', { ciphertextSHA256: digest })
-      if (!challenge(result, digest)) throw new Error('The controller returned an invalid recovery challenge.')
+      if (!challenge(result, digest, profile)) throw new Error('The controller returned an invalid recovery challenge.')
       setIssued(result)
       downloadChallenge(entry.stageId, result)
       setNotice('Challenge downloaded.')
@@ -92,7 +96,7 @@ export function RecoveryEvidence({ entry, disabled, onVerified }: {
       let raw: unknown
       try { raw = JSON.parse(await file.text()) } catch { throw new Error('Choose a valid JSON rehearsal receipt.') }
       const receipt = object(raw) && Object.hasOwn(raw, 'receipt') ? raw.receipt : raw
-      if (!object(receipt) || receipt.profile !== profile || !challenge(receipt.challenge, digest) ||
+      if (!object(receipt) || receipt.profile !== profile || !challenge(receipt.challenge, digest, profile) ||
         !seconds(receipt.completedAt) || typeof receipt.signature !== 'string' || !/^[0-9a-f]{128}$/.test(receipt.signature)) {
         throw new Error('This file is not a rehearsal receipt for the selected backup.')
       }
@@ -112,6 +116,7 @@ export function RecoveryEvidence({ entry, disabled, onVerified }: {
 
   return <details className="flex min-w-0 flex-col gap-2">
     <summary className="cursor-pointer">Recovery evidence</summary>
+    <Text color="subtle">Required checks: {recoveryProfileLabel(profile)}.</Text>
     <Text color="subtle">Download the one-time challenge, run the isolated rehearsal on your recovery machine, then upload its signed JSON report. Do not upload keys or backup files.</Text>
     <Button type="button" appearance="secondary" onClick={() => { void issue() }} disabled={disabled || busy}
       aria-label={`Download recovery challenge for ${entry.stageId}.age`}>Download challenge</Button>
