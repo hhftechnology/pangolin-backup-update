@@ -137,6 +137,11 @@ func (e *stagedArchiveEndpoints) loadRecoveryEvidence(ctx context.Context, entri
 	if e.verifier == nil {
 		return nil
 	}
+	for i := range entries {
+		item := &entries[i]
+		item.RecoveryEvidenceAvailable = item.RetentionScope == e.scope && item.Status == "sealed" &&
+			item.CiphertextSHA256 != ""
+	}
 	id, receipt, err := e.verifier.db.LatestRecoveryReceipt(ctx, e.scope, e.verifier.fingerprint)
 	if err != nil || id == "" {
 		return err

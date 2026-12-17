@@ -1,0 +1,128 @@
+import { useState } from 'react'
+import { Banner } from './yads/components/Banner'
+import { Button } from './yads/components/Button'
+import { Input } from './yads/components/Input/Input'
+import { Text } from './yads/components/Text'
+import { fetchStageArchive, type ArchiveHistoryEntry, type StageArchive } from './stage-archive-api'
+
+type Challenge = { nonce: string; scope: string; archiveSha256: string; issuedAt: number; expiresAt: number }
+
+const digestPattern = /^[0-9a-f]{64}$/
+const profile = 'pabu-isolated-https-gerbil-newt-crowdsec-v1'
+
+function object(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function seconds(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function challenge(value: unknown, digest: string): value is Challenge {
+  return object(value) && typeof value.nonce === 'string' && digestPattern.test(value.nonce) &&
+    typeof value.scope === 'string' && digestPattern.test(value.scope) && value.archiveSha256 === digest &&
+    seconds(value.issuedAt) && seconds(value.expiresAt) && value.expiresAt > value.issuedAt &&
+    value.expiresAt - value.issuedAt <= 1200
+}
+
+async function writeEvidence(entry: ArchiveHistoryEntry, action: 'recovery-challenge' | 'recovery-receipt', body: unknown) {
+  const response = await fetch(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/${action}`, {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
+  })
+  const json: unknown = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(object(json) && typeof json.error === 'string' && json.error.length <= 240 ?
+    json.error : 'The controller did not confirm the request.')
+  return json
+}
+
+function downloadChallenge(id: string, value: Challenge) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${id}-recovery-challenge.json`
+  a.click()
+  // Keep the URL briefly so the browser can begin the download.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export function RecoveryEvidence({ entry, disabled, onVerified }: {
+  entry: ArchiveHistoryEntry; disabled: boolean; onVerified: (next: StageArchive) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [issued, setIssued] = useState<Challenge>()
+  const [file, setFile] = useState<File>()
+  const [problem, setProblem] = useState('')
+  const [notice, setNotice] = useState('')
+  const inputId = `recovery-receipt-${entry.stageId}`
+
+  async function issue() {
+    const digest = entry.ciphertextSHA256
+    if (!digest || busy || disabled) return
+    setProblem('')
+    setNotice('')
+    if (issued?.archiveSha256 === digest && issued.expiresAt > Date.now() / 1000) {
+      downloadChallenge(entry.stageId, issued)
+      setNotice('Challenge downloaded.')
+      return
+    }
+    setBusy(true)
+    try {
+      const result = await writeEvidence(entry, 'recovery-challenge', { ciphertextSHA256: digest })
+      if (!challenge(result, digest)) throw new Error('The controller returned an invalid recovery challenge.')
+      setIssued(result)
+      downloadChallenge(entry.stageId, result)
+      setNotice('Challenge downloaded.')
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : 'Could not download a recovery challenge.')
+    } finally { setBusy(false) }
+  }
+
+  async function submit(event: React.SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const digest = entry.ciphertextSHA256
+    if (!file || busy || disabled || !digest) return
+    const form = event.currentTarget
+    setProblem('')
+    setNotice('')
+    setBusy(true)
+    try {
+      if (file.size === 0 || file.size > 8192) throw new Error('Choose a JSON rehearsal receipt no larger than 8 KiB.')
+      let raw: unknown
+      try { raw = JSON.parse(await file.text()) } catch { throw new Error('Choose a valid JSON rehearsal receipt.') }
+      const receipt = object(raw) && Object.hasOwn(raw, 'receipt') ? raw.receipt : raw
+      if (!object(receipt) || receipt.profile !== profile || !challenge(receipt.challenge, digest) ||
+        !seconds(receipt.completedAt) || typeof receipt.signature !== 'string' || !/^[0-9a-f]{128}$/.test(receipt.signature)) {
+        throw new Error('This file is not a rehearsal receipt for the selected backup.')
+      }
+      const result = await writeEvidence(entry, 'recovery-receipt', receipt)
+      if (!object(result) || result.profile !== profile || result.completedAt !== receipt.completedAt) {
+        throw new Error('The controller did not confirm the receipt. Refresh before retrying.')
+      }
+      form.reset()
+      setFile(undefined)
+      setIssued(undefined)
+      setNotice('Isolated rehearsal receipt recorded. This does not approve cutover.')
+      try { onVerified(await fetchStageArchive('GET')) } catch { setNotice('Receipt recorded. Refresh to see the rehearsal date.') }
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : 'Could not record the rehearsal receipt.')
+    } finally { setBusy(false) }
+  }
+
+  return <details className="flex min-w-0 flex-col gap-2">
+    <summary className="cursor-pointer">Recovery evidence</summary>
+    <Text color="subtle">Download the one-time challenge, run the isolated rehearsal on your recovery machine, then upload its signed JSON report. Do not upload keys or backup files.</Text>
+    <Button type="button" appearance="secondary" onClick={() => { void issue() }} disabled={disabled || busy}
+      aria-label={`Download recovery challenge for ${entry.stageId}.age`}>Download challenge</Button>
+    {issued && <Text color="subtle">Expires at <time dateTime={new Date(issued.expiresAt * 1000).toISOString()}>{new Date(issued.expiresAt * 1000).toLocaleTimeString()}</time>.</Text>}
+    <form onSubmit={event => { void submit(event) }} className="flex min-w-0 flex-col items-start gap-2">
+      <label htmlFor={inputId}>Signed rehearsal report</label>
+      <Input id={inputId} type="file" accept=".json,application/json" disabled={disabled || busy}
+        onChange={event => setFile(event.currentTarget.files?.[0])} />
+      <Button type="submit" appearance="secondary" disabled={disabled || busy || !file}>Record rehearsal receipt</Button>
+    </form>
+    {problem && <Banner type="danger" title={problem} />}
+    {notice && <Text role="status">{notice}</Text>}
+  </details>
+}

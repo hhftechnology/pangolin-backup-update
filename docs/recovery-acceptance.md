@@ -191,7 +191,8 @@ scoped stack backup and durable state. It is disabled by default.
    then consumes the exact challenge and records the latest accepted receipt
    in the same transaction. Re-submission is rejected.
 
-Backup history shows the latest accepted rehearsal date for the exact
-backup and current verifier enrollment. Issuing a challenge and submitting
-evidence are still authenticated API operations. The date is historical, not
+In Backups, expand **Recovery evidence** on a sealed backup in the enrolled
+scope to download its challenge and submit the signed JSON report. The file
+picker also accepts the receipt object on its own. Backup history shows the
+latest accepted date for the exact backup and current verifier enrollment. The date is historical, not
 a current storage check or authorization for cutover, update, or deletion.

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { RecoveryEvidence } from './RecoveryEvidence'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
@@ -30,7 +31,7 @@ const retentionLabels: Record<RetentionHold, string> = {
   'needs-recovery-proof': 'Kept: verified recovery required',
 }
 
-function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checking, retentionKeep }: {
+function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checking, retentionKeep, onEvidence }: {
   entries: ArchiveHistoryEntry[]
   disabled: boolean
   onToggle: (entry: ArchiveHistoryEntry) => void
@@ -38,6 +39,7 @@ function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checkin
   checked?: { id: string; status: StoredCopyStatus }
   checking?: string
   retentionKeep?: number
+  onEvidence: (next: StageArchive) => void
 }) {
   return <section aria-labelledby="backup-history">
     <Card padding={4} className="gap-3 sm:p-6">
@@ -54,6 +56,7 @@ function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checkin
             {entry.recoveryVerifiedAt && <Text color="subtle">Isolated rehearsal verified on{' '}
               <time dateTime={entry.recoveryVerifiedAt}>{dateTime.format(new Date(entry.recoveryVerifiedAt))}</time>.
               This is not a current vault or cutover check.</Text>}
+            {entry.recoveryEvidenceAvailable && <RecoveryEvidence entry={entry} disabled={disabled} onVerified={onEvidence} />}
             {entry.ciphertextSHA256 && <details>
               <summary className="cursor-pointer">Archive identity</summary>
               <ArchiveDigest digest={entry.ciphertextSHA256} />
@@ -221,7 +224,7 @@ export function StagedBackup() {
       </>}
     </Card>
     {value && <ArchiveHistory entries={value.history} disabled={busy || protecting || Boolean(checking) || problem !== ''}
-      onToggle={entry => { void toggleProtection(entry) }} checked={checked} checking={checking} retentionKeep={value.retentionKeep}
+      onToggle={entry => { void toggleProtection(entry) }} checked={checked} checking={checking} retentionKeep={value.retentionKeep} onEvidence={setValue}
       onCheck={value.enabled ? entry => { void checkCopy(entry) } : undefined} />}
   </div>
 }

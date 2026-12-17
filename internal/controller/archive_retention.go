@@ -13,8 +13,9 @@ import (
 
 type archiveHistoryEntry struct {
 	state.StageArchiveEntry
-	Retention          string     `json:"retention,omitempty"`
-	RecoveryVerifiedAt *time.Time `json:"recoveryVerifiedAt,omitempty"`
+	Retention                 string     `json:"retention,omitempty"`
+	RecoveryVerifiedAt        *time.Time `json:"recoveryVerifiedAt,omitempty"`
+	RecoveryEvidenceAvailable bool       `json:"recoveryEvidenceAvailable,omitempty"`
 }
 
 // retentionScope never discloses the source or vault paths to the browser.
