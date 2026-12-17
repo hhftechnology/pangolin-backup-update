@@ -180,9 +180,20 @@ test('400 px mobile sheet, selection dismissal, and no horizontal overflow', () 
   const trigger = '[data-mobile-nav] button[aria-haspopup="dialog"]'
   await page.waitForSelector(trigger, { visible: true })
   await page.click(trigger)
-  await page.waitForSelector('[role="dialog"] a[href="#guide"]', { visible: true })
+  const guide = '[role="dialog"] a[href="#guide"]'
+  await page.waitForSelector(guide, { visible: true })
+  // Base UI exposes the sheet before its opening transition has brought the
+  // row into the viewport. Wait for the actual hit target even without capture.
+  await page.waitForFunction(selector => {
+    const link = document.querySelector(selector)
+    if (!link || link.closest('[data-starting-style]')) return false
+    const rect = link.getBoundingClientRect()
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    const drawer = link.closest('[role="dialog"]')
+    return link.contains(hit) && drawer?.getAnimations().every(animation => animation.playState !== 'running')
+  }, {}, guide)
   await capture(page, 'mobile-menu')
-  await page.click('[role="dialog"] a[href="#guide"]')
+  await page.click(guide)
   await page.waitForSelector('[role="dialog"]', { hidden: true })
   await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Do’s & Don’ts')
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth), true)
