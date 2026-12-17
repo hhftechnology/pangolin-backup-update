@@ -195,7 +195,7 @@ func (s *BackupSchedule) capture(ctx context.Context, id string, now time.Time) 
 	default:
 		return false, nil // manual capture is active; retry within the grace window
 	}
-	if err := s.db.ReserveStageArchive(ctx, id, now); err != nil {
+	if err := s.db.ReserveScopedStageArchive(ctx, id, now, s.archive.scope); err != nil {
 		if errors.Is(err, state.ErrStageArchiveExists) {
 			return true, nil
 		}

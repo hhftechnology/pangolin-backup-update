@@ -19,6 +19,7 @@ const maxStagedArchiveBytes = 64 << 20
 type StageArchiveOptions struct {
 	ID, StageDirectory, VaultDirectory, Recipient string
 	SQLiteSourceDirectory, StackStageDirectory    string
+	RetentionScopeID, RetentionKeep               string
 }
 
 type stageArchiveStore interface {
@@ -26,6 +27,7 @@ type stageArchiveStore interface {
 	StageArchiveHistory(context.Context) ([]state.StageArchiveEntry, error)
 	SetStageArchiveProtection(context.Context, string, string, bool) error
 	ReserveStageArchive(context.Context, string, time.Time) error
+	ReserveScopedStageArchive(context.Context, string, time.Time, string) error
 	FinishStageArchive(context.Context, string, string, time.Time) error
 }
 
@@ -34,15 +36,18 @@ type stagedArchiveEndpoints struct {
 	settings *settingsEndpoints
 	db       stageArchiveStore
 	slot     chan struct{}
+	scope    string
+	keep     int
 }
 
 type stageArchiveResponse struct {
-	Enabled     bool                      `json:"enabled"`
-	StageID     string                    `json:"stageId,omitempty"`
-	Source      string                    `json:"source,omitempty"`
-	ArchiveName string                    `json:"archiveName,omitempty"`
-	Attempt     *state.StageArchive       `json:"attempt"`
-	History     []state.StageArchiveEntry `json:"history"`
+	Enabled       bool                  `json:"enabled"`
+	StageID       string                `json:"stageId,omitempty"`
+	Source        string                `json:"source,omitempty"`
+	ArchiveName   string                `json:"archiveName,omitempty"`
+	Attempt       *state.StageArchive   `json:"attempt"`
+	History       []archiveHistoryEntry `json:"history"`
+	RetentionKeep int                   `json:"retentionKeep,omitempty"`
 }
 
 func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts StageArchiveOptions) (*stagedArchiveEndpoints, error) {
@@ -58,7 +63,11 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 	if archiveDB == nil {
 		return nil, errors.New("staged archive requires durable controller state")
 	}
-	e.config = opts
+	scope, keep, err := retentionScope(opts)
+	if err != nil {
+		return nil, err
+	}
+	e.config, e.scope, e.keep = opts, scope, keep
 	return e, nil
 }
 
@@ -116,14 +125,14 @@ func (e *stagedArchiveEndpoints) status(w http.ResponseWriter, r *http.Request) 
 }
 
 func (e *stagedArchiveEndpoints) respond(w http.ResponseWriter, ctx context.Context) {
-	status := stageArchiveResponse{History: []state.StageArchiveEntry{}}
+	status := stageArchiveResponse{History: []archiveHistoryEntry{}, RetentionKeep: e.keep}
 	if e.db != nil {
 		history, err := e.db.StageArchiveHistory(ctx)
 		if err != nil {
 			problem(w, http.StatusServiceUnavailable, "Could not read archive history")
 			return
 		}
-		status.History = history
+		status.History = previewRetention(history, e.scope, e.keep)
 	}
 	if e.config.ID != "" {
 		attempt, err := e.db.StageArchive(ctx, e.config.ID)
@@ -167,7 +176,7 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 		problem(w, http.StatusConflict, "Another archive is being captured")
 		return
 	}
-	if err := e.db.ReserveStageArchive(r.Context(), e.config.ID, time.Now()); err != nil {
+	if err := e.db.ReserveScopedStageArchive(r.Context(), e.config.ID, time.Now(), e.scope); err != nil {
 		if errors.Is(err, state.ErrStageArchiveExists) {
 			problem(w, http.StatusConflict, "This stage already has an attempt. Check its recorded result and the vault before trying another stage")
 			return

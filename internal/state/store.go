@@ -20,7 +20,7 @@ import (
 
 const (
 	maxHistory    = 500
-	schemaVersion = 8
+	schemaVersion = 9
 	applicationID = 0x50414255 // PABU
 	openTimeout   = 5 * time.Second
 )
@@ -257,6 +257,17 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		}
 		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 8"); err != nil {
 			return fmt.Errorf("mark automatic update schema: %w", err)
+		}
+		version = 8
+	}
+	if version == 8 {
+		if _, err := tx.ExecContext(ctx, `
+			ALTER TABLE stage_archive ADD COLUMN retention_scope TEXT CHECK(
+			  retention_scope IS NULL OR (length(retention_scope) = 64 AND retention_scope NOT GLOB '*[^0-9a-f]*')
+			);
+			PRAGMA user_version = 9;
+		`); err != nil {
+			return fmt.Errorf("bind new archive reservations to retention scope: %w", err)
 		}
 	}
 	var inventoryTables int

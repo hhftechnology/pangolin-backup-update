@@ -60,6 +60,12 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
     const sealed = await (await client('GET')).json()
     assert.match(sealed.attempt.ciphertextSHA256, /^[0-9a-f]{64}$/)
     await page.waitForFunction(digest => document.body.innerText.includes(digest), {}, sealed.attempt.ciphertextSHA256)
+    if (process.env.PABU_TEST_RETENTION === '1') {
+      await page.waitForFunction(() => document.body.innerText.includes('Retention preview:') && document.body.innerText.includes('Kept: recent backup'))
+      const preview = await (await client('GET')).json()
+      assert.equal(preview.retentionKeep, 1)
+      assert.equal(preview.history.find(entry => entry.stageId === config.stageId)?.retention, 'recent')
+    }
     if (process.env.PABU_TEST_PROTECTION === '1') {
       const protect = 'Protect ' + config.stageId + '.age'
       const unprotect = 'Remove protection for ' + config.stageId + '.age'

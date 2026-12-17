@@ -4,7 +4,7 @@ import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
 import { Heading, Text } from './yads/components/Text'
-import { checkStoredCopy, fetchStageArchive, setArchiveProtection, type ArchiveHistoryEntry, type StageArchive, type StoredCopyStatus } from './stage-archive-api'
+import { checkStoredCopy, fetchStageArchive, setArchiveProtection, type ArchiveHistoryEntry, type StageArchive, type StoredCopyStatus, type RetentionHold } from './stage-archive-api'
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -22,23 +22,34 @@ const storedCopyLabels: Record<StoredCopyStatus, string> = {
   unavailable: 'Could not verify the stored copy.',
 }
 
-function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checking }: {
+const retentionLabels: Record<RetentionHold, string> = {
+  protected: 'Kept: protected',
+  unconfirmed: 'Kept: no confirmed fingerprint',
+  unscoped: 'Kept: outside this enrollment',
+  recent: 'Kept: recent backup',
+  'needs-recovery-proof': 'Kept: verified recovery required',
+}
+
+function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checking, retentionKeep }: {
   entries: ArchiveHistoryEntry[]
   disabled: boolean
   onToggle: (entry: ArchiveHistoryEntry) => void
   onCheck?: (entry: ArchiveHistoryEntry) => void
   checked?: { id: string; status: StoredCopyStatus }
   checking?: string
+  retentionKeep?: number
 }) {
   return <section aria-labelledby="backup-history">
     <Card padding={4} className="gap-3 sm:p-6">
       <Heading id="backup-history" level={3} size="lg">Backup history</Heading>
       <Text color="subtle">Last 30 attempts on this controller. Sealed does not mean restore-tested. Protection marks a backup to keep; no files are deleted here.</Text>
+      {retentionKeep !== undefined && <Text><strong>Retention preview:</strong> Keep the newest {retentionKeep} sealed backups in this enrollment. Older entries are held unless recovery can be proven. No files are eligible for deletion.</Text>}
       {!entries.length ? <Text>No archive attempts recorded.</Text> : <ul className="flex flex-col gap-3">
         {entries.map(entry => <li key={entry.stageId} className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <Text weight="semibold" className="wrap-anywhere">{entry.stageId}.age</Text>
             <Text color="subtle">Started <time dateTime={entry.startedAt}>{dateTime.format(new Date(entry.startedAt))}</time></Text>
+            {entry.retention && <Text color="subtle">{retentionLabels[entry.retention]}</Text>}
             {entry.ciphertextSHA256 && <details>
               <summary className="cursor-pointer">Archive identity</summary>
               <ArchiveDigest digest={entry.ciphertextSHA256} />
@@ -206,7 +217,7 @@ export function StagedBackup() {
       </>}
     </Card>
     {value && <ArchiveHistory entries={value.history} disabled={busy || protecting || Boolean(checking) || problem !== ''}
-      onToggle={entry => { void toggleProtection(entry) }} checked={checked} checking={checking}
+      onToggle={entry => { void toggleProtection(entry) }} checked={checked} checking={checking} retentionKeep={value.retentionKeep}
       onCheck={value.enabled ? entry => { void checkCopy(entry) } : undefined} />}
   </div>
 }

@@ -49,7 +49,8 @@ type StageArchive struct {
 type StageArchiveEntry struct {
 	ID string `json:"stageId"`
 	StageArchive
-	Protected bool `json:"protected,omitempty"`
+	Protected      bool   `json:"protected,omitempty"`
+	RetentionScope string `json:"-"`
 }
 
 func (s *Store) StageArchive(ctx context.Context, id string) (*StageArchive, error) {
@@ -102,7 +103,7 @@ const StageArchiveHistoryLimit = 30
 func (s *Store) StageArchiveHistory(ctx context.Context) (entries []StageArchiveEntry, resultErr error) {
 	rows, err := s.db.QueryContext(ctx, `
 	 SELECT a.stage_id, a.status, a.started_at, a.finished_at, a.ciphertext_sha256,
-	   EXISTS(SELECT 1 FROM stage_archive_protection p WHERE p.stage_id = a.stage_id AND p.ciphertext_sha256 = a.ciphertext_sha256)
+	   EXISTS(SELECT 1 FROM stage_archive_protection p WHERE p.stage_id = a.stage_id AND p.ciphertext_sha256 = a.ciphertext_sha256), a.retention_scope
 	 FROM stage_archive a ORDER BY a.rowid DESC LIMIT ?
 	`, StageArchiveHistoryLimit)
 	if err != nil {
@@ -112,11 +113,13 @@ func (s *Store) StageArchiveHistory(ctx context.Context) (entries []StageArchive
 	entries = make([]StageArchiveEntry, 0)
 	for rows.Next() {
 		var protected bool
-		entry, err := readArchiveRow(rows, &protected)
+		var scope sql.NullString
+		entry, err := readArchiveRow(rows, &protected, &scope)
 		if err != nil {
 			return nil, err
 		}
 		entry.Protected = protected
+		entry.RetentionScope = scope.String
 		entries = append(entries, entry)
 	}
 	if err := rows.Err(); err != nil {
@@ -126,13 +129,17 @@ func (s *Store) StageArchiveHistory(ctx context.Context) (entries []StageArchive
 }
 
 func (s *Store) ReserveStageArchive(ctx context.Context, id string, now time.Time) error {
-	if !ValidStageID(id) || now.IsZero() {
+	return s.ReserveScopedStageArchive(ctx, id, now, "")
+}
+
+func (s *Store) ReserveScopedStageArchive(ctx context.Context, id string, now time.Time, scope string) error {
+	if !ValidStageID(id) || now.IsZero() || (scope != "" && !archiveDigestPattern.MatchString(scope)) {
 		return errors.New("invalid stage archive reservation")
 	}
 	result, err := s.db.ExecContext(ctx, `
-	 INSERT INTO stage_archive (stage_id, status, started_at)
-	 VALUES (?, 'reserved', ?) ON CONFLICT(stage_id) DO NOTHING
-	`, id, now.UTC().Format(time.RFC3339Nano))
+	 INSERT INTO stage_archive (stage_id, status, started_at, retention_scope)
+	 VALUES (?, 'reserved', ?, nullif(?, '')) ON CONFLICT(stage_id) DO NOTHING
+	`, id, now.UTC().Format(time.RFC3339Nano), scope)
 	if err != nil {
 		return fmt.Errorf("reserve stage archive: %w", err)
 	}

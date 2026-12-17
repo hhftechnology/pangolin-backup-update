@@ -23,7 +23,7 @@ func TestBackupNoticesSurviveVersionSixMigrationAndRestart(t *testing.T) {
 	 ) STRICT;
 	 INSERT INTO audit_history VALUES (41, '2026-12-16T00:00:00Z', 'host_added');
 	 INSERT INTO stage_archive(stage_id, status, started_at, finished_at) VALUES ('old-sealed','sealed',?,?);
-	 DROP TABLE automatic_update; PRAGMA user_version = 6;
+	 ALTER TABLE stage_archive DROP COLUMN retention_scope; DROP TABLE automatic_update; PRAGMA user_version = 6;
 	`, start.Format(time.RFC3339), start.Format(time.RFC3339)); err != nil {
 		t.Error(err)
 	}
