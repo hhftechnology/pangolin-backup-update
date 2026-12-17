@@ -17,9 +17,10 @@ const scheduleGrace = 10 * time.Minute
 
 type scheduledArchiveStore interface {
 	stageArchiveStore
-	SchedulePause(context.Context) (state.SchedulePause, error)
+	ScheduleControl(context.Context) (state.ScheduleControl, error)
+	SetScheduleCadence(context.Context, int64, state.ScheduleCadence, time.Time) (state.SchedulePause, error)
 	SetSchedulePause(context.Context, int64, bool, time.Time) (state.SchedulePause, error)
-	ReserveScheduledArchive(context.Context, string, time.Time, time.Time, string) (bool, error)
+	ReserveScheduledAtRevision(context.Context, string, time.Time, time.Time, string, int64) (bool, error)
 	LatestScheduledArchive(context.Context) (*state.StageArchiveEntry, error)
 }
 
@@ -28,6 +29,7 @@ type BackupSchedule struct {
 	location       *time.Location
 	days           uint8
 	allowPause     bool
+	allowEdit      bool
 	autoQuarantine bool
 	archive        *stagedArchiveEndpoints
 	db             scheduledArchiveStore
@@ -35,6 +37,7 @@ type BackupSchedule struct {
 
 type BackupScheduleOptions struct {
 	AllowPause     bool
+	AllowEdit      bool
 	AutoQuarantine bool
 	LegacyDailyUTC string
 	Time           string
@@ -78,7 +81,7 @@ func NewBackupSchedule(options BackupScheduleOptions) (*BackupSchedule, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &BackupSchedule{at: at, location: location, days: selected, allowPause: options.AllowPause, autoQuarantine: options.AutoQuarantine}, nil
+	return &BackupSchedule{at: at, location: location, days: selected, allowPause: options.AllowPause, allowEdit: options.AllowEdit, autoQuarantine: options.AutoQuarantine}, nil
 }
 
 func scheduleDays(input string) (uint8, error) {
@@ -189,6 +192,7 @@ func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 		Enabled        bool                     `json:"enabled"`
 		Pause          *state.SchedulePause     `json:"pause,omitempty"`
 		CanPause       bool                     `json:"canPause,omitempty"`
+		CanEdit        bool                     `json:"canEdit,omitempty"`
 		AutoQuarantine bool                     `json:"autoQuarantine,omitempty"`
 		AtLocal        string                   `json:"atLocal,omitempty"`
 		AtUTC          string                   `json:"atUtc,omitempty"`
@@ -207,20 +211,20 @@ func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusServiceUnavailable, "Could not read the latest scheduled archive")
 		return
 	}
-	pause, err := s.db.SchedulePause(r.Context())
+	effective, control, err := s.effective(r.Context())
 	if err != nil {
 		problem(w, http.StatusServiceUnavailable, "Could not read backup schedule control")
 		return
 	}
-	result := response{Enabled: true, AtLocal: s.at.Format("15:04"), Zone: s.location.String(),
-		Latest: latest, Pause: &pause, CanPause: s.allowPause, AutoQuarantine: s.autoQuarantine}
-	if !pause.Paused {
-		result.NextUTC = s.nextSlot(time.Now())
+	result := response{Enabled: true, AtLocal: effective.at.Format("15:04"), Zone: effective.location.String(),
+		Latest: latest, Pause: &control.SchedulePause, CanPause: s.allowPause, CanEdit: s.allowEdit, AutoQuarantine: s.autoQuarantine}
+	if !control.Paused {
+		result.NextUTC = effective.nextSlot(time.Now())
 	}
-	if s.location == time.UTC {
+	if effective.location == time.UTC {
 		result.AtUTC = result.AtLocal // Retain the legacy UTC field.
 	}
-	switch days := s.selectedDays(); len(days) {
+	switch days := effective.selectedDays(); len(days) {
 	case 0:
 	case 1:
 		result.Weekday = days[0]
@@ -236,15 +240,26 @@ func (s *BackupSchedule) Run(ctx context.Context) {
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	var tried string
+	var triedRevision int64
 	for ctx.Err() == nil {
 		now := time.Now()
-		if id := s.dueID(now); id != "" && id != tried {
-			done, err := s.capture(ctx, id, now)
+		read, cancel := context.WithTimeout(ctx, 2*time.Second)
+		effective, control, err := s.effective(read)
+		cancel()
+		if err != nil {
+			slog.Warn("backup schedule could not be read")
+		}
+		var id string
+		if err == nil && !control.Paused {
+			id = effective.dueID(now)
+		}
+		if id != "" && (id != tried || triedRevision != control.Revision) {
+			done, err := effective.captureAt(ctx, id, now, control.Revision)
 			if err != nil {
 				slog.Warn("scheduled backup could not be confirmed", "id", id)
 			}
 			if done {
-				tried = id
+				tried, triedRevision = id, control.Revision
 			}
 		}
 		select {
@@ -256,6 +271,14 @@ func (s *BackupSchedule) Run(ctx context.Context) {
 }
 
 func (s *BackupSchedule) capture(ctx context.Context, id string, now time.Time) (bool, error) {
+	effective, control, err := s.effective(ctx)
+	if err != nil {
+		return false, err
+	}
+	return effective.captureAt(ctx, id, now, control.Revision)
+}
+
+func (s *BackupSchedule) captureAt(ctx context.Context, id string, now time.Time, revision int64) (bool, error) {
 	select {
 	case s.archive.slot <- struct{}{}:
 		defer func() { <-s.archive.slot }()
@@ -268,7 +291,7 @@ func (s *BackupSchedule) capture(ctx context.Context, id string, now time.Time) 
 		return false, errors.New("invalid scheduled archive day")
 	}
 	slot := s.slotOn(day)
-	reserved, err := s.db.ReserveScheduledArchive(ctx, id, now, slot, s.archive.scope)
+	reserved, err := s.db.ReserveScheduledAtRevision(ctx, id, now, slot, s.archive.scope, revision)
 	if err != nil {
 		return false, fmt.Errorf("reserve scheduled archive: %w", err)
 	}

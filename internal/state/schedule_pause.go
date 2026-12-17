@@ -60,6 +60,19 @@ func (s *Store) SetSchedulePause(ctx context.Context, expected int64, paused boo
 // A resume never backfills a slot at or before the transition. An existing
 // reservation belongs to its in-progress operation and is never canceled.
 func (s *Store) ReserveScheduledArchive(ctx context.Context, id string, now, slot time.Time, scope string) (bool, error) {
+	return s.reserveScheduled(ctx, id, now, slot, scope, nil)
+}
+
+// ReserveScheduledAtRevision prevents a stale worker snapshot from running
+// even when its old due minute is later than a just-saved schedule's cutoff.
+func (s *Store) ReserveScheduledAtRevision(ctx context.Context, id string, now, slot time.Time, scope string, revision int64) (bool, error) {
+	if revision < 0 {
+		return false, errors.New("invalid backup schedule revision")
+	}
+	return s.reserveScheduled(ctx, id, now, slot, scope, revision)
+}
+
+func (s *Store) reserveScheduled(ctx context.Context, id string, now, slot time.Time, scope string, revision any) (bool, error) {
 	if !IsScheduledArchiveID(id) || slot.IsZero() || now.Before(slot) ||
 		(scope != "" && !archiveDigestPattern.MatchString(scope)) {
 		return false, errors.New("invalid scheduled archive reservation")
@@ -68,9 +81,9 @@ func (s *Store) ReserveScheduledArchive(ctx context.Context, id string, now, slo
 	 INSERT INTO stage_archive (stage_id, status, started_at, retention_scope)
 	 SELECT ?, 'reserved', ?, nullif(?, '')
 	 FROM schedule_pause
-	 WHERE singleton = 1 AND paused = 0 AND changed_at_ms < ?
+	 WHERE singleton = 1 AND paused = 0 AND changed_at_ms < ? AND (? IS NULL OR revision = ?)
 	 ON CONFLICT(stage_id) DO NOTHING
-	`, id, now.UTC().Format(time.RFC3339Nano), scope, slot.UnixMilli())
+	`, id, now.UTC().Format(time.RFC3339Nano), scope, slot.UnixMilli(), revision, revision)
 	if err != nil {
 		return false, fmt.Errorf("reserve eligible scheduled archive: %w", err)
 	}

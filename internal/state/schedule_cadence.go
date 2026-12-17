@@ -1,0 +1,69 @@
+package state
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
+const scheduleCadenceSchema = `
+ ALTER TABLE schedule_pause ADD COLUMN override_time TEXT NOT NULL DEFAULT '' CHECK(length(override_time) IN (0,5));
+ ALTER TABLE schedule_pause ADD COLUMN override_zone TEXT NOT NULL DEFAULT '' CHECK(length(override_zone) <= 64);
+ ALTER TABLE schedule_pause ADD COLUMN override_days TEXT NOT NULL DEFAULT '' CHECK(length(override_days) <= 80);
+ PRAGMA user_version = 14;
+`
+
+type ScheduleCadence struct {
+	Time     string
+	Timezone string
+	Weekdays string
+}
+
+type ScheduleControl struct {
+	SchedulePause
+	Cadence *ScheduleCadence
+}
+
+func (s *Store) ScheduleControl(ctx context.Context) (ScheduleControl, error) {
+	var value ScheduleControl
+	var cadence ScheduleCadence
+	err := s.db.QueryRowContext(ctx, `
+	 SELECT revision, paused, override_time, override_zone, override_days
+	   FROM schedule_pause WHERE singleton = 1
+	`).Scan(&value.Revision, &value.Paused, &cadence.Time, &cadence.Timezone, &cadence.Weekdays)
+	if err != nil {
+		return ScheduleControl{}, fmt.Errorf("read effective backup schedule: %w", err)
+	}
+	if cadence.Time != "" || cadence.Timezone != "" || cadence.Weekdays != "" {
+		value.Cadence = &cadence
+	}
+	return value, nil
+}
+
+// SetScheduleCadence shares the pause revision and cutoff with reservations.
+// Saving the identical persisted value does not change the cutoff or revision.
+func (s *Store) SetScheduleCadence(ctx context.Context, expected int64, value ScheduleCadence, now time.Time) (SchedulePause, error) {
+	if expected < 0 || now.UnixMilli() <= 0 || len(value.Time) != 5 || value.Timezone == "" || len(value.Timezone) > 64 || len(value.Weekdays) > 80 {
+		return SchedulePause{}, errors.New("invalid backup cadence update")
+	}
+	var saved SchedulePause
+	err := s.db.QueryRowContext(ctx, `
+	 UPDATE schedule_pause
+	    SET revision = revision + CASE WHEN override_time = ? AND override_zone = ? AND override_days = ? THEN 0 ELSE 1 END,
+	        changed_at_ms = CASE WHEN override_time = ? AND override_zone = ? AND override_days = ? THEN changed_at_ms ELSE max(changed_at_ms, ?) END,
+	        override_time = ?, override_zone = ?, override_days = ?
+	  WHERE singleton = 1 AND revision = ?
+	  RETURNING revision, paused
+	`, value.Time, value.Timezone, value.Weekdays,
+		value.Time, value.Timezone, value.Weekdays, now.UnixMilli(),
+		value.Time, value.Timezone, value.Weekdays, expected).Scan(&saved.Revision, &saved.Paused)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SchedulePause{}, ErrSchedulePauseChanged
+	}
+	if err != nil {
+		return SchedulePause{}, fmt.Errorf("save backup cadence: %w", err)
+	}
+	return saved, nil
+}

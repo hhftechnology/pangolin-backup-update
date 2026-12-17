@@ -113,10 +113,16 @@ To allow the authenticated operator to pause and resume an existing schedule
 from **Backups**, set `PABU_BACKUP_ALLOW_OPERATOR_PAUSE=1` and restart the
 controller. The pause survives a restart and still applies if the button is
 disabled later. Re-enable the control to resume. It does not block manual
-backups, interrupt a reserved backup, or backfill skipped slots. Existing
-daily and weekly cadence settings remain administrator-managed. Back up the
-controller SQLite state before updating; older versions cannot open newer
-schema versions.
+backups, interrupt a reserved backup, or backfill skipped slots.
+
+To let the operator edit the time, IANA time zone and weekdays on an already
+enrolled schedule, set `PABU_BACKUP_ALLOW_OPERATOR_SCHEDULE=1`. With no days
+selected the backup runs daily. A saved override persists across restarts and
+remains in effect if editing is disabled later. Saving only affects future
+slots, does not resume a paused schedule, and does not replay a reserved date.
+The original environment settings supply the schedule until the first edit.
+Back up the controller SQLite state before updating; older versions cannot
+open newer schema versions.
 
 ## Secure transfer tools (dev)
 

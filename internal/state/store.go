@@ -20,7 +20,7 @@ import (
 
 const (
 	maxHistory    = 500
-	schemaVersion = 13
+	schemaVersion = 14
 	applicationID = 0x50414255 // PABU
 	openTimeout   = 5 * time.Second
 )
@@ -299,6 +299,12 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 	if version == 12 {
 		if _, err := tx.ExecContext(ctx, webhookSchema); err != nil {
 			return fmt.Errorf("enable webhook cursor schema: %w", err)
+		}
+		version = 13
+	}
+	if version == 13 {
+		if _, err := tx.ExecContext(ctx, scheduleCadenceSchema); err != nil {
+			return fmt.Errorf("enable schedule cadence edits: %w", err)
 		}
 	}
 

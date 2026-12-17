@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
+import { Input } from './yads/components/Input/Input'
 import { Badge } from './yads/components/Badge'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
 import { Heading, Text } from './yads/components/Text'
+import { focusRing } from './yads/lib/focus'
 
 type Attempt = { stageId: string; status: 'reserved' | 'unconfirmed' | 'sealed'; startedAt: string }
 type Pause = { revision: number; paused: boolean }
-type Schedule = { enabled: false } | { enabled: true; time: string; timezone: string; nextUtc?: string; days: string[]; latest?: Attempt; pause?: Pause; canPause: boolean; autoQuarantine: boolean }
+type Schedule = { enabled: false } | { enabled: true; time: string; timezone: string; nextUtc?: string; days: string[]; latest?: Attempt; pause?: Pause; canPause: boolean; canEdit: boolean; autoQuarantine: boolean }
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
@@ -41,7 +43,8 @@ function parseSchedule(input: unknown): Schedule {
       typeof control.paused !== 'boolean') throw new Error('Invalid pause state')
     pause = { revision: control.revision, paused: control.paused }
   }
-  if ((value.autoQuarantine !== undefined && typeof value.autoQuarantine !== 'boolean') ||
+  if ((value.canEdit !== undefined && typeof value.canEdit !== 'boolean') || (value.canEdit === true && !pause) ||
+      (value.autoQuarantine !== undefined && typeof value.autoQuarantine !== 'boolean') ||
       (value.canPause !== undefined && typeof value.canPause !== 'boolean') ||
       (value.canPause === true && !pause) || (pause?.paused && value.nextUtc !== undefined)) throw new Error('Invalid schedule control')
   let latest: Attempt | undefined
@@ -52,7 +55,80 @@ function parseSchedule(input: unknown): Schedule {
       (attempt.status !== 'reserved' && attempt.status !== 'unconfirmed' && attempt.status !== 'sealed')) throw new Error('Invalid scheduled attempt')
     latest = { stageId: attempt.stageId, status: attempt.status, startedAt: attempt.startedAt }
   }
-  return { enabled: true, time, timezone, nextUtc: value.nextUtc, days, latest, pause, canPause: value.canPause === true, autoQuarantine: value.autoQuarantine === true }
+  return { enabled: true, time, timezone, nextUtc: value.nextUtc, days, latest, pause, canPause: value.canPause === true, canEdit: value.canEdit === true, autoQuarantine: value.autoQuarantine === true }
+}
+
+function EditSchedule({ current, onSaved, onStale }: {
+  current: Extract<Schedule, { enabled: true }>
+  onSaved: (next: Schedule) => void
+  onStale: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [time, setTime] = useState(current.time)
+  const [zone, setZone] = useState(current.timezone)
+  const [days, setDays] = useState(current.days)
+  const [pending, setPending] = useState(false)
+  const [message, setMessage] = useState('')
+  async function save(event: React.SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (pending || !current.pause) return
+    setPending(true)
+    setMessage('')
+    try {
+      const response = await fetch('/api/v1/backup-schedule/cadence', {
+        method: 'PUT', credentials: 'same-origin', cache: 'no-store',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ revision: current.pause.revision, atLocal: time, timezone: zone, weekdays: days }),
+        signal: AbortSignal.timeout(8_000),
+      })
+      if (response.status === 412) {
+        onStale()
+        return
+      }
+      if (response.status === 400) throw new Error('Use a 24-hour time, a valid IANA time zone, and distinct weekdays.')
+      if (!response.ok) throw new Error('Could not confirm the cadence change. Refresh before retrying.')
+      onSaved(parseSchedule(await response.json()))
+      setOpen(false)
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Could not save the cadence.')
+    } finally { setPending(false) }
+  }
+
+  if (!open) return <div>
+    <Button type="button" appearance="secondary" onClick={() => setOpen(true)}>Edit backup cadence</Button>
+  </div>
+  return <form onSubmit={event => { void save(event) }} className="flex min-w-0 flex-col items-start gap-3">
+    <div className="flex flex-wrap items-start gap-3">
+      <div className="flex flex-col gap-1">
+        <label htmlFor="backup-cadence-time">Local backup time</label>
+        <Input id="backup-cadence-time" type="text" placeholder="HH:MM" maxLength={5} pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
+          value={time} onChange={e => setTime(e.currentTarget.value)} required disabled={pending} />
+      </div>
+      <div className="flex min-w-0 flex-col gap-1">
+        <label htmlFor="backup-cadence-zone">Time zone</label>
+        <Input id="backup-cadence-zone" type="text" value={zone} onChange={e => setZone(e.currentTarget.value)}
+          placeholder="Asia/Kolkata" maxLength={64} required disabled={pending} />
+      </div>
+    </div>
+    <fieldset disabled={pending} className="flex flex-wrap gap-x-3 gap-y-1">
+      <legend>Weekdays</legend>
+      {weekdays.map(day => <label key={day} className="inline-flex items-center gap-1">
+        <input type="checkbox" className={focusRing.join(' ')} checked={days.includes(day)} onChange={event => {
+          const checked = event.currentTarget.checked
+          setDays(previous => weekdays.filter(value => value === day ? checked : previous.includes(value)))
+        }} />
+        {day}
+      </label>)}
+    </fieldset>
+    <Text color="subtle">Leave all days unchecked to run daily. Saving only affects future slots and does not resume a paused schedule.</Text>
+    {message && <Text role="alert">{message}</Text>}
+    <div className="flex flex-wrap gap-2">
+      <Button type="submit" disabled={pending}>{pending ? 'Saving cadence…' : 'Save backup cadence'}</Button>
+      <Button type="button" appearance="secondary" disabled={pending} onClick={() => {
+        setTime(current.time); setZone(current.timezone); setDays(current.days); setMessage(''); setOpen(false)
+      }}>Cancel</Button>
+    </div>
+  </form>
 }
 
 export function BackupSchedule() {
@@ -122,6 +198,9 @@ export function BackupSchedule() {
             </> : <Text color="subtle">Archives are not automatically moved or deleted.</Text>}
           </>}
       </div>
+      {result && result !== 'unavailable' && result.enabled && result.canEdit && result.pause &&
+        <EditSchedule key={result.pause.revision} current={result} onSaved={next => { setFailure(''); setResult(next) }}
+          onStale={() => { setFailure('The schedule changed in another session. Review the current setting before editing again.'); refresh() }} />}
       {result && result !== 'unavailable' && result.enabled && result.canPause && result.pause &&
         <div className="flex flex-col items-start gap-2">
           <Button type="button" appearance="secondary" disabled={saving} onClick={() => { if (result.pause) void setPaused(result.pause) }}>
