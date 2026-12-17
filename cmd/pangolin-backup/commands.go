@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -14,11 +16,12 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
 	"github.com/hhftechnology/pangolin-backup-update/internal/controller"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
+	"github.com/hhftechnology/pangolin-backup-update/internal/migration"
 )
 
 func command(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("expected archive, stage-pangolin-sqlite, or host-preflight command")
+		return errors.New("expected archive, stage-pangolin-sqlite, host-preflight, or verify-staged-https")
 	}
 	switch args[0] {
 	case "archive":
@@ -27,8 +30,10 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 		return stagePangolinSQLite(ctx, args[1:], out)
 	case "host-preflight":
 		return hostPreflight(ctx, args[1:], out)
+	case "verify-staged-https":
+		return verifyStagedHTTPS(ctx, args[1:], out)
 	default:
-		return errors.New("expected archive, stage-pangolin-sqlite, or host-preflight command")
+		return errors.New("expected archive, stage-pangolin-sqlite, host-preflight, or verify-staged-https")
 	}
 }
 
@@ -49,6 +54,40 @@ func stagePangolinSQLite(ctx context.Context, args []string, out io.Writer) erro
 		return err
 	}
 	_, err := fmt.Fprintln(out, "Consistent Pangolin SQLite snapshot staged; this is not a full stack backup")
+	return err
+}
+
+func verifyStagedHTTPS(ctx context.Context, args []string, out io.Writer) error {
+	f := flagsFor("verify-staged-https")
+	hostname := f.String("hostname", "", "unchanged service hostname")
+	address := f.String("address", "", "literal staged IPv4 endpoint with TCP port")
+	path := f.String("path", "", "path to the known read-only marker")
+	digest := f.String("sha256", "", "expected SHA-256 of the exact response body")
+	caFile := f.String("ca-file", "", "optional trusted lab CA PEM; replaces system roots for this check")
+	if err := f.Parse(args); err != nil || f.NArg() != 0 {
+		return errors.New("use verify-staged-https --hostname NAME --address IP:PORT --path PATH --sha256 DIGEST")
+	}
+	addr, err := netip.ParseAddrPort(*address)
+	if err != nil {
+		return errors.New("staged address must be a literal IPv4 endpoint with a TCP port")
+	}
+	var roots *x509.CertPool
+	if *caFile != "" {
+		pem, err := readBounded(*caFile, false, 64<<10)
+		if err != nil {
+			return errors.New("could not read the trusted lab CA file")
+		}
+		roots = x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(pem) {
+			return errors.New("trusted lab CA file contains no usable certificate")
+		}
+	}
+	if err := migration.VerifyStagedHTTPS(ctx, migration.StagedHTTPSCheck{
+		Hostname: *hostname, Endpoint: addr, Path: *path, SHA256: *digest, Roots: roots,
+	}); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, "Staged HTTPS certificate and marker verified; no DNS change or cutover approval")
 	return err
 }
 

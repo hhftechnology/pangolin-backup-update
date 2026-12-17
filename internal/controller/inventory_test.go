@@ -42,7 +42,7 @@ func inventoryFixture(t *testing.T, opts InventoryOptions) (http.Handler, *inven
 		t.Fatal(err)
 	}
 	settings.inventory = e
-	h, err := handler(fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("fixture")}}, defaults, inventoryToken, settings)
+	h, err := handler(fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("fixture")}}, inventoryToken, settings)
 	if err != nil {
 		t.Fatal(err)
 	}

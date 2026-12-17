@@ -63,7 +63,7 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 		}
 		settings.inventory = e
 	}
-	return handler(web, defaults, token, settings)
+	return handler(web, token, settings)
 }
 
 func (e *settingsEndpoints) effective(saved state.Settings) Overview {

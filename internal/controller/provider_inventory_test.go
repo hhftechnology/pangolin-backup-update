@@ -41,7 +41,7 @@ func TestEnrolledProviderRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings.inventory = inv
-	app, err := handler(files, settings.defaults, secret, settings)
+	app, err := handler(files, secret, settings)
 	if err != nil {
 		t.Fatal(err)
 	}

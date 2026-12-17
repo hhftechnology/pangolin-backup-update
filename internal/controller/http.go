@@ -18,13 +18,7 @@ type Overview struct {
 	BackupDirectoryLocked bool   `json:"backupDirectoryLocked"`
 }
 
-// Handler requires one operator credential on both the UI and the API.
-// Requests must arrive on localhost or a private, trusted TLS ingress.
-func Handler(web fs.FS, overview Overview, token string) (http.Handler, error) {
-	return handler(web, overview, token, nil)
-}
-
-func handler(web fs.FS, overview Overview, token string, settings *settingsEndpoints) (http.Handler, error) {
+func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler, error) {
 	if len(token) < 32 || len(token) > 256 || strings.ContainsAny(token, "\r\n\x00") {
 		return nil, errors.New("operator credential must contain 32 to 256 bytes")
 	}
@@ -34,24 +28,20 @@ func handler(web fs.FS, overview Overview, token string, settings *settingsEndpo
 	}
 	expected := sha256.Sum256([]byte(token))
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/v1/overview", func(w http.ResponseWriter, r *http.Request) {
-		if settings != nil {
-			settings.overview(w, r)
-			return
-		}
-		respondJSON(w, http.StatusOK, overview)
-	})
-	if settings != nil {
-		mux.HandleFunc("PUT /api/v1/settings", settings.put)
-		mux.HandleFunc("GET /api/v1/activity", settings.activity)
-		if settings.inventory != nil {
-			settings.inventory.routes(mux)
-		}
+	mux.HandleFunc("GET /api/v1/overview", settings.overview)
+	mux.HandleFunc("PUT /api/v1/settings", settings.put)
+	mux.HandleFunc("GET /api/v1/activity", settings.activity)
+	if settings.inventory != nil {
+		settings.inventory.routes(mux)
 	}
 	mux.HandleFunc("GET /assets/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := "assets/" + r.PathValue("name")
+		if !fs.ValidPath(name) {
+			http.NotFound(w, r)
+			return
+		}
 		f, err := fs.Stat(web, name)
-		if err != nil || !fs.ValidPath(name) || !f.Mode().IsRegular() {
+		if err != nil || !f.Mode().IsRegular() {
 			http.NotFound(w, r)
 			return
 		}

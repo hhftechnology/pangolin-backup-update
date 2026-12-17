@@ -22,7 +22,7 @@ Run destructive or networking scenarios only on an isolated, authorized fixture.
 
 ## Current implementation boundary
 
-The authenticated **Rehearsal** page saves a single controller-side draft with an explicit revision, source/destination, and selected source A record IDs with any sibling AAAA records flagged. Saving only writes the controller SQLite database. Another operator tab cannot overwrite a newer revision without reloading. Selected host changes and related DNS inventory changes mark the saved snapshot stale. The address suggested from the destination profile is only a candidate; it is not a verified ingress address. No route, DNS record, or backup is changed. The SQLite schema moves from v2 to v3; keep a controller state backup if an old controller binary may be needed for rollback.
+The authenticated **Rehearsal** page saves a single controller-side draft with an explicit revision, source/destination, and selected source A record IDs with any sibling AAAA records flagged. Saving only writes the controller SQLite database. Another operator tab cannot overwrite a newer revision without reloading. Selected host changes and related DNS inventory changes mark the saved snapshot stale. The separately supplied public destination IPv4 is only a candidate until confirmed directly against the staged service. No route, DNS record, or backup is changed. Keep a controller-state backup before upgrading; older binaries may not support the current controller schema.
 
 ## DNS scope for this release
 
@@ -30,3 +30,18 @@ The authenticated **Rehearsal** page saves a single controller-side draft with a
 - Supply the destination’s public service IPv4 separately from its SSH address. AAAA records are never edited. If one exists at a selected owner, it is flagged: IPv6 clients can continue to reach the old host.
 - Checking the current public A response is optional and read-only. A recursive answer is not evidence of authoritative delegation, successful cutover, or origin reachability. For a proxied Cloudflare record, do not infer the origin IP from public DNS.
 - Porkbun and all other non-Cloudflare providers remain check-only; the user handles any changes in their provider dashboard. There is no automated DNS write path in this slice. A future approved Cloudflare A edit must change only the record’s target and preserve the current proxy state, TTL and other settings. If record creation is introduced later, default its [Cloudflare proxy status](https://developers.cloudflare.com/dns/proxy-status/) to DNS-only.
+
+## Check the unchanged hostname against the staged IPv4
+
+The local `verify-staged-https` command compares one known, read-only marker with the bytes expected from the restored data. Record the digest independently **before** the restore; never generate the expected digest from the response being tested. Use the same hostname as the selected existing A record and supply only the isolated destination IP and port.
+
+```sh
+pangolin-backup verify-staged-https \
+  --hostname pangolin.fixture.test \
+  --address 192.0.2.10:443 \
+  --path /rehearsal-marker \
+  --sha256 "$EXPECTED_MARKER_SHA256" \
+  --ca-file ./fixture-ca.pem
+```
+
+The specified address is dialed directly while keeping the HTTP Host and TLS server name unchanged. A CA file is optional and replaces system roots for that check; use an independently trusted fixture CA. The command refuses redirects, mismatched certificates, and missing, unexpected or oversized markers. It does not consult or edit DNS, supply credentials, or enable cutover. A matching marker alone is not proof of Pangolin login, Newt routing, CrowdSec enforcement or readiness.

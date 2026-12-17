@@ -3,9 +3,12 @@ package controller
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
 const secret = "test-only-operator-credential-at-least-32-bytes"
@@ -16,10 +19,24 @@ var files = fstest.MapFS{
 	"assets/main.js": {Data: []byte("console.log('ready');")},
 }
 
+func testHTTPState(t *testing.T) *state.Store {
+	t.Helper()
+	store, err := state.Open(filepath.Join(t.TempDir(), "private", "controller.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return store
+}
+
 func TestHandler(t *testing.T) {
 	t.Parallel()
 	want := Overview{Version: "dev", Project: "pangolin", BackupDirectory: "/data/backups"}
-	h, err := Handler(files, want, secret)
+	h, err := WithSettings(files, want, secret, "", testHTTPState(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,12 +92,13 @@ func TestHandler(t *testing.T) {
 
 func TestRejectInvalidStartup(t *testing.T) {
 	t.Parallel()
+	store := testHTTPState(t)
 	for _, value := range []string{"", "too short", secret + "\n", strings.Repeat("x", 257)} {
-		if _, err := Handler(files, Overview{}, value); err == nil {
+		if _, err := WithSettings(files, Overview{}, value, "", store); err == nil {
 			t.Fatal("invalid credential accepted")
 		}
 	}
-	if _, err := Handler(fstest.MapFS{}, Overview{}, secret); err == nil {
+	if _, err := WithSettings(fstest.MapFS{}, Overview{}, secret, "", store); err == nil {
 		t.Fatal("missing UI build accepted")
 	}
 }

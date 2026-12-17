@@ -119,6 +119,8 @@ Open **http://127.0.0.1:8088/** and enter username `operator` and the value stor
 
 Settings saved through the UI and the last 500 settings activity events are stored in SQLite. A save is rejected if another tab has changed the saved values; reload before reapplying your edits. An environment variable overrides the saved setting and locks its control. The app uses one SQLite driver, `modernc.org/sqlite`, so both target architectures build without CGO. The database does not contain the operator credential. Keep the Docker volume private.
 
+See [runtime and recovery verification](docs/runtime-status.md) for what runs, what was tested, and which workflows remain disabled.
+
 ## Reach the preview from your phone
 
 Use the [tailnet-only Tailscale Serve setup and phone recovery checklist](docs/phone-recovery.md). A separate management host keeps the controller reachable even when Pangolin is down. No public controller port is needed.
