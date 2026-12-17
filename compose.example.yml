@@ -7,7 +7,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
-      PABU_PUBLIC_ORIGIN: http://127.0.0.1:8088
+      PABU_PUBLIC_ORIGIN: "${PABU_PUBLIC_ORIGIN:-http://127.0.0.1:8088}"
       PABU_OPERATOR_TOKEN_FILE: /run/secrets/operator_token
     volumes:
       - controller_state:/data

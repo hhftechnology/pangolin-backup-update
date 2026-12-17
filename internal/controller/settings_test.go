@@ -122,3 +122,45 @@ func TestOriginValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestTailnetHTTPSOriginBehindLocalProxy(t *testing.T) {
+	db, err := state.Open(filepath.Join(t.TempDir(), "state", "controller.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	const origin = "https://controller.example.ts.net"
+	h, err := WithSettings(files, Overview{Project: "pangolin", BackupDirectory: "/data/backups"}, secret, origin, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const body = `{"project":"phone-rescue","backupDirectory":"/data/backups"}`
+	for _, tc := range []struct {
+		origin   string
+		signedIn bool
+		want     int
+	}{
+		{"https://unrelated.example.test", true, 403},
+		{"http://127.0.0.1:8088", true, 403},
+		{origin, false, 401},
+		{origin, true, 200},
+	} {
+		req := httptest.NewRequest("PUT", "http://127.0.0.1:8088/api/v1/settings", strings.NewReader(body))
+		req.Header.Set("Origin", tc.origin)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-Host", "controller.example.ts.net")
+		req.Header.Set("X-Forwarded-Proto", "https")
+		if tc.signedIn {
+			req.SetBasicAuth("operator", secret)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != tc.want {
+			t.Fatalf("origin %s, signedIn %t: want %d got %d", tc.origin, tc.signedIn, tc.want, w.Code)
+		}
+	}
+}
