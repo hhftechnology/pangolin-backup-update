@@ -39,6 +39,7 @@ type settingsEndpoints struct {
 	origin    string
 	db        SettingsStore
 	inventory *inventoryEndpoints
+	automatic *AutomaticUpdate
 }
 
 func WithSettings(web fs.FS, defaults Overview, token, origin string, db SettingsStore, options ...InventoryOptions) (http.Handler, error) {
@@ -53,6 +54,7 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 		return nil, errors.New("one inventory configuration is allowed")
 	}
 	if len(options) == 1 {
+		settings.automatic = options[0].AutomaticUpdate
 		inventory, ok := db.(inventoryStore)
 		if !ok {
 			return nil, errors.New("inventory store is required")

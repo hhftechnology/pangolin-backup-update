@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { AutomaticReleaseStatus } from './AutomaticReleaseStatus'
 import { Badge } from './yads/components/Badge'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
@@ -77,6 +78,7 @@ export function PangolinUpdate() {
     <Card padding={4} className="gap-4 sm:p-6">
       <Heading level={2} size="lg" id="pangolin-update-heading">Pangolin releases</Heading>
       <Text color="subtle">Enter the version running on your VPS. This read-only check compares it with the official stable release; it doesn’t detect your installed version or install an update.</Text>
+      <AutomaticReleaseStatus />
       <form onSubmit={check} className="flex flex-wrap items-end gap-3">
         <div className="flex flex-col gap-1">
           <label htmlFor="pangolin-installed-version">Installed version (entered by you)</label>

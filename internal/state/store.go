@@ -20,7 +20,7 @@ import (
 
 const (
 	maxHistory    = 500
-	schemaVersion = 7
+	schemaVersion = 8
 	applicationID = 0x50414255 // PABU
 	openTimeout   = 5 * time.Second
 )
@@ -249,12 +249,21 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 7"); err != nil {
 			return fmt.Errorf("mark backup outcome audit schema: %w", err)
 		}
+		version = 7
+	}
+	if version == 7 {
+		if _, err := tx.ExecContext(ctx, automaticUpdateSchema); err != nil {
+			return fmt.Errorf("initialize automatic update state: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 8"); err != nil {
+			return fmt.Errorf("mark automatic update schema: %w", err)
+		}
 	}
 	var inventoryTables int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive', 'stage_archive_protection')").Scan(&inventoryTables); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive', 'stage_archive_protection', 'automatic_update')").Scan(&inventoryTables); err != nil {
 		return fmt.Errorf("verify inventory schema: %w", err)
 	}
-	if inventoryTables != 5 {
+	if inventoryTables != 6 {
 		return ErrIncompatibleSchema
 	}
 	var dangling int

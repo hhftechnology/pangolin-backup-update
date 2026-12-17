@@ -70,6 +70,18 @@ See [runtime and recovery verification](docs/runtime-status.md) for what runs, w
 
 Use the [tailnet-only Tailscale Serve setup and phone recovery checklist](docs/phone-recovery.md). A separate management host keeps the controller reachable even when Pangolin is down. No public controller port is needed.
 
+## Optional automatic Pangolin release checks
+
+Set `PABU_AUTO_UPDATE_INSTALLED_VERSION` to the exact stable Pangolin version
+you have enrolled (for example, `1.28.3`) and restart the controller. Leave the
+variable unset to disable automatic checks. This does not discover the version
+running on a host, read any host files, download packages, or update Pangolin.
+Keep the enrolled value current yourself. The controller reads only the public
+official Pangolin GitHub release endpoint, at most once per 24 hours on
+the same persistent state database, including after restart. Network failures and
+rate limits preserve the last successful comparison as stale, if one exists for
+this version. Refreshing Overview reads stored status; it does not contact GitHub.
+
 ## Optional scheduled backups
 
 Scheduling is off by default and requires enrolled Pangolin SQLite capture or a

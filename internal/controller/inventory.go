@@ -24,8 +24,9 @@ import (
 const maxInventoryBody = 16 << 10
 
 type InventoryOptions struct {
-	StageArchive   StageArchiveOptions
-	BackupSchedule *BackupSchedule
+	StageArchive    StageArchiveOptions
+	BackupSchedule  *BackupSchedule
+	AutomaticUpdate *AutomaticUpdate
 	// EnrollmentsJSON maps key names to operator-provisioned SSH peer identities.
 	// This environment-provided mapping cannot be extended through the UI.
 	EnrollmentsJSON        string

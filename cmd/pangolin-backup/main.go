@@ -127,11 +127,16 @@ func run(ctx context.Context) (result error) {
 	if err != nil {
 		return err
 	}
+	automatic, err := controller.NewAutomaticUpdate(env("PABU_AUTO_UPDATE_INSTALLED_VERSION", ""), db)
+	if err != nil {
+		return err
+	}
 	handler, err := controller.WithSettings(root.FS(), controller.Overview{
 		Version: version, Project: project, BackupDirectory: directory,
 		ProjectLocked: projectLocked, BackupDirectoryLocked: backupDirectoryLocked,
 	}, token, origin, db, controller.InventoryOptions{
-		BackupSchedule: schedule,
+		BackupSchedule:  schedule,
+		AutomaticUpdate: automatic,
 		StageArchive: controller.StageArchiveOptions{
 			ID: env("PABU_ARCHIVE_STAGE_ID", ""), StageDirectory: env("PABU_ARCHIVE_STAGE_DIRECTORY", ""),
 			SQLiteSourceDirectory: env("PABU_ARCHIVE_SQLITE_SOURCE_DIRECTORY", ""),
@@ -174,6 +179,18 @@ func run(ctx context.Context) (result error) {
 	slog.Info("controller listening", "address", listener.Addr().String(), "origin_configured", origin != "", "version", version)
 	exit := make(chan error, 1)
 	go func() { exit <- server.Serve(listener) }()
+	if automatic != nil {
+		updateCtx, cancelUpdate := context.WithCancel(ctx)
+		updateDone := make(chan struct{})
+		go func() {
+			defer close(updateDone)
+			automatic.Run(updateCtx)
+		}()
+		defer func() {
+			cancelUpdate()
+			<-updateDone
+		}()
+	}
 	select {
 	case err := <-exit:
 		return fmt.Errorf("serve: %w", err)

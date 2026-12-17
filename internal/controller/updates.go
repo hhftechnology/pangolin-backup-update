@@ -9,6 +9,8 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
 )
 
+const releaseCheckCooldown = 15 * time.Second
+
 type updateResult struct {
 	State     string           `json:"state"`
 	Report    *upstream.Report `json:"report,omitempty"`
@@ -57,7 +59,7 @@ func (e *updateCheck) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := e.now()
-	if start.Sub(e.attempt) < 15*time.Second {
+	if start.Sub(e.attempt) < releaseCheckCooldown {
 		if e.version == version {
 			respondJSON(w, http.StatusOK, e.lastResponse)
 		} else {

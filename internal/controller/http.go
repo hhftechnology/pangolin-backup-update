@@ -31,7 +31,12 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 	mux.HandleFunc("GET /api/v1/overview", settings.overview)
 	mux.HandleFunc("PUT /api/v1/settings", settings.put)
 	mux.HandleFunc("GET /api/v1/activity", settings.activity)
-	mux.HandleFunc("POST /api/v1/pangolin-update-check", newUpdateCheck(settings.acceptsMutation).serveHTTP)
+	releaseChecker := newUpdateCheck(settings.acceptsMutation)
+	if settings.automatic != nil {
+		settings.automatic.shared = releaseChecker
+	}
+	mux.HandleFunc("POST /api/v1/pangolin-update-check", releaseChecker.serveHTTP)
+	mux.HandleFunc("GET /api/v1/pangolin-update-status", settings.automatic.status)
 	if settings.inventory != nil {
 		settings.inventory.routes(mux)
 	}

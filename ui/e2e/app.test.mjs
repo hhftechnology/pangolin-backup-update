@@ -32,6 +32,7 @@ let origin
 let updateMode = 'fresh'
 let updatePayload
 let scheduleMode = 'off'
+let automaticReleaseMode = 'off'
 let overviewMode = 'ok'
 let unblock
 
@@ -78,6 +79,17 @@ before(async () => {
         latest: { stageId: 'scheduled-pangolin-20261217', status: scheduleMode === 'weekly' ? 'sealed' : scheduleMode, startedAt: '2026-12-17T02:15:00Z' },
       }
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(status))
+      return
+    }
+    if (req.url === '/api/v1/pangolin-update-status') {
+      const stamp = '2026-12-17T00:00:00Z'
+      const result = automaticReleaseMode === 'off' ? { enabled: false } :
+        automaticReleaseMode === 'malformed' ? { enabled: true, installed: 'latest' } :
+        { enabled: true, installed: '1.0.0', outcome: automaticReleaseMode, lastAttempt: stamp, eligibleAt: stamp,
+          comparison: automaticReleaseMode === 'unavailable' ? undefined : {
+            verified: stamp, tag: 'v2.0.0', status: 'update_available', stale: automaticReleaseMode === 'rate_limited',
+          } }
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result))
       return
     }
     if (req.url === '/api/v1/overview') {
@@ -609,4 +621,27 @@ test('Backups shows schedule off, sealed, unconfirmed and unavailable without of
   scheduleMode = 'unavailable'
   await refresh()
   await see('Could not read the backup schedule')
+}))
+
+test('automatic release status distinguishes off, enrolled, stale, rate-limited and unavailable', () => withPage(async page => {
+  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+  const section = 'section[aria-labelledby="automatic-pangolin-releases"]'
+  const see = text => page.waitForFunction((selector, value) => document.querySelector(selector)?.textContent?.includes(value), {}, section, text)
+  const refresh = () => page.locator('::-p-aria([name="Refresh release status"][role="button"])').click()
+  await see('Off.')
+  automaticReleaseMode = 'succeeded'
+  await refresh()
+  await see('not detected from your host')
+  await see('Update available')
+  automaticReleaseMode = 'rate_limited'
+  await refresh()
+  await see('rate-limited')
+  await see('Stale: last verified comparison')
+  assert.equal(await page.$eval(section, element => element.textContent.includes('Update available')), false)
+  automaticReleaseMode = 'unavailable'
+  await refresh()
+  await see('Official release data was unavailable')
+  automaticReleaseMode = 'malformed'
+  await refresh()
+  await see('Could not read automatic release status.')
 }))
