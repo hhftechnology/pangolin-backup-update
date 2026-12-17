@@ -25,7 +25,7 @@ type Row = {
   targetImage: string
   status: keyof typeof labels
 }
-type Preview = { changes: Row[]; requiredBeforeApply: string[] }
+type Preview = { changes: Row[]; requiredBeforeApply: string[]; planSha256?: string }
 
 function object(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
@@ -39,6 +39,9 @@ function name(value: unknown): value is string {
 function image(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 256 && /^[A-Za-z0-9][A-Za-z0-9_./:@-]*$/.test(value) &&
     !value.includes('://') && !value.includes('..')
+}
+function plainSHA256(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 }
 function digest(value: unknown): value is string {
   return typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value)
@@ -62,8 +65,9 @@ async function readInput(file: File, kind: 'inventory' | 'targets') {
     if (!row || !name(row.container) || seen.has(row.container)) throw invalid
     seen.add(row.container)
     if (kind === 'inventory') {
-      if (!hasOnly(row, ['container', 'state', 'configuredImage', 'imageId', 'detail']) ||
+      if (!hasOnly(row, ['container', 'containerId', 'state', 'configuredImage', 'imageId', 'detail']) ||
         typeof row.state !== 'string' || !['created', 'restarting', 'running', 'removing', 'paused', 'exited', 'dead', 'unavailable'].includes(row.state) ||
+        (row.containerId !== undefined && !plainSHA256(row.containerId)) ||
         (row.configuredImage !== undefined && !image(row.configuredImage)) ||
         (row.imageId !== undefined && !digest(row.imageId)) ||
         (row.detail !== undefined && row.detail !== 'configured_image_reference_unrecognized')) throw invalid
@@ -118,7 +122,12 @@ function readPreview(input: unknown, enrolled: Set<string>): Preview {
     return { container: row.container, targetImage: row.targetImage, sourceImage: row.sourceImage,
       sourceImageId: row.sourceImageId, status: row.status as keyof typeof labels }
   })
-  return { changes, requiredBeforeApply }
+  const planSha256 = result.planSha256
+  if (planSha256 !== undefined && (!plainSHA256(planSha256) ||
+      !changes.some(row => row.status === 'review_required') || changes.some(row => row.status.startsWith('held_')))) {
+    throw new Error('Invalid plan fingerprint')
+  }
+  return { changes, requiredBeforeApply, planSha256 }
 }
 
 export function SelectiveUpdatePreview() {
@@ -213,6 +222,11 @@ export function SelectiveUpdatePreview() {
               </Card>
             </li>)}
           </ol>}
+        {preview.planSha256 && <div className="flex min-w-0 flex-col gap-1">
+          <Heading level={4} size="base">Plan fingerprint</Heading>
+          <Text render={<code />} className="wrap-anywhere font-mono">{preview.planSha256}</Text>
+          <Text color="subtle">Use this SHA-256 for the operator’s live recheck. It is not approval to apply.</Text>
+        </div>}
         {preview.requiredBeforeApply.length > 0 && <>
           <Heading level={4} size="base">Requirements for a future update</Heading>
           <ul className="list-disc space-y-1 ps-5">

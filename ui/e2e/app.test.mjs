@@ -108,10 +108,13 @@ before(async () => {
       const changes = selectivePreviewMode === 'empty' ? [] : body.targets.targets.map((target, index) => ({
         container: target.container, targetImage: target.targetImage,
         sourceImage: body.inventory.services[index].configuredImage,
-        sourceImageId: body.inventory.services[index].imageId, status: statuses[index],
+        sourceImageId: body.inventory.services[index].imageId,
+        status: selectivePreviewMode === 'fingerprinted' || selectivePreviewMode === 'bad-fingerprint' ? 'review_required' : statuses[index],
       }))
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         dryRun: true, canApply: selectivePreviewMode === 'unsafe', changes, requiredBeforeApply: ['A verified backup is required.'],
+        planSha256: selectivePreviewMode === 'fingerprinted' ? 'a'.repeat(64) :
+          selectivePreviewMode === 'bad-fingerprint' ? 'unsafe digest text' : undefined,
       }))
       return
     }
@@ -676,14 +679,16 @@ test('selective update preview submits bounded local JSON only on click and neve
     const inventoryFile = join(fixture, 'inventory.json')
     const targetsFile = join(fixture, 'targets.json')
     const oversizeFile = join(fixture, 'oversize.json')
+    const badInventory = join(fixture, 'invalid-container.json')
     const id = 'sha256:' + '1'.repeat(64)
     const ref = 'docker.io/fosrl/' + 'longrepositoryname'.repeat(7) + ':1.28.3@sha256:' + '2'.repeat(64)
-    const services = ['pangolin', 'newt', 'traefik', 'gerbil', 'worker'].map(container => ({
-      container, state: 'running', configuredImage: 'docker.io/fosrl/pangolin:1.28.2', imageId: id,
+    const services = ['pangolin', 'newt', 'traefik', 'gerbil', 'worker'].map((container, index) => ({
+      container, containerId: String(index + 1).repeat(64), state: 'running', configuredImage: 'docker.io/fosrl/pangolin:1.28.2', imageId: id,
     }))
     const targets = services.map(({ container }) => ({ container, expectedImageId: id, targetImage: ref }))
     await writeFile(inventoryFile, JSON.stringify({ services }))
     await writeFile(targetsFile, JSON.stringify({ targets }))
+    await writeFile(badInventory, JSON.stringify({ services: [{ ...services[0], containerId: '123456' }] }))
     await writeFile(oversizeFile, 'x'.repeat(8 * 1024 + 1))
     await page.goto(origin, { waitUntil: 'domcontentloaded' })
     const section = 'section[aria-labelledby="selective-update-preview-heading"]'
@@ -703,12 +708,27 @@ test('selective update preview submits bounded local JSON only on click and neve
     await see('8 KiB maximum')
     assert.equal(selectivePreviewRequests.length, 0)
     await upload('#preview-targets-file', targetsFile)
+    await upload('#preview-inventory-file', badInventory)
+    await preview()
+    await see('Choose a service-inventory JSON report')
+    assert.equal(selectivePreviewRequests.length, 0)
+    await upload('#preview-inventory-file', inventoryFile)
     await preview()
     for (const label of ['Dry run only', 'Unchanged', 'Review required', 'Held: incomplete observation',
       'Held: current image changed', 'Held: repository changed', 'A verified backup is required.']) await see(label)
     assert.deepEqual(selectivePreviewRequests[0], { body: { inventory: { services }, targets: { targets } }, origin })
     assert.equal(await page.$eval(section, el => el.querySelectorAll('button').length), 1)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+    assert.equal(await page.$eval(section, el => el.textContent.includes('Plan fingerprint')), false)
+    selectivePreviewMode = 'fingerprinted'
+    await preview()
+    await see('Plan fingerprint')
+    await see('a'.repeat(64))
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+    selectivePreviewMode = 'bad-fingerprint'
+    await preview()
+    await see('Could not verify the dry-run preview.')
+    assert.equal(await page.$eval(section, el => el.textContent.includes('unsafe digest text')), false)
     selectivePreviewMode = 'unsafe'
     await preview()
     await see('Could not verify the dry-run preview.')

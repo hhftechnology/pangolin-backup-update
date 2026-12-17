@@ -61,7 +61,7 @@ In the authenticated Overview, open **Pangolin releases**, choose the same two J
 The command does not touch Docker or contact a registry. It holds stopped, missing, unknown or changed source observations and cross-repository substitutions. It prints only selected services. A proposal is not approval and does not prove that a new version works with the source or its companions. Before any applied update, re-observe the live image IDs, verify exact version compatibility, and rehearse recovery and rollback from a verified backup of the same stack. This version cannot apply a plan.
 
 A complete dry run with at least one proposed change reports a versioned
-`planSha256` fingerprint in CLI/API output. It identifies the selected
+`planSha256` fingerprint in CLI/API output and under **Plan fingerprint** in Overview. It identifies the selected
 container instances, their current image references and IDs, and the pinned
 targets. Reordering the selection does not change it. Recreating a container
 under the same name does change it. Older inventories without full container
