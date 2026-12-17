@@ -366,9 +366,10 @@ review_args=(rehearse-sqlite-update --isolated-local-docker --source-version 1.2
 source_instance=$(docker container inspect --format '{{.Id}}' "$name-app")
 approved_sha=$("$binary" "${review_args[@]}" --preview |
   jq -er --arg instance "$source_instance" 'select(.isolatedOnly and (.canApply|not) and .scope.containerId == $instance) | .reviewSha256 | select(test("^[0-9a-f]{64}$"))')
-"$binary" "${review_args[@]}" --approve "$approved_sha" --identity-file "$lab/recovery" |
-  jq -e --arg approved "$approved_sha" --arg archive "$update_archive_sha" --arg source "$pangolin_previous" --arg target "$pangolin" \
-  '.reviewSha256 == $approved and .archiveSha256 == $archive and .sourceImage == $source and .targetImage == $target and .sourceBoot and .targetBoot and .rollbackBoot and .candidateUsedWorkingDatabase and .rollbackUsedFreshSnapshot and (.canApply|not)' >/dev/null
+"$binary" "${review_args[@]}" --approve "$approved_sha" --identity-file "$lab/recovery" > "$lab/update-result.json"
+jq -e --arg approved "$approved_sha" --arg archive "$update_archive_sha" --arg source "$pangolin_previous" --arg target "$pangolin" \
+  '.reviewSha256 == $approved and .archiveSha256 == $archive and .sourceImage == $source and .targetImage == $target and .sourceBoot and .targetBoot and .rollbackBoot and .candidateUsedWorkingDatabase and .rollbackUsedFreshSnapshot and .candidateAttempted and .rollbackAttempted and .outcome == "passed" and .startedAt != null and .finishedAt != null and (.canApply|not)' "$lab/update-result.json" >/dev/null
+jq -es '.[0] == .[1]' "$lab/update-result.json" "$lab/update-review/result.json" >/dev/null
 if "$binary" "${review_args[@]}" --approve "$approved_sha" --identity-file "$lab/recovery" > "$lab/replay-output" 2> "$lab/replay-error"; then
   printf '%s\n' 'Unexpected success reusing the rehearsal approval.' >&2
   exit 1
@@ -382,6 +383,13 @@ phase=update-fixture-checkpoint
 "$binary" archive prepare-rescue --archive "$lab/pre-upgrade.age" --identity-file "$lab/recovery" \
   --expected-sha256 "$update_archive_sha" --destination "$update_candidate"
 cmp -s "$update_stage/config/db/db.sqlite" "$update_candidate/config/db/db.sqlite"
+phase=rollback-after-candidate-write
+PABU_TEST_ROLLBACK_BASELINE="$update_candidate" PABU_TEST_ROLLBACK_ARCHIVE_SHA256="$update_archive_sha" \
+  PABU_TEST_ROLLBACK_ACCOUNT_SHA256="$(account_digest "$update_source/config/db/db.sqlite")" \
+  go test -count=1 -v -run '^TestDockerRollbackAfterCandidateWrite$' ./internal/rescueboot
+test "$(docker container inspect --format '{{.Id}} {{.State.Status}}' "$name-app")" = "$source_instance running"
+cmp -s "$update_stage/config/db/db.sqlite" "$update_candidate/config/db/db.sqlite"
+phase=update-fixture-checkpoint
 edge_id=$(docker container inspect --format '{{.Id}}' "$name-edge")
 source_image_id=$(docker container inspect --format '{{.Image}}' "$name-app")
 target_image_id=$(docker image inspect --format '{{.Id}}' "$pangolin")

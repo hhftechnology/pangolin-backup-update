@@ -117,7 +117,15 @@ without candidate sidecars. Each temporary container uses generated config
 and no network. It checks application readiness and the existing account
 before and after boot, then removes the isolated container. It does not run
 archived Compose, install or roll back the live stack, prove HTTPS login or
-companion services, or grant permission to change the live stack. A failure returns no successful report.
+companion services, or grant permission to change the live stack.
+
+After an admitted run, the private `result.json` records the review
+fingerprint, timestamps, outcome, and individual boot attempts and results. The CLI emits
+the same record but still exits nonzero on failure. A failed candidate with
+`rollbackBoot: true` proves only the isolated rollback check. A consumed
+approval with no readable result (for example, after interruption) is an
+unknown outcome, not success. Inspect the disposable runner before starting
+a new review; the previous approval cannot be replayed.
 
 When automatic Pangolin release checks are enrolled, Activity records a
 redacted notice when a newer stable release is first found or the checker

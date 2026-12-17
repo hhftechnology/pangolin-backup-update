@@ -72,7 +72,8 @@ func TestSQLiteReviewRequiresExactFreshEvidenceAndConsumesOnce(t *testing.T) {
 		if err != nil || string(body) != archive || got != scope || sha != reviewDigest(body) || id != account {
 			t.Errorf("runner did not receive the approved inputs")
 		}
-		return rescueboot.Rehearsal{}, errors.New("isolated execution failed after admission")
+		return rescueboot.Rehearsal{SourceBoot: true, CandidateAttempted: true, RollbackAttempted: true,
+			RollbackUsedFreshSnapshot: true, RollbackBoot: true}, errors.New("private details must stay out of the journal")
 	}
 	var preview bytes.Buffer
 	if err := rehearseSQLiteUpdate(t.Context(), append(args, "--preview"), &preview, observe, runner); err != nil {
@@ -119,6 +120,24 @@ func TestSQLiteReviewRequiresExactFreshEvidenceAndConsumesOnce(t *testing.T) {
 	if launches.Load() != 1 {
 		t.Fatalf("expected one launch even with a failed runner, got %d", launches.Load())
 	}
+	resultPath := filepath.Join(journal, "result.json")
+	body, err := os.ReadFile(resultPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(resultPath)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("result must be private: %v", err)
+	}
+	var result sqliteRehearsalResult
+	if err := json.Unmarshal(body, &result); err != nil || result.ReviewSHA256 != review.ReviewSHA256 ||
+		result.ArchiveSHA256 != review.ArchiveSHA256 || result.StartedAt.IsZero() ||
+		result.FinishedAt.Before(result.StartedAt) || result.Outcome != "failed" ||
+		!result.SourceBoot || !result.CandidateAttempted || !result.RollbackAttempted || !result.RollbackBoot || result.TargetBoot || result.CanApply ||
+		bytes.Contains(body, []byte("private details")) {
+		t.Fatalf("incorrect failure record: %+v (%v)", result, err)
+	}
+
 }
 
 func TestSQLiteReviewRejectsExpiredAndSymlinkedReview(t *testing.T) {

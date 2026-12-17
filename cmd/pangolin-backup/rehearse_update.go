@@ -34,6 +34,14 @@ type sqliteReviewOutput struct {
 	CanApply     bool   `json:"canApply"`
 }
 
+type sqliteRehearsalResult struct {
+	rescueboot.Rehearsal
+	ReviewSHA256 string    `json:"reviewSha256"`
+	StartedAt    time.Time `json:"startedAt"`
+	FinishedAt   time.Time `json:"finishedAt"`
+	Outcome      string    `json:"outcome"`
+}
+
 type sqliteObserve func(context.Context, []byte) (rescueboot.SQLiteUpdateScope, error)
 type sqliteRehearse func(context.Context, io.ReadSeeker, string, string, string, rescueboot.SQLiteUpdateScope) (rescueboot.Rehearsal, error)
 
@@ -109,14 +117,23 @@ func rehearseSQLiteUpdate(ctx context.Context, args []string, out io.Writer, obs
 	if err := writeReviewFile(root, "consumed", []byte(*approved)); err != nil {
 		return fmt.Errorf("could not consume rehearsal approval; use a fresh review directory: %w", err)
 	}
-	result, err := rehearse(ctx, archive, key, *digest, *account, scope)
-	if err != nil {
-		return err
+	startedAt := time.Now().UTC()
+	result, runErr := rehearse(ctx, archive, key, *digest, *account, scope)
+	result.ArchiveSHA256, result.SourceImage, result.TargetImage = *digest, scope.SourceImage, scope.TargetImage
+	outcome := "passed"
+	if runErr != nil {
+		outcome = "failed"
 	}
-	return json.NewEncoder(out).Encode(struct {
-		rescueboot.Rehearsal
-		ReviewSHA256 string `json:"reviewSha256"`
-	}{Rehearsal: result, ReviewSHA256: *approved})
+	body, err := json.Marshal(sqliteRehearsalResult{Rehearsal: result, ReviewSHA256: *approved,
+		StartedAt: startedAt, FinishedAt: time.Now().UTC(), Outcome: outcome})
+	if err != nil {
+		return errors.Join(runErr, err)
+	}
+	if err := writeReviewFile(root, "result.json", body); err != nil {
+		return errors.Join(runErr, fmt.Errorf("could not confirm the durable rehearsal result; inspect the private journal: %w", err))
+	}
+	_, err = out.Write(append(body, '\n'))
+	return errors.Join(runErr, err)
 }
 
 func reviewDigest(body []byte) string {

@@ -21,7 +21,9 @@ type Rehearsal struct {
 	TargetImage                  string `json:"targetImage"`
 	SourceBoot                   bool   `json:"sourceBoot"`
 	TargetBoot                   bool   `json:"targetBoot"`
+	CandidateAttempted           bool   `json:"candidateAttempted"`
 	RollbackBoot                 bool   `json:"rollbackBoot"`
+	RollbackAttempted            bool   `json:"rollbackAttempted"`
 	CandidateUsedWorkingDatabase bool   `json:"candidateUsedWorkingDatabase"`
 	RollbackUsedFreshSnapshot    bool   `json:"rollbackUsedFreshSnapshot"`
 	CanApply                     bool   `json:"canApply"`
@@ -155,26 +157,33 @@ func rehearse(ctx context.Context, baseline, work, archiveDigest string, check r
 		}
 		return nil
 	}
+	result := Rehearsal{ArchiveSHA256: archiveDigest, SourceImage: previousImage, TargetImage: Image}
 	working := filepath.Join(work, "configuration")
 	database, err := stageConfig(baseline, working)
 	if err != nil {
-		return Rehearsal{}, err
+		return result, err
 	}
 	if err := boot(working, database, previousImage); err != nil {
-		return Rehearsal{}, fmt.Errorf("source boot did not pass: %w", err)
+		return result, fmt.Errorf("source boot did not pass: %w", err)
 	}
+	result.SourceBoot = true
+	result.CandidateAttempted = true
 	targetErr := boot(working, database, Image)
+	result.TargetBoot = targetErr == nil
+	result.CandidateUsedWorkingDatabase = result.TargetBoot
 	rollback := filepath.Join(work, "rollback")
 	database, err = stageConfig(baseline, rollback)
 	if err == nil {
+		result.RollbackAttempted = true
 		err = boot(rollback, database, previousImage)
 	}
 	if err != nil {
-		return Rehearsal{}, errors.Join(targetErr, fmt.Errorf("rollback boot did not pass: %w", err))
+		return result, errors.Join(targetErr, fmt.Errorf("rollback boot did not pass: %w", err))
 	}
+	result.RollbackBoot = true
+	result.RollbackUsedFreshSnapshot = true
 	if targetErr != nil {
-		return Rehearsal{}, fmt.Errorf("target boot did not pass; the isolated rollback boot passed: %w", targetErr)
+		return result, fmt.Errorf("target boot did not pass; the isolated rollback boot passed: %w", targetErr)
 	}
-	return Rehearsal{ArchiveSHA256: archiveDigest, SourceImage: previousImage, TargetImage: Image,
-		SourceBoot: true, TargetBoot: true, RollbackBoot: true, CandidateUsedWorkingDatabase: true, RollbackUsedFreshSnapshot: true}, nil
+	return result, nil
 }

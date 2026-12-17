@@ -86,7 +86,9 @@ func TestRehearsalUsesSourceStateAndRestoresUntouchedBytes(t *testing.T) {
 				if err != nil || !report.SourceBoot || !report.TargetBoot || !report.RollbackBoot || !report.CandidateUsedWorkingDatabase || !report.RollbackUsedFreshSnapshot || report.CanApply {
 					t.Fatalf("bad evidence: %+v %v", report, err)
 				}
-			} else if err == nil || report != (Rehearsal{}) {
+			} else if err == nil || !report.SourceBoot || !report.CandidateAttempted || !report.RollbackAttempted ||
+				report.TargetBoot != (mode == "rollback failure") || report.CandidateUsedWorkingDatabase != report.TargetBoot ||
+				report.RollbackBoot != (mode != "rollback failure") || report.RollbackUsedFreshSnapshot != report.RollbackBoot || report.CanApply {
 				t.Fatalf("unverified evidence: %+v %v", report, err)
 			}
 		})
