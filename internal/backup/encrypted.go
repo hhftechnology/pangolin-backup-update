@@ -26,14 +26,9 @@ func CreateEncrypted(dst io.Writer, stagedDir string, limits Limits, recipient s
 	if err := limits.validate(); err != nil {
 		return Manifest{}, err
 	}
-	if len(recipient) > maxAgeKeyInput {
-		return Manifest{}, errAgeRecipient
-	}
-	// ML-KEM-768 + X25519 key compatibility is deliberate. Do not silently accept other key types.
-	key, err := age.ParseHybridRecipient(strings.TrimSpace(recipient))
+	key, err := hybridRecipient(recipient)
 	if err != nil {
-		// Do not propagate parse errors containing any key input.
-		return Manifest{}, errAgeRecipient
+		return Manifest{}, err
 	}
 	w, err := age.Encrypt(dst, key)
 	if err != nil {
@@ -47,6 +42,23 @@ func CreateEncrypted(dst io.Writer, stagedDir string, limits Limits, recipient s
 		return Manifest{}, fmt.Errorf("finish encrypted backup: %w", err)
 	}
 	return m, nil
+}
+
+// ValidateRecipient checks a public hybrid recipient without retaining key material.
+func ValidateRecipient(recipient string) error {
+	_, err := hybridRecipient(recipient)
+	return err
+}
+
+func hybridRecipient(recipient string) (*age.HybridRecipient, error) {
+	if len(recipient) > maxAgeKeyInput {
+		return nil, errAgeRecipient
+	}
+	key, err := age.ParseHybridRecipient(strings.TrimSpace(recipient))
+	if err != nil {
+		return nil, errAgeRecipient
+	}
+	return key, nil
 }
 
 // VerifyEncrypted verifies age stream integrity and the backup manifest.

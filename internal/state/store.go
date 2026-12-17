@@ -20,7 +20,7 @@ import (
 
 const (
 	maxHistory    = 500
-	schemaVersion = 3
+	schemaVersion = 4
 	applicationID = 0x50414255 // PABU
 	openTimeout   = 5 * time.Second
 )
@@ -209,12 +209,21 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 3"); err != nil {
 			return fmt.Errorf("mark rehearsal draft schema: %w", err)
 		}
+		version = 3
+	}
+	if version == 3 {
+		if _, err := tx.ExecContext(ctx, stageArchiveSchema); err != nil {
+			return fmt.Errorf("create staged archive schema: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 4"); err != nil {
+			return fmt.Errorf("mark staged archive schema: %w", err)
+		}
 	}
 	var inventoryTables int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft')").Scan(&inventoryTables); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive')").Scan(&inventoryTables); err != nil {
 		return fmt.Errorf("verify inventory schema: %w", err)
 	}
-	if inventoryTables != 3 {
+	if inventoryTables != 4 {
 		return ErrIncompatibleSchema
 	}
 	var dangling int

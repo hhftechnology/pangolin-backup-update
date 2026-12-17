@@ -35,3 +35,16 @@ pangolin-backup host-preflight --address 192.0.2.10:22 --user pabu-preflight \
 ```
 
 This reports free bytes and whether the helper sees TCP listeners or bound UDP sockets on the declared ports in its Linux network namespace. An empty result does not reserve a port or prove a bind will succeed. It neither scans other hosts nor proves network reachability. A later real Newt and HTTPS rehearsal is required before DNS cutover. Never change firewall or DNS settings based solely on this report.
+
+## Controller: archive an approved staged copy
+
+The opt-in **Backups** screen can seal one operator-staged copy (up to 64 MiB across at most 1,000 entries). It is not a live backup job, a scheduler, or a restore route. On the private controller, configure all four values and an explicit `PABU_PUBLIC_ORIGIN`:
+
+- `PABU_ARCHIVE_STAGE_ID`: a unique, non-sensitive identifier such as `lab-check-01`. Changing the configured stage or recipient requires a new ID.
+- `PABU_ARCHIVE_STAGE_DIRECTORY`: absolute path to a private directory of immutable, already-consistent copies. Mount it read-only in a container. Do not point this at a running database or the live application directory.
+- `PABU_ARCHIVE_VAULT_DIRECTORY`: absolute path to a separate private writable directory; mount durable off-host storage if required. Do not nest it within the stage or vice versa. Both directory paths must be symlink-free with owner-only access. Keep parent paths controlled by the operator.
+- `PABU_ARCHIVE_PUBLIC_RECIPIENT`: the single public hybrid age recipient line. Never set a recovery identity on the controller.
+
+Review the stage and select **Create encrypted archive**. It attempts to produce `<stage-id>.age` without overwriting anything. Concurrent or repeated requests for the same stage cannot start another attempt. The ledger records the reservation before file publication and completion only after publication and sync. An interrupted or unconfirmed result is not safe to retry blindly: inspect the vault separately. Keep the same SQLite state on restart. The schema is v4; preserve an earlier controller-state backup if you may need to run an earlier binary.
+
+A sealed status is not proof of recovery. Copy the artifact through the approved private channel, then verify it and restore it to an empty, isolated destination with the recovery identity as documented above. Check expected contents before relying on it.

@@ -1,0 +1,34 @@
+export type ArchiveAttempt = {
+  status: 'reserved' | 'sealed' | 'unconfirmed'
+  startedAt: string
+  finishedAt?: string
+}
+
+export type StageArchive = { enabled: false; attempt: null } |
+  { enabled: true; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }
+
+function object(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function attempt(value: unknown): value is ArchiveAttempt {
+  return object(value) && (value.status === 'reserved' || value.status === 'sealed' || value.status === 'unconfirmed') &&
+    typeof value.startedAt === 'string' && (value.finishedAt === undefined || typeof value.finishedAt === 'string')
+}
+
+export async function fetchStageArchive(method: 'GET' | 'POST', abort?: AbortSignal): Promise<StageArchive> {
+  const timeout = AbortSignal.timeout(method === 'POST' ? 16000 : 8000)
+  const response = await fetch('/api/v1/staged-archive', {
+    method, credentials: 'same-origin', cache: 'no-store',
+    headers: { Accept: 'application/json' }, signal: abort ? AbortSignal.any([abort, timeout]) : timeout,
+  })
+  const json: unknown = await response.json().catch(() => null)
+  if (!response.ok) throw new Error(object(json) && typeof json.error === 'string' && json.error.length <= 240 ? json.error : 'The controller did not confirm the request.')
+  if (object(json) && json.enabled === false && json.attempt === null) return { enabled: false, attempt: null }
+  if (object(json) && json.enabled === true && typeof json.stageId === 'string' &&
+    /^[a-z0-9][a-z0-9_-]{0,62}$/.test(json.stageId) && json.archiveName === json.stageId + '.age' &&
+    (json.attempt === null || attempt(json.attempt))) {
+    return { enabled: true, stageId: json.stageId, archiveName: json.archiveName, attempt: json.attempt }
+  }
+  throw new Error('The controller returned an invalid archive status.')
+}

@@ -24,6 +24,7 @@ import (
 const maxInventoryBody = 16 << 10
 
 type InventoryOptions struct {
+	StageArchive StageArchiveOptions
 	// EnrollmentsJSON maps key names to operator-provisioned SSH peer identities.
 	// This environment-provided mapping cannot be extended through the UI.
 	EnrollmentsJSON        string
@@ -49,6 +50,7 @@ type inventoryEndpoints struct {
 	provider        providerRead
 	settings        *settingsEndpoints
 	db              inventoryStore
+	archive         *stagedArchiveEndpoints
 	enrollments     map[string]enrollment
 	secretDirectory string
 	sshSlot         chan struct{}
@@ -99,6 +101,11 @@ func makeInventory(settings *settingsEndpoints, db inventoryStore, opts Inventor
 		return nil, errors.New("PABU_DNS_READ_ENROLLMENTS must bind a trusted provider zone to mounted credential references")
 	}
 	e.provider = providerRead{credentials: bindings, check: dnsprovider.Check}
+	archive, err := configureStageArchive(settings, db, opts.StageArchive)
+	if err != nil {
+		return nil, err
+	}
+	e.archive = archive
 	const badEnrollment = "PABU_SSH_ENROLLMENTS must map key reference IDs to an address, sshUser and hostKeyFingerprint"
 	if raw := opts.EnrollmentsJSON; raw != "" {
 		if len(raw) > maxInventoryBody || jsonv2.Unmarshal([]byte(raw), &e.enrollments, jsonv2.RejectUnknownMembers(true)) != nil || e.enrollments == nil || len(e.enrollments) > 64 {
@@ -120,6 +127,8 @@ func makeInventory(settings *settingsEndpoints, db inventoryStore, opts Inventor
 }
 
 func (e *inventoryEndpoints) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/staged-archive", e.archive.status)
+	mux.HandleFunc("POST /api/v1/staged-archive", e.archive.create)
 	mux.HandleFunc("GET /api/v1/rehearsal-draft", e.readRehearsal)
 	mux.HandleFunc("PUT /api/v1/rehearsal-draft", e.saveRehearsal)
 	mux.HandleFunc("GET /api/v1/hosts", e.hosts)

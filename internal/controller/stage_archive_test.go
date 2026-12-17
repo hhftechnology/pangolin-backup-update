@@ -1,0 +1,118 @@
+package controller
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"filippo.io/age"
+	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
+)
+
+const stageArchivePath = "/staged-archive"
+
+func TestStageArchiveSealsAndRecoversFixture(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "stage")
+	vault := filepath.Join(t.TempDir(), "vault")
+	for _, dir := range []string{source, vault} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const content = "verified fixture contents"
+	if err := os.WriteFile(filepath.Join(source, "marker"), []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	key, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _ := inventoryFixture(t, InventoryOptions{StageArchive: StageArchiveOptions{
+		ID: "fixture-01", StageDirectory: source, VaultDirectory: vault, Recipient: key.Recipient().String(),
+	}})
+	assertStatus(t, inventoryRequest(t, h, http.MethodGet, stageArchivePath, nil, "", false), http.StatusUnauthorized)
+	assertStatus(t, inventoryRequest(t, h, http.MethodPost, stageArchivePath, nil, "https://other.example.test", true), http.StatusForbidden)
+	assertStatus(t, inventoryRequest(t, h, http.MethodPost, stageArchivePath, map[string]string{"path": "/var/lib"}, inventoryOrigin, true), http.StatusBadRequest)
+	before := assertDecoded[stageArchiveResponse](t, inventoryRequest(t, h, http.MethodGet, stageArchivePath, nil, "", true), http.StatusOK)
+	if !before.Enabled || before.Attempt != nil {
+		t.Fatalf("bad initial status: %+v", before)
+	}
+	r := inventoryRequest(t, h, http.MethodPost, stageArchivePath, nil, inventoryOrigin, true)
+	made := assertDecoded[stageArchiveResponse](t, r, http.StatusOK)
+	if made.Attempt == nil || made.Attempt.Status != "sealed" || made.Attempt.FinishedAt == nil ||
+		strings.Contains(r.Body.String(), key.Recipient().String()) || strings.Contains(r.Body.String(), vault) {
+		t.Fatalf("bad completion status: %+v", made)
+	}
+	assertStatus(t, inventoryRequest(t, h, http.MethodPost, stageArchivePath, nil, inventoryOrigin, true), http.StatusConflict)
+	path := filepath.Join(vault, "fixture-01.age")
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	wrongKey, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backup.VerifyEncrypted(f, backup.DefaultLimits(), wrongKey.String()); err == nil {
+		t.Fatal("wrong off-host identity accepted")
+	}
+	if _, err := f.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backup.VerifyEncrypted(f, backup.DefaultLimits(), key.String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "new-restore")
+	if _, err := backup.RestoreEncrypted(f, dest, backup.DefaultLimits(), key.String()); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dest, "marker"))
+	if err != nil || string(data) != content {
+		t.Fatal("independent restore did not recover exact contents")
+	}
+}
+
+func TestStageArchiveLeavesExistingArtifactUntouched(t *testing.T) {
+	source, vault := t.TempDir(), t.TempDir()
+	for _, dir := range []string{source, vault} {
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if privateIndependentDirectories(source, filepath.Join(source, "vault")) || privateIndependentDirectories(vault, vault) {
+		t.Fatal("nested or identical stage and vault accepted")
+	}
+	if err := os.WriteFile(filepath.Join(source, "marker"), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const marker = "existing-file"
+	target := filepath.Join(vault, "collision.age")
+	if err := os.WriteFile(target, []byte(marker), 0600); err != nil {
+		t.Fatal(err)
+	}
+	key, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _ := inventoryFixture(t, InventoryOptions{StageArchive: StageArchiveOptions{
+		ID: "collision", StageDirectory: source, VaultDirectory: vault, Recipient: key.Recipient().String(),
+	}})
+	made := assertDecoded[stageArchiveResponse](t, inventoryRequest(t, h, http.MethodPost, stageArchivePath, nil, inventoryOrigin, true), http.StatusOK)
+	if made.Attempt == nil || made.Attempt.Status != "unconfirmed" {
+		t.Fatalf("an occupied destination was marked sealed: %+v", made)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil || string(data) != marker {
+		t.Fatal("archive at occupied destination was changed")
+	}
+}

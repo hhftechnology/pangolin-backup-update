@@ -1,0 +1,85 @@
+import { useEffect, useRef, useState } from 'react'
+import { Badge } from './yads/components/Badge'
+import { Banner } from './yads/components/Banner'
+import { Button } from './yads/components/Button'
+import { Card } from './yads/components/Card'
+import { Heading, Text } from './yads/components/Text'
+import { fetchStageArchive, type StageArchive } from './stage-archive-api'
+
+export function StagedBackup() {
+  const [value, setValue] = useState<StageArchive>()
+  const [generation, setGeneration] = useState(0)
+  const [problem, setProblem] = useState('')
+  const [review, setReview] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const reviewHeading = useRef<HTMLHeadingElement>(null)
+  const resultHeading = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchStageArchive('GET', controller.signal).then(
+      next => { if (!controller.signal.aborted) setValue(next) },
+      () => { if (!controller.signal.aborted) setProblem('Could not read the staged archive status.') },
+    )
+    return () => controller.abort()
+  }, [generation])
+
+  function refresh() {
+    setProblem('')
+    setReview(false)
+    setValue(undefined)
+    setGeneration(previous => previous + 1)
+  }
+
+  async function create() {
+    if (busy || !review || value?.enabled !== true || value.attempt) return
+    setBusy(true)
+    try {
+      setValue(await fetchStageArchive('POST'))
+      setReview(false)
+      requestAnimationFrame(() => resultHeading.current?.focus())
+    } catch (err) {
+      setReview(false)
+      setProblem(err instanceof Error ? err.message : 'The result is unknown. Refresh before taking further action.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const attempt = value?.attempt
+  return <div className="flex max-w-240 flex-col gap-4">
+    <Card padding={4} className="gap-2 sm:p-6">
+      <Heading level={2} size="xl">Staged encrypted backup</Heading>
+      <Text color="subtle">Seal an operator-prepared, consistent copy into the private vault. This does not capture a live database or run a restore.</Text>
+    </Card>
+    <Card padding={4} className="gap-4 sm:p-6">
+      {problem ? <>
+        <Banner type="danger" title={problem} />
+        <div><Button type="button" onClick={refresh}>Refresh status</Button></div>
+      </> : !value ? <Text role="status">Loading backup status…</Text> : !value.enabled ? <>
+        <Heading level={3} size="lg">No stage configured</Heading>
+        <Text color="subtle">An administrator must configure a private stage, vault, and public age recipient on this controller.</Text>
+      </> : attempt ? <>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Heading ref={resultHeading} tabIndex={-1} level={3} size="lg">Archive result</Heading>
+          <Badge>{attempt.status === 'sealed' ? 'Sealed, not restore-tested' : 'Not confirmed'}</Badge>
+        </div>
+        <Text className="wrap-anywhere">{value.archiveName}</Text>
+        {attempt.status === 'sealed' ?
+          <Text color="subtle">The encrypted archive was written. Verify and restore it separately with the off-host recovery identity before relying on it.</Text> :
+          <Banner type="warning" title="Do not retry this stage automatically">The operation may still be running, or the result may not have been recorded. Check the private vault before using another stage ID.</Banner>}
+        <div><Button type="button" appearance="secondary" onClick={refresh}>Refresh status</Button></div>
+      </> : <>
+        <Heading ref={reviewHeading} tabIndex={-1} level={3} size="lg">{review ? 'Review archive creation' : 'Ready to archive'}</Heading>
+        <Text className="wrap-anywhere">{value.stageId} → {value.archiveName}</Text>
+        <Text color="subtle">{review ? 'Confirm this is a consistent staged copy. The controller will not contact a server, change DNS, or replace an existing file.' : 'Only the configured staged copy is in scope. The recovery identity stays off the controller.'}</Text>
+        <div className="flex flex-wrap gap-2">
+          {review ? <>
+            <Button type="button" disabled={busy} onClick={() => { void create() }}>{busy ? 'Sealing…' : 'Create encrypted archive'}</Button>
+            <Button type="button" disabled={busy} appearance="secondary" onClick={() => { setReview(false); requestAnimationFrame(() => reviewHeading.current?.focus()) }}>Back</Button>
+          </> : <Button type="button" onClick={() => { setReview(true); requestAnimationFrame(() => reviewHeading.current?.focus()) }}>Review stage</Button>}
+        </div>
+      </>}
+    </Card>
+  </div>
+}

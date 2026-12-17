@@ -5,7 +5,7 @@
   <p><a href="#run-the-dev-preview">Run the dev preview</a> · <a href="docs/architecture.md">Architecture</a> · <a href="https://github.com/hhftechnology/pangolin-backup-update/releases">Releases</a> · <a href="https://forum.hhf.technology/">HHF community</a></p>
 </div>
 
-> **Development branch.** This is a clean rewrite in progress, not a replacement you can deploy for production recovery yet. This preview runs the authenticated Overview, Settings, Activity, and safety guide. The backup format, DNS plan, release lookup, and migration gate are separately tested Go packages. Real VPS deployment, backup scheduling, provider writes, CrowdSec migration, and automated upgrade are not enabled.
+> **Development branch.** This is a clean rewrite in progress, not a replacement you can deploy for production recovery yet. This preview runs the authenticated YADS dashboard, VPS and DNS inventory, rehearsal planning, Settings, Activity, and safety guide. Optional staged archive creation seals an operator-prepared copy into a private vault. Live snapshot capture, backup scheduling, provider writes, CrowdSec migration, and automated upgrade are not enabled.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/overview.webp">
@@ -110,7 +110,7 @@ Open **http://127.0.0.1:8088/** and enter username `operator` and the value stor
 | --- | --- | --- |
 | `PABU_LISTEN` | `:8080` | Address inside the container; Compose publishes it to host loopback only |
 | `PABU_PROJECT` | `pangolin` | Override and lock the Compose project shown in Settings |
-| `PABU_BACKUP_DIRECTORY` | `/data/backups` | Override and lock the backup destination shown in Settings; this release does not create backups |
+| `PABU_BACKUP_DIRECTORY` | `/data/backups` | Override and lock the backup path shown in Settings. Staged archive creation uses its separately configured vault. |
 | `PABU_STATE_PATH` | `/data/controller.sqlite` | Local SQLite state in the private persistent volume |
 | `PABU_PUBLIC_ORIGIN` | Loopback only unless configured | Exact trusted HTTPS origin (or loopback HTTP) for settings changes |
 | `PABU_OPERATOR_TOKEN_FILE` | `/run/secrets/operator_token` | A readable file containing a strong operator credential |
@@ -123,7 +123,7 @@ Use the [tailnet-only Tailscale Serve setup and phone recovery checklist](docs/p
 
 ## Secure transfer tools (dev)
 
-See the [encrypted archive and read-only SSH preflight guide](docs/secure-transfer.md). The tools require an already-consistent snapshot and a separately enrolled helper. They do not yet stop services, migrate a live VPS, or write DNS.
+See the [staged archive, independent recovery, and read-only SSH preflight guide](docs/secure-transfer.md). The tools require an already-consistent snapshot and a separately enrolled helper. They do not yet stop services, migrate a live VPS, or write DNS.
 
 ## Do’s and don’ts
 

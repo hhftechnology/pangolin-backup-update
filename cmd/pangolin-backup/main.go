@@ -86,6 +86,10 @@ func run(ctx context.Context) (result error) {
 		Version: version, Project: project, BackupDirectory: directory,
 		ProjectLocked: projectLocked, BackupDirectoryLocked: backupDirectoryLocked,
 	}, token, env("PABU_PUBLIC_ORIGIN", ""), db, controller.InventoryOptions{
+		StageArchive: controller.StageArchiveOptions{
+			ID: env("PABU_ARCHIVE_STAGE_ID", ""), StageDirectory: env("PABU_ARCHIVE_STAGE_DIRECTORY", ""),
+			VaultDirectory: env("PABU_ARCHIVE_VAULT_DIRECTORY", ""), Recipient: env("PABU_ARCHIVE_PUBLIC_RECIPIENT", ""),
+		},
 		DNSReadEnrollmentsJSON: env("PABU_DNS_READ_ENROLLMENTS", ""),
 		DNSSecretDirectory:     env("PABU_DNS_SECRET_DIR", "/run/secrets"),
 		EnrollmentsJSON:        env("PABU_SSH_ENROLLMENTS", ""),

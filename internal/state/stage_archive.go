@@ -1,0 +1,102 @@
+package state
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"regexp"
+	"time"
+)
+
+const stageArchiveSchema = `
+ CREATE TABLE stage_archive (
+  stage_id TEXT PRIMARY KEY CHECK(length(stage_id) BETWEEN 1 AND 63),
+  status TEXT NOT NULL CHECK(status IN ('reserved','sealed','unconfirmed')),
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  CHECK((finished_at IS NULL) = (status = 'reserved'))
+ ) STRICT;
+`
+
+var stageIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+var ErrStageArchiveExists = errors.New("this stage already has a recorded attempt")
+
+func ValidStageID(id string) bool { return stageIDPattern.MatchString(id) }
+
+type StageArchive struct {
+	Status     string     `json:"status"`
+	StartedAt  time.Time  `json:"startedAt"`
+	FinishedAt *time.Time `json:"finishedAt,omitempty"`
+}
+
+func (s *Store) StageArchive(ctx context.Context, id string) (*StageArchive, error) {
+	var value StageArchive
+	var started string
+	var finished sql.NullString
+	err := s.db.QueryRowContext(ctx, "SELECT status, started_at, finished_at FROM stage_archive WHERE stage_id = ?", id).
+		Scan(&value.Status, &started, &finished)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read stage archive state: %w", err)
+	}
+	value.StartedAt, err = time.Parse(time.RFC3339Nano, started)
+	if err != nil {
+		return nil, fmt.Errorf("parse stage archive start: %w", err)
+	}
+	if finished.Valid {
+		stamp, err := time.Parse(time.RFC3339Nano, finished.String)
+		if err != nil {
+			return nil, fmt.Errorf("parse stage archive completion: %w", err)
+		}
+		value.FinishedAt = &stamp
+	}
+	return &value, nil
+}
+
+func (s *Store) ReserveStageArchive(ctx context.Context, id string, now time.Time) error {
+	if !ValidStageID(id) || now.IsZero() {
+		return errors.New("invalid stage archive reservation")
+	}
+	result, err := s.db.ExecContext(ctx, `
+	 INSERT INTO stage_archive (stage_id, status, started_at)
+	 VALUES (?, 'reserved', ?) ON CONFLICT(stage_id) DO NOTHING
+	`, id, now.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return fmt.Errorf("reserve stage archive: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read stage archive reservation result: %w", err)
+	}
+	if rows == 0 {
+		return ErrStageArchiveExists
+	}
+	return nil
+}
+
+func (s *Store) FinishStageArchive(ctx context.Context, id string, sealed bool, now time.Time) error {
+	if !ValidStageID(id) || now.IsZero() {
+		return errors.New("invalid stage archive completion")
+	}
+	status := "unconfirmed"
+	if sealed {
+		status = "sealed"
+	}
+	result, err := s.db.ExecContext(ctx, `
+	 UPDATE stage_archive SET status = ?, finished_at = ? WHERE stage_id = ? AND status = 'reserved'
+	`, status, now.UTC().Format(time.RFC3339Nano), id)
+	if err != nil {
+		return fmt.Errorf("record archive result: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read archive completion result: %w", err)
+	}
+	if rows != 1 {
+		return errors.New("archive reservation is not active")
+	}
+	return nil
+}
