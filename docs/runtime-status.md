@@ -57,4 +57,6 @@ Save private `service-inventory` output and supply a separate private JSON file 
 pangolin-backup plan-update --inventory observed-services.json --targets update-targets.json
 ```
 
+In the authenticated Overview, open **Pangolin releases**, choose the same two JSON files under **Selective update dry run**, then click **Preview changes**. The controller compares the selected data in memory after that click; it does not save the files or provide an apply action.
+
 The command does not touch Docker or contact a registry. It holds stopped, missing, unknown or changed source observations and cross-repository substitutions. It prints only selected services. A proposal is not approval and does not prove that a new version works with the source or its companions. Before any applied update, re-observe the live image IDs, verify exact version compatibility, and rehearse recovery and rollback from a verified backup of the same stack. This version cannot apply a plan.

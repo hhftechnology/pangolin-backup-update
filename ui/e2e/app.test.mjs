@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdir, readFile, readdir } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { after, before, test } from 'node:test'
 import puppeteer from 'puppeteer-core'
 
@@ -33,6 +34,8 @@ let updateMode = 'fresh'
 let updatePayload
 let scheduleMode = 'off'
 let automaticReleaseMode = 'off'
+let selectivePreviewRequests = []
+let selectivePreviewMode = 'review'
 let overviewMode = 'ok'
 let unblock
 
@@ -90,6 +93,26 @@ before(async () => {
             verified: stamp, tag: 'v2.0.0', status: 'update_available', stale: automaticReleaseMode === 'rate_limited',
           } }
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result))
+      return
+    }
+    if (req.url === '/api/v1/update-plan' && req.method === 'POST') {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const body = JSON.parse(Buffer.concat(chunks).toString())
+      selectivePreviewRequests.push({ body, origin: req.headers.origin })
+      if (selectivePreviewMode === 'rejected') {
+        res.writeHead(422, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'untrusted text not for UI' }))
+        return
+      }
+      const statuses = ['unchanged', 'review_required', 'held_incomplete_observation', 'held_current_image_changed', 'held_repository_changed']
+      const changes = selectivePreviewMode === 'empty' ? [] : body.targets.targets.map((target, index) => ({
+        container: target.container, targetImage: target.targetImage,
+        sourceImage: body.inventory.services[index].configuredImage,
+        sourceImageId: body.inventory.services[index].imageId, status: statuses[index],
+      }))
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        dryRun: true, canApply: selectivePreviewMode === 'unsafe', changes, requiredBeforeApply: ['A verified backup is required.'],
+      }))
       return
     }
     if (req.url === '/api/v1/overview') {
@@ -644,4 +667,62 @@ test('automatic release status distinguishes off, enrolled, stale, rate-limited 
   automaticReleaseMode = 'malformed'
   await refresh()
   await see('Could not read automatic release status.')
+}))
+
+test('selective update preview submits bounded local JSON only on click and never exposes apply', () => withPage(async page => {
+  await page.setViewport({ width: 390, height: 844 })
+  const fixture = await mkdtemp(join(tmpdir(), 'pabu-preview-json-'))
+  try {
+    const inventoryFile = join(fixture, 'inventory.json')
+    const targetsFile = join(fixture, 'targets.json')
+    const oversizeFile = join(fixture, 'oversize.json')
+    const id = 'sha256:' + '1'.repeat(64)
+    const ref = 'docker.io/fosrl/' + 'longrepositoryname'.repeat(7) + ':1.28.3@sha256:' + '2'.repeat(64)
+    const services = ['pangolin', 'newt', 'traefik', 'gerbil', 'worker'].map(container => ({
+      container, state: 'running', configuredImage: 'docker.io/fosrl/pangolin:1.28.2', imageId: id,
+    }))
+    const targets = services.map(({ container }) => ({ container, expectedImageId: id, targetImage: ref }))
+    await writeFile(inventoryFile, JSON.stringify({ services }))
+    await writeFile(targetsFile, JSON.stringify({ targets }))
+    await writeFile(oversizeFile, 'x'.repeat(8 * 1024 + 1))
+    await page.goto(origin, { waitUntil: 'domcontentloaded' })
+    const section = 'section[aria-labelledby="selective-update-preview-heading"]'
+    const see = text => page.waitForFunction((selector, value) => document.querySelector(selector)?.textContent?.includes(value), {}, section, text)
+    const upload = async (selector, path) => {
+      const field = await page.waitForSelector(selector)
+      assert.ok(field)
+      await field.uploadFile(path)
+      await field.dispose()
+    }
+    const preview = () => page.locator('::-p-aria([name="Preview changes"][role="button"])').click()
+    await see('No preview yet.')
+    await upload('#preview-inventory-file', inventoryFile)
+    await upload('#preview-targets-file', oversizeFile)
+    assert.equal(selectivePreviewRequests.length, 0)
+    await preview()
+    await see('8 KiB maximum')
+    assert.equal(selectivePreviewRequests.length, 0)
+    await upload('#preview-targets-file', targetsFile)
+    await preview()
+    for (const label of ['Dry run only', 'Unchanged', 'Review required', 'Held: incomplete observation',
+      'Held: current image changed', 'Held: repository changed', 'A verified backup is required.']) await see(label)
+    assert.deepEqual(selectivePreviewRequests[0], { body: { inventory: { services }, targets: { targets } }, origin })
+    assert.equal(await page.$eval(section, el => el.querySelectorAll('button').length), 1)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+    selectivePreviewMode = 'unsafe'
+    await preview()
+    await see('Could not verify the dry-run preview.')
+    assert.equal(await page.$eval(section, el => el.textContent.includes('Review required')), false)
+    selectivePreviewMode = 'rejected'
+    await preview()
+    await see('The controller rejected the inputs.')
+    assert.equal(await page.$eval(section, el => el.textContent.includes('untrusted text not for UI')), false)
+    selectivePreviewMode = 'empty'
+    await preview()
+    await see('No changes to preview.')
+  } finally {
+    selectivePreviewRequests = []
+    selectivePreviewMode = 'review'
+    await rm(fixture, { recursive: true, force: true })
+  }
 }))

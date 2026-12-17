@@ -37,6 +37,7 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 	}
 	mux.HandleFunc("POST /api/v1/pangolin-update-check", releaseChecker.serveHTTP)
 	mux.HandleFunc("GET /api/v1/pangolin-update-status", settings.automatic.status)
+	mux.HandleFunc("POST /api/v1/update-plan", settings.updatePreview)
 	if settings.inventory != nil {
 		settings.inventory.routes(mux)
 	}

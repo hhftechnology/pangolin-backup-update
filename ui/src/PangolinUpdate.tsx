@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { SelectiveUpdatePreview } from './SelectiveUpdatePreview'
 import { AutomaticReleaseStatus } from './AutomaticReleaseStatus'
 import { Badge } from './yads/components/Badge'
 import { Button } from './yads/components/Button'
@@ -99,6 +100,7 @@ export function PangolinUpdate() {
           {tag && <Link href={`https://github.com/fosrl/pangolin/releases/tag/${tag}`}>Read official release notes</Link>}
         </>}
       </div>
+      <SelectiveUpdatePreview />
     </Card>
   </section>
 }
