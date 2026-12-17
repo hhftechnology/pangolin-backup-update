@@ -144,3 +144,7 @@ jobs:
           exit-code: '1'
           scanners: vuln
           severity: HIGH,CRITICAL
+      - name: Cold restore real Pangolin on an internal network
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        timeout-minutes: 6
+        run: bash tests/pangolin-cold-restore.sh "$RUNNER_TEMP/pabu-amd64"
