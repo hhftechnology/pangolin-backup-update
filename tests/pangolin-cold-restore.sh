@@ -478,6 +478,17 @@ printf '%s\n' 'Isolated Pangolin boot proof passed with the original fixture acc
 
 phase=generated-https-rehearsal
 leaf_sha=$(openssl x509 -in "$source/config/tls/server.pem" -outform DER | sha256sum | cut -d' ' -f1)
+phase=operator-https-boot-check
+"$binary" rehearse-https-rescue --isolated-local-docker --source-version 1.28.3 \
+  --archive "$lab/fixture.age" --identity-file "$lab/recovery" --server-secret-file "$lab/server-secret" \
+  --expected-sha256 "$expected_fixture" --origin "$origin" --base-domain fixture.test \
+  --leaf-sha256 "$leaf_sha" --ca-file "$lab/ca.pem" --account-sha256 "$expected_account" |
+  jq -e --arg archive "$expected_fixture" --arg leaf "$leaf_sha" --arg origin "$origin" \
+   '.archiveSha256 == $archive and .leafSha256 == $leaf and .origin == $origin and .setupComplete and .accountPresent and (.canCutOver|not)' >/dev/null
+test -z "$(docker ps -aq --filter 'label=com.docker.compose.project' --filter 'name=pabu-https-')"
+test -z "$(docker network ls -q --filter 'label=com.docker.compose.project' --filter 'name=pabu-https-')"
+printf '%s\n' 'Operator HTTPS rehearsal booted the stock profile, verified the pinned TLS identity and original account, and cleaned up.'
+phase=generated-https-rehearsal
 "$binary" prepare-https-rescue --source-version 1.28.3 --archive "$lab/fixture.age" --identity-file "$lab/recovery" \
   --server-secret-file "$lab/server-secret" --expected-sha256 "$expected_fixture" --origin "$origin" \
   --base-domain fixture.test --leaf-sha256 "$leaf_sha" --ca-file "$lab/ca.pem" --destination "$lab/https-project"

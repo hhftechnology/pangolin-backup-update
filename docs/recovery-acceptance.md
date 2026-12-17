@@ -90,3 +90,13 @@ only prepares files. Use the project only on a disposable Linux host for
 rehearsal, once the two pinned images are loaded. This profile does not launch
 Gerbil, Newt, CrowdSec, or external integrations and is not a production
 restore or cutover approval.
+
+On a disposable, non-root Linux amd64 Docker and Compose host, use
+`rehearse-https-rescue` with the same flags, replacing `--destination`
+with `--isolated-local-docker --account-sha256 "$ACCOUNT_ID_SHA256"`.
+Record that account ID digest independently before recovery. This command
+regenerates and temporarily boots the profile itself, checks pinned HTTPS
+health and setup, verifies that the account ID is present before and after
+boot, and tears down the generated project. It does not attempt a login,
+bring up companion services, or leave a deployment running. A successful
+report is not a cutover approval.

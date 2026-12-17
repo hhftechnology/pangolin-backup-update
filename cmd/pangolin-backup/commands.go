@@ -23,7 +23,7 @@ import (
 )
 
 func command(ctx context.Context, args []string, out io.Writer) error {
-	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, probe-staged-pangolin, boot-rescue, check-upstream, service-inventory, plan-update, recheck-update, rehearse-sqlite-update, or prepare-https-rescue"
+	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, probe-staged-pangolin, boot-rescue, check-upstream, service-inventory, plan-update, recheck-update, rehearse-sqlite-update, prepare-https-rescue, or rehearse-https-rescue"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -49,7 +49,9 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 	case "rehearse-sqlite-update":
 		return rehearseSQLiteUpdate(ctx, args[1:], out, rescueboot.RehearseSQLiteUpdate)
 	case "prepare-https-rescue":
-		return prepareHTTPSRescue(ctx, args[1:], out)
+		return httpsRescueCommand(ctx, args[1:], out, false)
+	case "rehearse-https-rescue":
+		return httpsRescueCommand(ctx, args[1:], out, true)
 	case "check-upstream":
 		return checkUpstream(ctx, args[1:], out, upstream.Check)
 	default:

@@ -171,14 +171,18 @@ func checkAccount(ctx context.Context, database, expected string) (resultErr err
 type localDocker struct{ bin, conf string }
 
 func (e localDocker) call(ctx context.Context, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 9*time.Second)
+	return e.callInput(ctx, 9*time.Second, nil, args...)
+}
+
+func (e localDocker) callInput(ctx context.Context, deadline time.Duration, input io.Reader, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
 	args = append([]string{"--config", e.conf, "--host=unix:///var/run/docker.sock"}, args...)
 	cmd := exec.CommandContext(ctx, e.bin, args...)
 	cmd.WaitDelay = time.Second
 	cmd.Env = []string{"HOME=" + e.conf, "PATH=/usr/bin:/bin", "LANG=C"}
 	var out cappedOutput
-	cmd.Stdout, cmd.Stderr = &out, io.Discard
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, &out, io.Discard
 	if err := cmd.Run(); err != nil {
 		return nil, err
 	}

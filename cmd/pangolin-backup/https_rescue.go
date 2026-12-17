@@ -2,16 +2,22 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
+	"github.com/hhftechnology/pangolin-backup-update/internal/rescueboot"
 )
 
-func prepareHTTPSRescue(ctx context.Context, args []string, out io.Writer) error {
-	f := flagsFor("prepare-https-rescue")
+func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot bool) (resultErr error) {
+	name, extra := "prepare-https-rescue", "--destination NEWDIR"
+	if boot {
+		name, extra = "rehearse-https-rescue", "--isolated-local-docker --account-sha256 DIGEST"
+	}
+	f := flagsFor(name)
 	profile := backup.HTTPSRescueProfile{}
 	f.StringVar(&profile.Origin, "origin", "", "unchanged dashboard HTTPS origin")
 	f.StringVar(&profile.BaseDomain, "base-domain", "", "unchanged base domain")
@@ -21,17 +27,20 @@ func prepareHTTPSRescue(ctx context.Context, args []string, out io.Writer) error
 	secretFile := f.String("server-secret-file", "", "private file containing the original Pangolin server secret")
 	identity := f.String("identity-file", "", "private recovery identity file")
 	digest := f.String("expected-sha256", "", "independently recorded ciphertext SHA-256")
-	dest := f.String("destination", "", "new project directory in a private parent")
+	var dest, account string
+	var allowDocker bool
+	if boot {
+		f.BoolVar(&allowDocker, "isolated-local-docker", false, "permit boot on a disposable local Docker host")
+		f.StringVar(&account, "account-sha256", "", "independently recorded preexisting account ID SHA-256")
+	} else {
+		f.StringVar(&dest, "destination", "", "new project directory in a private parent")
+	}
 	caFile := f.String("ca-file", "", "optional trusted PEM CA for the original hostname")
-	if err := f.Parse(args); err != nil || f.NArg() != 0 || *version != "1.28.3" || *input == "" || *identity == "" || *secretFile == "" || *digest == "" || *dest == "" ||
-		profile.Origin == "" || profile.BaseDomain == "" || profile.LeafSHA256 == "" {
-		return errors.New("use prepare-https-rescue --source-version 1.28.3 --archive FILE --identity-file FILE --server-secret-file FILE --expected-sha256 DIGEST --origin HTTPS_ORIGIN --base-domain NAME --leaf-sha256 DIGEST --destination NEWDIR [--ca-file CA]")
+	if err := f.Parse(args); err != nil || f.NArg() != 0 || *version != "1.28.3" || *input == "" || *identity == "" ||
+		*secretFile == "" || !validReviewDigest(*digest) || profile.Origin == "" || profile.BaseDomain == "" ||
+		!validReviewDigest(profile.LeafSHA256) || (boot && (!allowDocker || !validReviewDigest(account))) || (!boot && dest == "") {
+		return fmt.Errorf("use %s --source-version 1.28.3 --archive FILE --identity-file FILE --server-secret-file FILE --expected-sha256 DIGEST --origin HTTPS_ORIGIN --base-domain NAME --leaf-sha256 DIGEST %s [--ca-file CA]", name, extra)
 	}
-	roots, err := stagedRoots(*caFile)
-	if err != nil {
-		return err
-	}
-	profile.Roots = roots
 	secret, err := readBounded(*secretFile, true, 257)
 	if err != nil {
 		return errors.New("could not read the private original Pangolin server secret")
@@ -45,7 +54,27 @@ func prepareHTTPSRescue(ctx context.Context, args []string, out io.Writer) error
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(backup.PrepareHTTPSRescue(ctx, cancelReader{ctx, archive}, *dest, profile, key, *digest), archive.Close()); err != nil {
+	defer func() { resultErr = errors.Join(resultErr, archive.Close()) }()
+	reader := cancelReader{ctx, archive}
+	if boot {
+		var ca []byte
+		if *caFile != "" {
+			ca, err = readBounded(*caFile, false, 64<<10)
+			if err != nil || len(ca) == 0 {
+				return errors.New("could not read the trusted rehearsal CA file")
+			}
+		}
+		report, err := rescueboot.RunHTTPS(ctx, reader, profile, ca, key, *digest, account)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(report)
+	}
+	profile.Roots, err = stagedRoots(*caFile)
+	if err != nil {
+		return err
+	}
+	if err := backup.PrepareHTTPSRescue(ctx, reader, dest, profile, key, *digest); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintln(out, "Prepared a private, isolated Pangolin and Traefik HTTPS rehearsal. No services started, and no DNS changed.")

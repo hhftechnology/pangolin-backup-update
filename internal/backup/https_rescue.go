@@ -266,6 +266,7 @@ func httpsRescueCompose(hostname, uid string) ([]byte, error) {
 	service := func(image, mount string, aliases []string) map[string]any {
 		return map[string]any{
 			"image": image, "pull_policy": "never", "user": uid,
+			"logging":  map[string]string{"driver": "none"},
 			"cap_drop": []string{"ALL"}, "security_opt": []string{"no-new-privileges:true"},
 			"volumes": []string{mount}, "networks": map[string]any{"rehearsal": map[string]any{"aliases": aliases}},
 		}
