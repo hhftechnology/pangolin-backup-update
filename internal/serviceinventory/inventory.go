@@ -83,14 +83,36 @@ func RunLocalWithPins(ctx context.Context, manifest []byte, official func(string
 	return runLocal(ctx, manifest, official)
 }
 
-func runLocal(ctx context.Context, manifest []byte, official func(string) (string, bool)) (_ Report, resultErr error) {
+func runLocal(ctx context.Context, manifest []byte, official func(string) (string, bool)) (Report, error) {
 	names, err := enrollment(manifest)
 	if err != nil {
 		return Report{}, err
 	}
+	var report Report
+	err = withLocalDocker(func(docker, dir string) error {
+		containers := func(ctx context.Context, name string) ([]byte, error) {
+			return probe(ctx, docker, dir, name)
+		}
+		var err error
+		report, err = observe(ctx, names, containers)
+		if err != nil || official == nil {
+			return err
+		}
+		report, err = addLocalPins(ctx, report, official, containers, func(ctx context.Context, id string) ([]byte, error) {
+			if !imageID.MatchString(id) {
+				return nil, errors.New("invalid immutable local image identity")
+			}
+			return probeDocker(ctx, docker, dir, "image", imageProjection, id)
+		})
+		return err
+	})
+	return report, err
+}
+
+func withLocalDocker(run func(string, string) error) (resultErr error) {
 	info, err := os.Lstat(socket)
 	if err != nil || info.Mode()&os.ModeSocket == 0 {
-		return Report{}, errors.New("the explicit local Docker socket is not available")
+		return errors.New("the explicit local Docker socket is not available")
 	}
 	var docker string
 	for _, candidate := range []string{"/usr/bin/docker", "/usr/local/bin/docker"} {
@@ -101,31 +123,18 @@ func runLocal(ctx context.Context, manifest []byte, official func(string) (strin
 		}
 	}
 	if docker == "" {
-		return Report{}, errors.New("a trusted system Docker CLI was not found")
+		return errors.New("a trusted system Docker CLI was not found")
 	}
 	dir, err := os.MkdirTemp("", "pabu-service-inventory-")
 	if err != nil {
-		return Report{}, errors.New("could not prepare private Docker CLI settings")
+		return errors.New("could not prepare private Docker CLI settings")
 	}
 	defer func() {
 		if err := os.RemoveAll(dir); err != nil {
 			resultErr = errors.Join(resultErr, errors.New("could not clean private Docker CLI settings"))
 		}
 	}()
-	containers := func(ctx context.Context, name string) ([]byte, error) {
-		return probe(ctx, docker, dir, name)
-	}
-	report, err := observe(ctx, names, containers)
-	if err != nil || official == nil {
-		return report, err
-	}
-	images := func(ctx context.Context, id string) ([]byte, error) {
-		if !imageID.MatchString(id) {
-			return nil, errors.New("invalid immutable local image identity")
-		}
-		return probeDocker(ctx, docker, dir, "image", imageProjection, id)
-	}
-	return addLocalPins(ctx, report, official, containers, images)
+	return run(docker, dir)
 }
 
 func probe(ctx context.Context, docker, settings, name string) ([]byte, error) {

@@ -81,6 +81,13 @@ review after container recreation, source-image drift, or a changed target.
 A match applies only to the instant of observation. It does not lock Docker
 state, verify recovery, grant approval, or start an update.
 
+Add `--require-local-targets` to also require each changed image to be present
+on the local Docker engine at the reviewed official registry digest. The check
+reports the local image ID without pulling anything and rechecks the exact
+source container after reading image metadata. An absent target or source
+drift fails. This check does not test platform compatibility, reserve images,
+or authorize live application.
+
 ### Dry-run offline Quick Rescue
 
 Under Backups, open **Plan offline Quick Rescue** on an enrolled, sealed recovery

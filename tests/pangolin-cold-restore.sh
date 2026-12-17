@@ -415,7 +415,20 @@ update_sha=$("$binary" plan-update --inventory "$lab/update-observed.json" --tar
     .planSha256 | select(test("^[0-9a-f]{64}$"))')
 check_update=("$binary" recheck-update --local-docker --manifest "$lab/update-services.json" \
   --targets "$lab/pinned-update.json" --reviewed-sha256 "$update_sha")
-"${check_update[@]}" >/dev/null
+"${check_update[@]}" --require-local-targets |
+  jq -e --arg pin "$pangolin" --arg id "$target_image_id" \
+    '.dryRun and (.canApply | not) and (.localTargets | length == 1 and .[0].image == $pin and .[0].imageId == $id)' >/dev/null
+missing_pin="${pangolin%@*}@sha256:$(printf '%064d' 0)"
+jq --arg image "$missing_pin" '.targets[0].targetImage = $image' "$lab/pinned-update.json" > "$lab/absent-update.json"
+missing_review=$("$binary" plan-update --inventory "$lab/update-observed.json" --targets "$lab/absent-update.json" | jq -er '.planSha256')
+if "$binary" recheck-update --local-docker --manifest "$lab/update-services.json" --targets "$lab/absent-update.json" \
+  --reviewed-sha256 "$missing_review" --require-local-targets > "$lab/recheck-absent.json" 2> "$lab/recheck-absent.err"; then
+  echo 'An absent local target was accepted.' >&2
+  exit 1
+fi
+test ! -s "$lab/recheck-absent.json"
+grep -q 'no image was pulled' "$lab/recheck-absent.err"
+printf '%s\n' 'Exact reviewed target resolved locally; an absent digest was refused without pulling or changing a container.'
 
 phase=update-fixture-upgrade
 docker stop "$name-app" >/dev/null

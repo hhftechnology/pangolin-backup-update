@@ -3,6 +3,7 @@ package serviceinventory
 import (
 	"context"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"strings"
 	"time"
 )
@@ -82,4 +83,39 @@ func matchLocalPin(raw []byte, image, repo, digest string) LocalPin {
 		}
 	}
 	return LocalPin{State: "not_confirmed"}
+}
+
+// ResolveLocalTargets reads exact pinned references; Docker inspect never
+// pulls an absent image. The caller provides the official-repository policy.
+func ResolveLocalTargets(ctx context.Context, targets []string, official func(string) (string, bool)) ([]string, error) {
+	if len(targets) == 0 || len(targets) > 12 {
+		return nil, errors.New("expected one to twelve reviewed pinned image targets")
+	}
+	resolved := make([]string, len(targets))
+	err := withLocalDocker(func(docker, dir string) error {
+		for i, target := range targets {
+			repo, known := official(target)
+			_, digest, pinned := strings.Cut(target, "@")
+			if !known || !pinned || !imageID.MatchString(digest) {
+				return errors.New("target image is not a pinned official stable release")
+			}
+			data, err := probeDocker(ctx, docker, dir, "image", imageProjection, target)
+			if err != nil {
+				return errors.New("could not confirm a reviewed target image locally; no image was pulled")
+			}
+			var identity struct {
+				ID string `json:"id"`
+			}
+			if jsonv2.Unmarshal(data, &identity) != nil || !imageID.MatchString(identity.ID) ||
+				matchLocalPin(data, identity.ID, repo, digest).State != "matched" {
+				return errors.New("local image metadata did not confirm a reviewed target digest")
+			}
+			resolved[i] = identity.ID
+		}
+		return ctx.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return resolved, nil
 }
