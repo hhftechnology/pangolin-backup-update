@@ -150,10 +150,17 @@ or uses any plugin from the recovery archive.
 
 This optional fixture also requires the Newt marker profile. The client
 subnet `172.29.237.0/28` must be free: use the archived ban for
-`172.29.237.4` and the known unlisted comparison address `172.29.237.5`.
+`172.29.237.4` and the known unlisted comparison address `172.29.237.5`. The generated
+fixture also uses an independent unlisted control at `172.29.237.6`.
 A temporary TLS guard must return HTTP 403 to the banned client while
 the unlisted client receives the exact Newt marker. Both requests use the
-original hostname and checked certificate. This is an isolated enforcement
+original hostname and checked certificate. The launcher then adds and removes a
+short-lived ban for the comparison client in the disposable database and
+checks the control still passes. It pauses only the isolated decision API and
+checks the guard denies the control after the stream becomes stale. On resume
+the control must pass again while the archived ban is still enforced. This
+does not test live credential rotation or change the encrypted archive.
+This is an isolated enforcement
 test, not a restore of custom rules, a production deployment or cutover
 approval.
 

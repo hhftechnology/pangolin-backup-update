@@ -761,7 +761,7 @@ jq -nce --arg nonce "$(openssl rand -hex 32)" --arg scope "$(openssl rand -hex 3
   --crowdsec-fixture-file "$lab/private-crowdsec.json" --crowdsec-bouncer-source "$lab/bouncer.tgz" \
   --receipt-challenge-file "$lab/receipt-challenge.json" --receipt-signing-key-file "$lab/receipt-key.pem" > "$lab/receipt-report.json"
 jq -e --arg archive "$expected_tunnel" --slurpfile challenge "$lab/receipt-challenge.json" \
-  '.archiveSha256 == $archive and .setupComplete and .accountPresent and .relayVerified and .tunnelVerified and .crowdSecDecisionsVerified and .crowdSecHTTPVerified and (.canCutOver|not) and (.receipt.challenge == $challenge[0]) and (.receipt.profile == "pabu-isolated-https-gerbil-newt-crowdsec-v1") and (.receipt.completedAt >= $challenge[0].issuedAt and .receipt.completedAt < $challenge[0].expiresAt) and (.receipt.signature | test("^[0-9a-f]{128}$"))' "$lab/receipt-report.json" >/dev/null
+  '.archiveSha256 == $archive and .setupComplete and .accountPresent and .relayVerified and .tunnelVerified and .crowdSecDecisionsVerified and .crowdSecHTTPVerified and .crowdSecLifecycleVerified and (.canCutOver|not) and (.receipt.challenge == $challenge[0]) and (.receipt.profile == "pabu-isolated-https-gerbil-newt-crowdsec-v1") and (.receipt.completedAt >= $challenge[0].issuedAt and .receipt.completedAt < $challenge[0].expiresAt) and (.receipt.signature | test("^[0-9a-f]{128}$"))' "$lab/receipt-report.json" >/dev/null
 jq -r '.receipt.signature' "$lab/receipt-report.json" | python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))' > "$lab/receipt.sig"
 {
   printf 'pabu:isolated-rescue-receipt:v1\0'
@@ -775,3 +775,4 @@ test -z "$(docker ps -aq --filter 'label=com.docker.compose.project' --filter 'n
 printf '%s\n' 'Operator rehearsal verified the exact isolated marker through the existing Newt identity; direct access and the stopped-Newt path failed.'
 printf '%s\n' 'Operator rehearsal verified an archived CrowdSec decision and original bouncer authentication in the generated isolated stack.'
 printf '%s\n' 'The generated HTTPS guard returned 403 to the archived banned client while the unlisted client received the exact Newt marker.'
+printf '%s\n' 'The generated HTTPS guard enforced and removed a fresh ban, failed closed on a stale decision stream and recovered control traffic.'

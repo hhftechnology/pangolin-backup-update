@@ -7,6 +7,7 @@ import (
 
 const RescueGuardDeniedIP = "172.29.237.4"
 const RescueGuardUnlistedIP = "172.29.237.5"
+const rescueGuardControlIP = "172.29.237.6"
 const CrowdSecBouncerModule = "github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin"
 const rescueGuardSubnet = "172.29.237.0/28"
 
@@ -33,6 +34,7 @@ func stageGuardConfig(project, hostname string) error {
           crowdsecLapiHost: "crowdsec:8080"
           crowdsecLapiKeyFile: /tmp/pabu-bouncer-key
           streamStartupBlock: true
+          httpTimeoutSeconds: 1
           updateIntervalSeconds: 2
           updateMaxFailure: 3
 tls:
@@ -59,6 +61,7 @@ func addGuardFixture(services, networks map[string]any, uid string) {
 	}
 	services["guard-denied"] = client(RescueGuardDeniedIP)
 	services["guard-unlisted"] = client(RescueGuardUnlistedIP)
+	services["guard-control"] = client(rescueGuardControlIP)
 	services["guard"] = map[string]any{
 		"image": TraefikRescueImage, "pull_policy": "never", "user": uid,
 		"cap_drop": []string{"ALL"}, "security_opt": []string{"no-new-privileges:true"},

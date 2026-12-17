@@ -100,7 +100,7 @@ func stageGuardInputs(ctx context.Context, compose composeCall, ca []byte, key s
 		"umask 077; cat > /tmp/pabu-bouncer.pending; mv /tmp/pabu-bouncer.pending /tmp/pabu-bouncer-key"); err != nil {
 		return errors.New("could not stage the original bouncer key in the isolated guard")
 	}
-	for _, client := range []string{"guard-denied", "guard-unlisted"} {
+	for _, client := range []string{"guard-denied", "guard-unlisted", "guard-control"} {
 		if _, err := compose(ctx, 8*time.Second, bytes.NewReader(ca), "exec", "-T", client, "sh", "-ec",
 			"umask 077; cat > /tmp/pabu-guard-ca.pem"); err != nil {
 			return errors.New("could not stage the trusted CA in an isolated guard client")
@@ -108,6 +108,8 @@ func stageGuardInputs(ctx context.Context, compose composeCall, ca []byte, key s
 	}
 	return nil
 }
+
+type guardProbe func(context.Context, string, bool) ([]byte, error)
 
 func verifyGuard(ctx context.Context, compose composeCall, origin, pin, marker string) error {
 	parsed, err := url.Parse(origin)
@@ -125,14 +127,67 @@ func verifyGuard(ctx context.Context, compose composeCall, origin, pin, marker s
 		}
 		return compose(ctx, 8*time.Second, nil, append(args, origin+backup.RescueMarkerPath)...)
 	}
-	if err := awaitNewtMarker(ctx, []byte(marker), func(ctx context.Context) ([]byte, error) {
-		return call(ctx, "guard-unlisted", false)
-	}); err != nil {
-		return errors.New("the isolated guard did not serve the correct marker to the unlisted client")
+	return verifyGuardLifecycle(ctx, compose, call, marker)
+}
+
+// All writes below target fixed addresses in a generated, internal-only
+// rehearsal and run against its private temporary database. None can target
+// the restored source, an operator-selected container, or the original vault.
+func verifyGuardLifecycle(ctx context.Context, compose composeCall, call guardProbe, marker string) error {
+	await := func(client, want string, status bool) error {
+		bounded, cancel := context.WithTimeout(ctx, 18*time.Second)
+		defer cancel()
+		return awaitNewtMarker(bounded, []byte(want), func(ctx context.Context) ([]byte, error) {
+			return call(ctx, client, status)
+		})
 	}
-	denied, err := call(ctx, "guard-denied", true)
-	if err != nil || string(denied) != "403" {
+	exact := func(client, want string, status bool) bool {
+		got, err := call(ctx, client, status)
+		return err == nil && string(got) == want
+	}
+	if err := await("guard-unlisted", marker, false); err != nil || !exact("guard-control", marker, false) {
+		return errors.New("the isolated guard did not serve the marker to both unlisted clients")
+	}
+	if !exact("guard-denied", "403", true) {
 		return errors.New("the isolated guard did not deny the archived banned client")
+	}
+	run := func(args ...string) error {
+		_, err := compose(ctx, 8*time.Second, nil, args...)
+		return err
+	}
+	if err := run("exec", "-T", "crowdsec", "cscli", "decisions", "add", "--ip", backup.RescueGuardUnlistedIP, "--duration", "3m"); err != nil {
+		return errors.New("could not add a fresh ban in the disposable CrowdSec database")
+	}
+	if err := await("guard-unlisted", "403", true); err != nil || !exact("guard-control", marker, false) {
+		return errors.New("the guard did not enforce the fresh ban while still allowing the control client")
+	}
+	if err := run("exec", "-T", "crowdsec", "cscli", "decisions", "delete", "--ip", backup.RescueGuardUnlistedIP); err != nil {
+		return errors.New("could not remove the temporary ban in the disposable CrowdSec database")
+	}
+	if err := await("guard-unlisted", marker, false); err != nil || !exact("guard-denied", "403", true) {
+		return errors.New("the guard did not retract only the fresh ban")
+	}
+	pausedErr := run("pause", "crowdsec")
+	var staleErr error
+	if pausedErr == nil {
+		staleErr = await("guard-control", "403", true)
+	}
+	// Always unpause, even when the enclosing rehearsal expired. Leaving a
+	// paused service behind can prevent Compose from cleaning up the project.
+	cleanup, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	_, resumedErr := compose(cleanup, 7*time.Second, nil, "unpause", "crowdsec")
+	if pausedErr != nil {
+		return errors.New("could not pause the isolated CrowdSec API for the stale-stream check")
+	}
+	if resumedErr != nil {
+		return errors.New("could not resume the isolated CrowdSec API")
+	}
+	if staleErr != nil {
+		return errors.New("the guard did not fail closed when the isolated decision stream became stale")
+	}
+	if err := await("guard-control", marker, false); err != nil || !exact("guard-denied", "403", true) {
+		return errors.New("the guard did not recover control traffic while preserving the original ban")
 	}
 	return nil
 }

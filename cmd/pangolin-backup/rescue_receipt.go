@@ -38,7 +38,7 @@ func readRescueReceiptInputs(challengeFile, signingFile, digest string, now time
 func signedRescueReceipt(report rescueboot.HTTPSReport, challenge rescueproof.Challenge, key ed25519.PrivateKey, now time.Time) (rescueproof.Receipt, error) {
 	if report.ArchiveSHA256 != challenge.ArchiveSHA256 || !report.SetupComplete || !report.AccountPresent ||
 		!report.RelayVerified || !report.TunnelVerified || !report.CrowdSecVerified ||
-		!report.HTTPGuardVerified || report.CanCutOver {
+		!report.HTTPGuardVerified || !report.HTTPGuardLifecycle || report.CanCutOver {
 		return rescueproof.Receipt{}, errors.New("the full isolated recovery profile was not verified")
 	}
 	return rescueproof.Sign(challenge, key, now)

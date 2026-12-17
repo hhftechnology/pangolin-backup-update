@@ -23,16 +23,17 @@ import (
 )
 
 type HTTPSReport struct {
-	ArchiveSHA256     string `json:"archiveSha256"`
-	LeafSHA256        string `json:"leafSha256"`
-	Origin            string `json:"origin"`
-	SetupComplete     bool   `json:"setupComplete"`
-	AccountPresent    bool   `json:"accountPresent"`
-	RelayVerified     bool   `json:"relayVerified,omitempty"`
-	TunnelVerified    bool   `json:"tunnelVerified,omitempty"`
-	CrowdSecVerified  bool   `json:"crowdSecDecisionsVerified,omitempty"`
-	HTTPGuardVerified bool   `json:"crowdSecHTTPVerified,omitempty"`
-	CanCutOver        bool   `json:"canCutOver"`
+	ArchiveSHA256      string `json:"archiveSha256"`
+	LeafSHA256         string `json:"leafSha256"`
+	Origin             string `json:"origin"`
+	SetupComplete      bool   `json:"setupComplete"`
+	AccountPresent     bool   `json:"accountPresent"`
+	RelayVerified      bool   `json:"relayVerified,omitempty"`
+	TunnelVerified     bool   `json:"tunnelVerified,omitempty"`
+	CrowdSecVerified   bool   `json:"crowdSecDecisionsVerified,omitempty"`
+	HTTPGuardVerified  bool   `json:"crowdSecHTTPVerified,omitempty"`
+	HTTPGuardLifecycle bool   `json:"crowdSecLifecycleVerified,omitempty"`
+	CanCutOver         bool   `json:"canCutOver"`
 }
 
 // RunHTTPS regenerates the pinned private profile in-process. It never runs
@@ -181,7 +182,7 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 		return HTTPSReport{}, err
 	}
 	return HTTPSReport{
-		ArchiveSHA256: digest, LeafSHA256: profile.LeafSHA256, Origin: profile.Origin, SetupComplete: true, AccountPresent: true, RelayVerified: profile.Relay != nil, TunnelVerified: newt != nil, CrowdSecVerified: crowdsec != nil, HTTPGuardVerified: profile.Enforcement,
+		ArchiveSHA256: digest, LeafSHA256: profile.LeafSHA256, Origin: profile.Origin, SetupComplete: true, AccountPresent: true, RelayVerified: profile.Relay != nil, TunnelVerified: newt != nil, CrowdSecVerified: crowdsec != nil, HTTPGuardVerified: profile.Enforcement, HTTPGuardLifecycle: profile.Enforcement,
 	}, nil
 }
 

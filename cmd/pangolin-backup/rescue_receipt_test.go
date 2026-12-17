@@ -28,21 +28,22 @@ func TestSignOnlyCompleteRescue(t *testing.T) {
 	}
 	report := rescueboot.HTTPSReport{
 		ArchiveSHA256: c.ArchiveSHA256, SetupComplete: true, AccountPresent: true,
-		RelayVerified: true, TunnelVerified: true, CrowdSecVerified: true, HTTPGuardVerified: true,
+		RelayVerified: true, TunnelVerified: true, CrowdSecVerified: true, HTTPGuardVerified: true, HTTPGuardLifecycle: true,
 	}
 	r, err := signedRescueReceipt(report, c, key, now)
 	if err != nil || !rescueproof.Verify(r, c, pub, now) {
 		t.Fatalf("complete rehearsal did not produce verifiable evidence: %v", err)
 	}
 	for name, edit := range map[string]func(*rescueboot.HTTPSReport){
-		"archive":  func(r *rescueboot.HTTPSReport) { r.ArchiveSHA256 = strings.Repeat("d", 64) },
-		"setup":    func(r *rescueboot.HTTPSReport) { r.SetupComplete = false },
-		"account":  func(r *rescueboot.HTTPSReport) { r.AccountPresent = false },
-		"relay":    func(r *rescueboot.HTTPSReport) { r.RelayVerified = false },
-		"tunnel":   func(r *rescueboot.HTTPSReport) { r.TunnelVerified = false },
-		"decision": func(r *rescueboot.HTTPSReport) { r.CrowdSecVerified = false },
-		"guard":    func(r *rescueboot.HTTPSReport) { r.HTTPGuardVerified = false },
-		"cutover":  func(r *rescueboot.HTTPSReport) { r.CanCutOver = true },
+		"archive":   func(r *rescueboot.HTTPSReport) { r.ArchiveSHA256 = strings.Repeat("d", 64) },
+		"setup":     func(r *rescueboot.HTTPSReport) { r.SetupComplete = false },
+		"account":   func(r *rescueboot.HTTPSReport) { r.AccountPresent = false },
+		"relay":     func(r *rescueboot.HTTPSReport) { r.RelayVerified = false },
+		"tunnel":    func(r *rescueboot.HTTPSReport) { r.TunnelVerified = false },
+		"decision":  func(r *rescueboot.HTTPSReport) { r.CrowdSecVerified = false },
+		"lifecycle": func(r *rescueboot.HTTPSReport) { r.HTTPGuardLifecycle = false },
+		"guard":     func(r *rescueboot.HTTPSReport) { r.HTTPGuardVerified = false },
+		"cutover":   func(r *rescueboot.HTTPSReport) { r.CanCutOver = true },
 	} {
 		t.Run(name, func(t *testing.T) {
 			changed := report
