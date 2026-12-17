@@ -145,6 +145,7 @@ login() {
 snapshot_fixture() {
   local directory=$1 stage=$2
   "$binary" stage-pangolin-sqlite --compose-dir "$directory" --new-stage "$stage"
+  printf 'services:\n  pangolin:\n    image: %s\n' "$pangolin" > "$stage/compose.yaml"
   cp "$directory/config/config.yml" "$directory/config/edge.yml" "$stage/config/"
   cp -r "$directory/config/tls" "$stage/config/tls"
 }
@@ -332,7 +333,7 @@ phase=cold-restore
 docker stop "$name-edge" "$name-app" >/dev/null
 docker rm "$name-edge" "$name-app" >/dev/null
 docker network rm "$name-before" >/dev/null
-"$binary" archive restore --archive "$lab/fixture.age" --identity-file "$lab/recovery" --expected-sha256 "$expected_fixture" --destination "$restored"
+"$binary" archive prepare-rescue --archive "$lab/fixture.age" --identity-file "$lab/recovery" --expected-sha256 "$expected_fixture" --destination "$restored"
 cmp "$source/config/tls/server.pem" "$restored/config/tls/server.pem"
 start_stack "$restored" "$name-after"
 setup_complete true
@@ -452,7 +453,7 @@ docker rm "$name-newt" >/dev/null
 docker stop "$name-tunnel-edge" "$name-gerbil" "$name-edge" "$name-app" >/dev/null
 docker rm "$name-tunnel-edge" "$name-gerbil" "$name-edge" "$name-app" >/dev/null
 docker network rm "$name-after" >/dev/null
-"$binary" archive restore --archive "$lab/tunnel.age" --identity-file "$lab/recovery" --expected-sha256 "$expected_tunnel" --destination "$final"
+"$binary" archive prepare-rescue --archive "$lab/tunnel.age" --identity-file "$lab/recovery" --expected-sha256 "$expected_tunnel" --destination "$final"
 cmp -s "$tunnel_stage/config/tls/server.pem" "$final/config/tls/server.pem"
 cmp -s "$tunnel_stage/gerbil.key" "$final/gerbil.key"
 start_stack "$final" "$name-final"

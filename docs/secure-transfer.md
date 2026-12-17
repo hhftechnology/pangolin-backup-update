@@ -78,3 +78,17 @@ This is a manually initiated **database-only** backup, not scheduled capture of 
 With database capture configured, set `PABU_ARCHIVE_STACK_STAGE_DIRECTORY` to a separate owner-only directory mounted read-only. It must contain exactly one standard root Compose filename and `config/config.yml`. Include only immutable, reviewed copies from that deployment, such as the matching Traefik configuration, Gerbil key, certificates, and an **already consistent, offline** CrowdSec database and configuration if used. Remove logs and unrelated data before staging. Never include Pangolin's `config/db` directory or any SQLite WAL, SHM or rollback journal; capture creates the Pangolin database itself. The same total archive limits apply.
 
 Use **Review recovery bundle** and **Capture and encrypt bundle**. The new archive contains the staged files plus the online-consistent Pangolin database, with a checksum manifest. This captures neither custom/external storage nor other running services and cannot establish that manually staged files match the active stack. Keep the archive off-host and verify it with the separate recovery identity. The controller will not deploy or start the restored stack.
+
+### Prepare an offline Pangolin rescue
+
+On the Linux recovery host, create a private parent directory and supply a trusted fingerprint from backup history or an independently retained record:
+
+```bash
+pangolin-backup archive prepare-rescue \
+  --archive /private/vault/instance.age \
+  --identity-file /private/keys/recovery.agekey \
+  --expected-sha256 "$EXPECTED_DIGEST" \
+  --destination /private/recovery/new-instance
+```
+
+The final directory must not exist. This checks the archive identity, exact manifest, minimum Compose and Pangolin configuration files, and integrity of a standalone Pangolin SQLite database. Missing inputs, corrupt data or an occupied destination fail without publishing a new recovery directory. Generic or database-only archives can still use `archive restore` but do not qualify as prepared rescue bundles. Review restored Compose, service versions, credential mounts and paths independently; the command does not evaluate Compose, prove cross-service consistency, start any services, or change DNS.

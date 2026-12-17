@@ -68,7 +68,6 @@ func copyPreparedBundle(ctx context.Context, source, destination string, limits 
 }
 
 func checkPreparedManifest(m Manifest) error {
-	compose, config := 0, false
 	for _, entry := range m.Entries {
 		// A static DB must not be substituted for the live-consistent snapshot;
 		// skip nothing silently. Other databases must have been staged offline.
@@ -77,6 +76,13 @@ func checkPreparedManifest(m Manifest) error {
 			strings.HasSuffix(entry.Path, "-journal") {
 			return errors.New("prepared files must not contain Pangolin's database or database sidecars")
 		}
+	}
+	return checkComposeFiles(m)
+}
+
+func checkComposeFiles(m Manifest) error {
+	compose, config := 0, false
+	for _, entry := range m.Entries {
 		switch entry.Path {
 		case "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml":
 			if entry.Directory || entry.Size <= 0 {
@@ -88,7 +94,7 @@ func checkPreparedManifest(m Manifest) error {
 		}
 	}
 	if compose != 1 || !config {
-		return errors.New("prepared recovery files require exactly one Compose file and config/config.yml")
+		return errors.New("recovery files require exactly one Compose file and config/config.yml")
 	}
 	return nil
 }

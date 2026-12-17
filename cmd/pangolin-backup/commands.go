@@ -113,7 +113,7 @@ func archiveCommand(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if len(args) == 0 {
-		return errors.New("expected archive create, verify, or restore")
+		return errors.New("expected archive create, verify, restore, or prepare-rescue")
 	}
 	limits := backup.DefaultLimits()
 	switch args[0] {
@@ -134,30 +134,30 @@ func archiveCommand(ctx context.Context, args []string, out io.Writer) error {
 		}
 		_, err = fmt.Fprintln(out, "Encrypted archive created")
 		return err
-	case "verify", "restore":
+	case "verify", "restore", "prepare-rescue":
 		f := flagsFor("archive " + args[0])
 		input := f.String("archive", "", "encrypted backup file")
 		expected := f.String("expected-sha256", "", "trusted lowercase SHA-256 of the encrypted backup")
 		identityFile := f.String("identity-file", "", "private age ML-KEM-768 + X25519 recovery identity file")
 		var destination *string
-		if args[0] == "restore" {
+		if args[0] != "verify" {
 			destination = f.String("destination", "", "new directory; must not already exist")
 		}
 		if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || *input == "" || *identityFile == "" || (destination != nil && *destination == "") {
-			return errors.New("use archive verify --archive ARCHIVE --identity-file FILE, or archive restore with --destination NEWDIR")
+			return errors.New("use archive verify, restore, or prepare-rescue with --archive ARCHIVE and --identity-file FILE; extraction also needs --destination NEWDIR")
 		}
 		provided := false
 		f.Visit(func(option *flag.Flag) { provided = provided || option.Name == "expected-sha256" })
-		if provided && *expected == "" {
+		if (provided || args[0] == "prepare-rescue") && *expected == "" {
 			return errors.New("expected SHA-256 must not be empty")
 		}
 		key, err := readAgeKey(*identityFile, true)
 		if err != nil {
 			return err
 		}
-		return checkEncrypted(ctx, *input, destination, limits, key, *expected, out)
+		return checkEncrypted(ctx, *input, destination, limits, key, *expected, args[0] == "prepare-rescue", out)
 	default:
-		return errors.New("expected archive create, verify, or restore")
+		return errors.New("expected archive create, verify, restore, or prepare-rescue")
 	}
 }
 
@@ -214,7 +214,7 @@ func readAgeKey(path string, private bool) (string, error) {
 	return key, nil
 }
 
-func checkEncrypted(ctx context.Context, input string, destination *string, limits backup.Limits, identity, expected string, out io.Writer) (resultErr error) {
+func checkEncrypted(ctx context.Context, input string, destination *string, limits backup.Limits, identity, expected string, rescue bool, out io.Writer) (resultErr error) {
 	f, err := openRegular(input, false)
 	if err != nil {
 		return err
@@ -229,6 +229,13 @@ func checkEncrypted(ctx context.Context, input string, destination *string, limi
 			return err
 		}
 		_, err = fmt.Fprintln(out, "Encrypted archive verified")
+		return err
+	}
+	if rescue {
+		if _, err := backup.PreparePangolinRescue(ctx, cancelReader{ctx, f}, *destination, limits, identity, expected); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(out, "Rescue directory prepared: archive identity, Compose files, and Pangolin SQLite checked. No service was started.")
 		return err
 	}
 	if _, err := backup.RestoreEncryptedDigest(cancelReader{ctx, f}, *destination, limits, identity, expected); err != nil {

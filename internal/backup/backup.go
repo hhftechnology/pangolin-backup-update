@@ -224,7 +224,11 @@ func Verify(src io.Reader, limits Limits) (Manifest, error) {
 // prevent other writers there during publication. A destination that already
 // exists is not reused. Restored files are private (0600/0700) regardless of
 // the recorded mode; a project-specific installer may apply approved modes.
-func Restore(src io.Reader, destination string, limits Limits) (_ Manifest, err error) {
+func Restore(src io.Reader, destination string, limits Limits) (Manifest, error) {
+	return restoreChecked(src, destination, limits, nil)
+}
+
+func restoreChecked(src io.Reader, destination string, limits Limits, inspect func(string, Manifest) error) (_ Manifest, err error) {
 	if err := limits.validate(); err != nil {
 		return Manifest{}, err
 	}
@@ -249,6 +253,11 @@ func Restore(src io.Reader, destination string, limits Limits) (_ Manifest, err 
 	m, err := read(src, limits, root)
 	if err = errors.Join(err, root.Close()); err != nil {
 		return Manifest{}, err
+	}
+	if inspect != nil {
+		if err := inspect(stage, m); err != nil {
+			return Manifest{}, err
+		}
 	}
 	// The archive requires parent directories before their children. Sync
 	// the directory entries bottom-up after all nested files have been synced.
