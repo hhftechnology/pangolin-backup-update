@@ -18,6 +18,8 @@ const backupNotices: Record<string, string> = {
 
 const labels: Record<string, string> = {
   ...backupNotices,
+  release_update_available: 'Pangolin update available',
+  release_check_unavailable: 'Automatic Pangolin release check unavailable',
   settings_updated: 'Settings updated',
   host_added: 'VPS added',
   host_updated: 'VPS updated',
@@ -57,7 +59,7 @@ export function Activity() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Heading id="activity-heading" level={2} size="lg">Controller activity</Heading>
-          <Text color="subtle">Changes and backup outcomes recorded by this controller.</Text>
+          <Text color="subtle">Changes, backup outcomes, and release checks recorded by this controller.</Text>
         </div>
         <Button startIcon={RefreshCw} appearance="secondary" disabled={loading} onClick={retry}>
           {loading ? 'Refreshing…' : error ? 'Retry' : 'Refresh'}
@@ -89,6 +91,13 @@ export function Activity() {
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <Text color="subtle">{entry.action.endsWith('_unconfirmed') ? 'Check the vault before trying again.' : 'Encrypted archive saved. Restore not tested.'}</Text>
                     <Link href="#backups">View Backups</Link>
+                  </div>
+                )}
+                {(entry.action === 'release_update_available' || entry.action === 'release_check_unavailable') && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <Text color="subtle">{entry.action === 'release_update_available' ?
+                      'A newer stable release was detected. No updates were applied.' : 'Open Overview to check the latest result.'}</Text>
+                    <Link href="#overview">View Overview</Link>
                   </div>
                 )}
               </Card>

@@ -20,7 +20,7 @@ import (
 
 const (
 	maxHistory    = 500
-	schemaVersion = 11
+	schemaVersion = 12
 	applicationID = 0x50414255 // PABU
 	openTimeout   = 5 * time.Second
 )
@@ -287,7 +287,14 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 11"); err != nil {
 			return fmt.Errorf("mark recovery receipt schema: %w", err)
 		}
+		version = 11
 	}
+	if version == 11 {
+		if _, err := tx.ExecContext(ctx, updateNoticeSchema); err != nil {
+			return fmt.Errorf("enable update notices: %w", err)
+		}
+	}
+
 	var inventoryTables int
 	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive', 'stage_archive_protection', 'automatic_update', 'schedule_pause', 'pending_recovery_challenge', 'latest_recovery_receipt')").Scan(&inventoryTables); err != nil {
 		return fmt.Errorf("verify inventory schema: %w", err)

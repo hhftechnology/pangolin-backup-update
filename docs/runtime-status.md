@@ -102,3 +102,10 @@ and no network. It checks application readiness and the existing account
 before and after boot, then removes the isolated container. It does not run
 archived Compose, install or roll back the live stack, prove HTTPS login or
 companion services, or grant approval. A failure returns no successful report.
+
+When automatic Pangolin release checks are enrolled, Activity records a
+redacted notice when a newer stable release is first found or the checker
+becomes unavailable. Unchanged checks do not create a new notice every day.
+Open Overview for the comparison, which is based on the administrator’s
+enrolled version. This is not an external notification and does not install
+or approve an update.
