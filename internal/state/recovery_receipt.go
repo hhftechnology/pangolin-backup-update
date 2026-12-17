@@ -112,9 +112,13 @@ func recoveryWriteResult(result sql.Result, err error) error {
 // LatestRecoveryReceipt returns only evidence still bound to the current
 // enrollment and verifier, and to a matching sealed archive.
 func (s *Store) LatestRecoveryReceipt(ctx context.Context, scope, verifier string) (string, rescueproof.Receipt, error) {
+	return readLatestRecoveryReceipt(ctx, s.db, scope, verifier)
+}
+
+func readLatestRecoveryReceipt(ctx context.Context, q archiveQueryer, scope, verifier string) (string, rescueproof.Receipt, error) {
 	var id, raw string
 	var r rescueproof.Receipt
-	err := s.db.QueryRowContext(ctx, `
+	err := q.QueryRowContext(ctx, `
 	 SELECT a.stage_id, proof.receipt FROM latest_recovery_receipt proof
 	 JOIN stage_archive a ON a.stage_id = proof.stage_id
 	 WHERE proof.singleton = 1 AND proof.verifier = ? AND a.status = 'sealed' AND a.retention_scope = ?

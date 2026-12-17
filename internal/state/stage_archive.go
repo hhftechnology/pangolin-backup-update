@@ -100,8 +100,17 @@ func readArchiveRow(row archiveScanner, extra ...any) (StageArchiveEntry, error)
 const StageArchiveHistoryLimit = 30
 
 // StageArchiveHistory is a bounded event list, not evidence that older files still exist.
-func (s *Store) StageArchiveHistory(ctx context.Context) (entries []StageArchiveEntry, resultErr error) {
-	rows, err := s.db.QueryContext(ctx, `
+func (s *Store) StageArchiveHistory(ctx context.Context) ([]StageArchiveEntry, error) {
+	return readStageArchiveHistory(ctx, s.db)
+}
+
+type archiveQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func readStageArchiveHistory(ctx context.Context, q archiveQueryer) (entries []StageArchiveEntry, resultErr error) {
+	rows, err := q.QueryContext(ctx, `
 	 SELECT a.stage_id, a.status, a.started_at, a.finished_at, a.ciphertext_sha256,
 	   EXISTS(SELECT 1 FROM stage_archive_protection p WHERE p.stage_id = a.stage_id AND p.ciphertext_sha256 = a.ciphertext_sha256), a.retention_scope
 	 FROM stage_archive a ORDER BY a.rowid DESC LIMIT ?

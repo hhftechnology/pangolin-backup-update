@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
 const maxRetentionProofAge = 7 * 24 * time.Hour
@@ -59,21 +61,30 @@ func (e *stagedArchiveEndpoints) retentionPlan(w http.ResponseWriter, r *http.Re
 // all keeper ciphertexts must still match, and a trusted fresh rehearsal must
 // protect one of those keepers. Review at most one old file per request.
 func (e *stagedArchiveEndpoints) buildRetentionPlan(ctx context.Context, now time.Time) (retentionPlanResult, error) {
+	var result retentionPlanResult
+	err := e.verifier.db.WithRetentionSnapshot(ctx, e.scope, e.verifier.fingerprint, func(snapshot state.RetentionSnapshot) error {
+		var err error
+		result, err = e.retentionPlanFrom(ctx, now, snapshot)
+		return err
+	})
+	return result, err
+}
+
+func (e *stagedArchiveEndpoints) retentionPlanFrom(ctx context.Context, now time.Time, snapshot state.RetentionSnapshot) (retentionPlanResult, error) {
 	result := retentionPlanResult{Status: "held", Keep: e.keep}
-	history, err := e.db.StageArchiveHistory(ctx)
-	if err != nil {
-		return result, fmt.Errorf("read retention history: %w", err)
-	}
-	entries := previewRetention(history, e.scope, e.keep)
-	if err := e.loadRecoveryEvidence(ctx, entries); err != nil {
+	entries := previewRetention(snapshot.History, e.scope, e.keep)
+	if err := e.attachRecoveryEvidence(entries, snapshot.ReceiptID, snapshot.Receipt, now); err != nil {
 		return result, fmt.Errorf("read retention proof: %w", err)
+	}
+	if err := e.markQuarantined(entries); err != nil {
+		return result, err
 	}
 	var keepers []retentionPlanTarget
 	var anchor *time.Time
 	var candidate *retentionPlanTarget
 	var candidateFinished time.Time
 	for _, entry := range entries {
-		if entry.RetentionScope != e.scope || entry.Status != "sealed" || entry.CiphertextSHA256 == "" || entry.FinishedAt == nil {
+		if entry.Quarantined || entry.RetentionScope != e.scope || entry.Status != "sealed" || entry.CiphertextSHA256 == "" || entry.FinishedAt == nil {
 			continue
 		}
 		target := retentionPlanTarget{ID: entry.ID, Digest: entry.CiphertextSHA256}

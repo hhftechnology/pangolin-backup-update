@@ -150,6 +150,27 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
       await page.waitForFunction(() => document.body.innerText.includes('Older copy: older-copy.age') &&
         document.body.innerText.includes('No files were moved or deleted.'))
       console.log('PASS: authentic scoped rehearsal and confirmed vault copies produced a read-only retention review')
+      if (process.env.PABU_TEST_QUARANTINE === '1') {
+        await page.locator('button::-p-text(Review: move to quarantine)').click()
+        assert.equal((await (await client('GET')).json()).history.find(entry => entry.stageId === 'older-copy').quarantined, undefined)
+        const [move] = await Promise.all([
+          page.waitForResponse(response => response.url().endsWith('/older-copy/quarantine') && response.request().method() === 'POST'),
+          page.locator('button::-p-text(Move to quarantine)').click(),
+        ])
+        assert.equal(move.status(), 200)
+        await page.waitForFunction(() => document.body.innerText.includes('In quarantine'))
+        await page.reload()
+        await page.waitForFunction(() => document.body.innerText.includes('In quarantine'))
+        await page.locator('button::-p-text(Review: return to vault)').click()
+        const [back] = await Promise.all([
+          page.waitForResponse(response => response.url().endsWith('/older-copy/return-from-quarantine') && response.request().method() === 'POST'),
+          page.locator('button::-p-text(Return to vault)').click(),
+        ])
+        assert.equal(back.status(), 200)
+        await page.waitForFunction(() => document.body.innerText.includes('older-copy.age') && !document.body.innerText.includes('In quarantine'))
+        console.log('PASS: older backup moved to quarantine, remained visible after reload, and returned without deletion')
+      }
+
     }
     assert.equal(await page.$eval('html', element => element.scrollWidth <= element.clientWidth), true)
     assert.equal((await client('POST')).status, 409)

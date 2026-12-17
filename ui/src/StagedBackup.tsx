@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { RetentionReview } from './RetentionReview'
+import { ArchiveQuarantineAction, RetentionReview } from './RetentionReview'
 import { RecoveryEvidence } from './RecoveryEvidence'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
@@ -32,7 +32,7 @@ const retentionLabels: Record<RetentionHold, string> = {
   'needs-recovery-proof': 'Kept: verified recovery required',
 }
 
-function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checking, retentionKeep, onEvidence }: {
+function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checking, retentionKeep, onEvidence, allowQuarantine }: {
   entries: ArchiveHistoryEntry[]
   disabled: boolean
   onToggle: (entry: ArchiveHistoryEntry) => void
@@ -41,18 +41,19 @@ function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checkin
   checking?: string
   retentionKeep?: number
   onEvidence: (next: StageArchive) => void
+  allowQuarantine: boolean
 }) {
   return <section aria-labelledby="backup-history">
     <Card padding={4} className="gap-3 sm:p-6">
       <Heading id="backup-history" level={3} size="lg">Backup history</Heading>
       <Text color="subtle">Last 30 attempts on this controller. Sealed does not mean restore-tested. Protection marks a backup to keep; no files are deleted here.</Text>
-      {retentionKeep !== undefined && <Text><strong>Retention preview:</strong> Keep the newest {retentionKeep} sealed backups in this enrollment. Older entries are held unless recovery can be proven. No files are eligible for deletion.</Text>}
+      {retentionKeep !== undefined && <Text><strong>Retention preview:</strong> Keep the newest {retentionKeep} sealed backups in this enrollment. Older entries are held unless recovery can be proven. Nothing is deleted.</Text>}
       {!entries.length ? <Text>No archive attempts recorded.</Text> : <ul className="flex flex-col gap-3">
         {entries.map(entry => <li key={entry.stageId} className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
             <Text weight="semibold" className="wrap-anywhere">{entry.stageId}.age</Text>
             <Text color="subtle">Started <time dateTime={entry.startedAt}>{dateTime.format(new Date(entry.startedAt))}</time></Text>
-            {entry.retention && <Text color="subtle">{entry.recoveryVerifiedAt && entry.retention === 'needs-recovery-proof' ?
+            {entry.retention && !entry.quarantined && <Text color="subtle">{entry.recoveryVerifiedAt && entry.retention === 'needs-recovery-proof' ?
               'Kept: automatic cleanup is off' : retentionLabels[entry.retention]}</Text>}
             {entry.recoveryVerifiedAt && <Text color="subtle">Isolated rehearsal verified on{' '}
               <time dateTime={entry.recoveryVerifiedAt}>{dateTime.format(new Date(entry.recoveryVerifiedAt))}</time>.
@@ -66,13 +67,16 @@ function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checkin
           <div className="flex flex-wrap items-center gap-2">
             <Badge>{entry.status === 'sealed' ? 'Sealed at creation' : entry.status === 'reserved' ? 'In progress or interrupted' : 'Not confirmed'}</Badge>
             {entry.protected && <Badge>Protected</Badge>}
-            {entry.status === 'sealed' && entry.ciphertextSHA256 && <Button
+            {entry.quarantined && <Badge>In quarantine</Badge>}
+            {allowQuarantine && entry.quarantined && entry.ciphertextSHA256 && <ArchiveQuarantineAction id={entry.stageId}
+              digest={entry.ciphertextSHA256} disabled={disabled} onChange={onEvidence} />}
+            {!entry.quarantined && entry.status === 'sealed' && entry.ciphertextSHA256 && <Button
               type="button" appearance="secondary" disabled={disabled}
               aria-label={`${entry.protected ? 'Remove protection for' : 'Protect'} ${entry.stageId}.age`}
               onClick={() => onToggle(entry)}>
               {entry.protected ? 'Remove protection' : 'Protect backup'}
             </Button>}
-            {onCheck && entry.status === 'sealed' && entry.ciphertextSHA256 && <Button
+            {onCheck && !entry.quarantined && entry.status === 'sealed' && entry.ciphertextSHA256 && <Button
               type="button" appearance="secondary" disabled={disabled}
               aria-label={`Check stored copy of ${entry.stageId}.age`}
               onClick={() => onCheck(entry)} aria-busy={checking === entry.stageId}>{checking === entry.stageId ? 'Checking…' : 'Check stored copy'}</Button>}
@@ -225,8 +229,8 @@ export function StagedBackup() {
       </>}
     </Card>
     {value && <ArchiveHistory entries={value.history} disabled={busy || protecting || Boolean(checking) || problem !== ''}
-      onToggle={entry => { void toggleProtection(entry) }} checked={checked} checking={checking} retentionKeep={value.retentionKeep} onEvidence={setValue}
+      onToggle={entry => { void toggleProtection(entry) }} checked={checked} checking={checking} retentionKeep={value.retentionKeep} onEvidence={setValue} allowQuarantine={value.retentionQuarantineAvailable === true}
       onCheck={value.enabled ? entry => { void checkCopy(entry) } : undefined} />}
-    {value?.enabled && value.retentionReviewAvailable && <RetentionReview disabled={busy || protecting || Boolean(checking) || problem !== ''} />}
+    {value?.enabled && value.retentionReviewAvailable && <RetentionReview allowQuarantine={value.retentionQuarantineAvailable === true} onChange={setValue} disabled={busy || protecting || Boolean(checking) || problem !== ''} />}
   </div>
 }

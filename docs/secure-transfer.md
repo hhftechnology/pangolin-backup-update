@@ -120,3 +120,15 @@ file plus the candidate must still match its stored fingerprint. A timeout,
 missing file or mismatch holds the plan. Review does not move or delete
 anything. The review fingerprint identifies the exact set at that time; it
 is not authorization or long-lived proof of a stored copy.
+
+
+To opt in to reversible moves on Linux, set
+`PABU_ARCHIVE_RETENTION_QUARANTINE=1` alongside the enrolled recovery verifier.
+Review the candidate, then confirm **Move to quarantine**. The controller
+rebuilds the exact plan while archive state writes are locked, verifies the
+vault files again, and moves only the confirmed older file into the vault’s
+private `.pabu-retention-quarantine` directory without overwriting anything.
+Choose **Return to vault** to restore its original path. The bytes are never
+deleted, and quarantine does not free disk space. If both paths appear or a
+move reports uncertainty, stop and inspect the two locations rather than
+retrying. Automated moves and permanent deletion are not enabled.

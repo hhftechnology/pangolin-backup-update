@@ -7,10 +7,10 @@ export type ArchiveAttempt = {
 
 export type RetentionHold = 'protected' | 'unconfirmed' | 'unscoped' | 'recent' | 'needs-recovery-proof'
 
-export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string; protected?: boolean; retention?: RetentionHold; recoveryVerifiedAt?: string; recoveryEvidenceAvailable?: boolean }
+export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string; protected?: boolean; retention?: RetentionHold; recoveryVerifiedAt?: string; recoveryEvidenceAvailable?: boolean; quarantined?: boolean }
 
 export type StageArchive = ({ enabled: false; attempt: null; history: ArchiveHistoryEntry[] } |
-  { enabled: true; history: ArchiveHistoryEntry[]; source: 'staged' | 'pangolin-sqlite' | 'pangolin-bundle'; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }) & { retentionKeep?: number; retentionReviewAvailable?: boolean }
+  { enabled: true; history: ArchiveHistoryEntry[]; source: 'staged' | 'pangolin-sqlite' | 'pangolin-bundle'; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }) & { retentionKeep?: number; retentionReviewAvailable?: boolean; retentionQuarantineAvailable?: boolean }
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -27,6 +27,8 @@ function isHistoryEntry(value: unknown): value is ArchiveHistoryEntry {
     (value.protected === undefined || typeof value.protected === 'boolean') &&
     (value.retention === undefined || value.retention === 'protected' || value.retention === 'unconfirmed' ||
       value.retention === 'unscoped' || value.retention === 'recent' || value.retention === 'needs-recovery-proof') &&
+    (value.quarantined === undefined || (value.quarantined === true && value.status === 'sealed' &&
+      typeof value.ciphertextSHA256 === 'string')) &&
     (value.recoveryEvidenceAvailable === undefined || (value.recoveryEvidenceAvailable === true &&
       value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string')) &&
     (value.recoveryVerifiedAt === undefined || (validDate(value.recoveryVerifiedAt) &&
@@ -67,6 +69,8 @@ async function readStageArchiveResponse(response: Response): Promise<StageArchiv
   if (!Array.isArray(history) || history.length > 30 || !history.every(isHistoryEntry)) throw new Error('The controller returned invalid backup history.')
   const retentionKeep = json.retentionKeep
   const retentionReviewAvailable = json.retentionReviewAvailable
+  const retentionQuarantineAvailable = json.retentionQuarantineAvailable
+  if (retentionQuarantineAvailable !== undefined && typeof retentionQuarantineAvailable !== 'boolean') throw new Error('Invalid retention quarantine status.')
   if (retentionReviewAvailable !== undefined && typeof retentionReviewAvailable !== 'boolean') throw new Error('Invalid retention review status.')
   if (retentionKeep !== undefined && (typeof retentionKeep !== 'number' || !Number.isInteger(retentionKeep) || retentionKeep < 1 || retentionKeep > 30)) {
     throw new Error('The controller returned an invalid retention preview.')
@@ -76,7 +80,7 @@ async function readStageArchiveResponse(response: Response): Promise<StageArchiv
     stagePattern.test(json.stageId) && json.archiveName === json.stageId + '.age' &&
     (json.attempt === null || attempt(json.attempt))) {
     if (json.source !== undefined && json.source !== 'staged' && json.source !== 'pangolin-sqlite' && json.source !== 'pangolin-bundle') throw new Error('The controller returned an invalid backup source.')
-    return { enabled: true, source: json.source ?? 'staged', history, retentionKeep, retentionReviewAvailable, stageId: json.stageId, archiveName: json.archiveName, attempt: json.attempt }
+    return { enabled: true, source: json.source ?? 'staged', history, retentionKeep, retentionReviewAvailable, retentionQuarantineAvailable, stageId: json.stageId, archiveName: json.archiveName, attempt: json.attempt }
   }
   throw new Error('The controller returned an invalid archive status.')
 }
@@ -96,4 +100,15 @@ export async function checkStoredCopy(entry: ArchiveHistoryEntry): Promise<Store
     return json.status
   }
   throw new Error(object(json) && typeof json.error === 'string' && json.error.length <= 240 ? json.error : 'Could not check the stored copy.')
+}
+
+export async function relocateRetentionArchive(id: string, digest: string, plan?: string): Promise<StageArchive> {
+  const action = plan ? 'quarantine' : 'return-from-quarantine'
+  const response = await fetch(`/api/v1/staged-archives/${encodeURIComponent(id)}/${action}`, {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ciphertextSHA256: digest, confirmArchive: id + '.age', ...(plan && {planSHA256: plan}) }),
+    signal: AbortSignal.timeout(15_000),
+  })
+  return readStageArchiveResponse(response)
 }

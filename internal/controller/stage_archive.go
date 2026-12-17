@@ -20,7 +20,7 @@ type StageArchiveOptions struct {
 	ID, StageDirectory, VaultDirectory, Recipient string
 	SQLiteSourceDirectory, StackStageDirectory    string
 	RetentionScopeID, RetentionKeep               string
-	RecoveryVerifier                              string
+	RecoveryVerifier, RetentionQuarantine         string
 }
 
 type stageArchiveStore interface {
@@ -43,14 +43,15 @@ type stagedArchiveEndpoints struct {
 }
 
 type stageArchiveResponse struct {
-	Enabled                  bool                  `json:"enabled"`
-	StageID                  string                `json:"stageId,omitempty"`
-	Source                   string                `json:"source,omitempty"`
-	ArchiveName              string                `json:"archiveName,omitempty"`
-	Attempt                  *state.StageArchive   `json:"attempt"`
-	History                  []archiveHistoryEntry `json:"history"`
-	RetentionKeep            int                   `json:"retentionKeep,omitempty"`
-	RetentionReviewAvailable bool                  `json:"retentionReviewAvailable,omitempty"`
+	Enabled                      bool                  `json:"enabled"`
+	StageID                      string                `json:"stageId,omitempty"`
+	Source                       string                `json:"source,omitempty"`
+	ArchiveName                  string                `json:"archiveName,omitempty"`
+	Attempt                      *state.StageArchive   `json:"attempt"`
+	History                      []archiveHistoryEntry `json:"history"`
+	RetentionKeep                int                   `json:"retentionKeep,omitempty"`
+	RetentionReviewAvailable     bool                  `json:"retentionReviewAvailable,omitempty"`
+	RetentionQuarantineAvailable bool                  `json:"retentionQuarantineAvailable,omitempty"`
 }
 
 func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts StageArchiveOptions) (*stagedArchiveEndpoints, error) {
@@ -73,6 +74,9 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 	e.verifier, err = configureRecoveryReceiptVerifier(opts, db, scope)
 	if err != nil {
 		return nil, err
+	}
+	if opts.RetentionQuarantine != "" && (opts.RetentionQuarantine != "1" || runtime.GOOS != "linux" || e.verifier == nil) {
+		return nil, errors.New("retention quarantine requires Linux and an enrolled recovery verifier")
 	}
 	e.config, e.scope, e.keep = opts, scope, keep
 	return e, nil
@@ -132,7 +136,7 @@ func (e *stagedArchiveEndpoints) status(w http.ResponseWriter, r *http.Request) 
 }
 
 func (e *stagedArchiveEndpoints) respond(w http.ResponseWriter, ctx context.Context) {
-	status := stageArchiveResponse{History: []archiveHistoryEntry{}, RetentionKeep: e.keep, RetentionReviewAvailable: e.verifier != nil && e.scope != ""}
+	status := stageArchiveResponse{History: []archiveHistoryEntry{}, RetentionKeep: e.keep, RetentionReviewAvailable: e.verifier != nil && e.scope != "", RetentionQuarantineAvailable: e.config.RetentionQuarantine == "1"}
 	if e.db != nil {
 		history, err := e.db.StageArchiveHistory(ctx)
 		if err != nil {
@@ -142,6 +146,10 @@ func (e *stagedArchiveEndpoints) respond(w http.ResponseWriter, ctx context.Cont
 		status.History = previewRetention(history, e.scope, e.keep)
 		if err := e.loadRecoveryEvidence(ctx, status.History); err != nil {
 			problem(w, http.StatusServiceUnavailable, "Could not verify recorded recovery evidence")
+			return
+		}
+		if err := e.markQuarantined(status.History); err != nil {
+			problem(w, http.StatusServiceUnavailable, "Could not confirm archive locations")
 			return
 		}
 	}

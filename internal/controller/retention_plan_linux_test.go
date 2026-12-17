@@ -27,7 +27,7 @@ func TestRetentionPlanKeepsVerifiedBackupsAndChecksExactCopies(t *testing.T) {
 	opts := StageArchiveOptions{
 		ID: "keeper", Recipient: key.Recipient().String(),
 		StageDirectory: t.TempDir(), VaultDirectory: t.TempDir(), StackStageDirectory: t.TempDir(), SQLiteSourceDirectory: t.TempDir(),
-		RetentionScopeID: "retention-review", RetentionKeep: "1", RecoveryVerifier: hex.EncodeToString(public),
+		RetentionScopeID: "retention-review", RetentionKeep: "1", RecoveryVerifier: hex.EncodeToString(public), RetentionQuarantine: "1",
 	}
 	for _, path := range []string{opts.StageDirectory, opts.VaultDirectory, opts.StackStageDirectory, opts.SQLiteSourceDirectory} {
 		if err := os.Chmod(path, 0700); err != nil {
@@ -82,6 +82,32 @@ func TestRetentionPlanKeepsVerifiedBackupsAndChecksExactCopies(t *testing.T) {
 	if stale, err := e.archive.buildRetentionPlan(t.Context(), time.Now().Add(8*24*time.Hour)); err != nil ||
 		stale.Status != "held" || stale.Reason != "fresh-keeper-rehearsal-required" {
 		t.Fatalf("trusted expired rehearsal: %+v, %v", stale, err)
+	}
+	move := map[string]string{"ciphertextSHA256": ciphertexts["older"], "planSHA256": plan.Fingerprint, "confirmArchive": "older.age"}
+	const moveRoute = "/staged-archives/older/quarantine"
+	const undoRoute = "/staged-archives/older/return-from-quarantine"
+	assertStatus(t, inventoryRequest(t, h, http.MethodPost, moveRoute, move, inventoryOrigin, false), http.StatusUnauthorized)
+	if err := e.archive.db.SetStageArchiveProtection(t.Context(), "older", ciphertexts["older"], true); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, inventoryRequest(t, h, http.MethodPost, moveRoute, move, inventoryOrigin, true), http.StatusConflict)
+	if err := e.archive.db.SetStageArchiveProtection(t.Context(), "older", ciphertexts["older"], false); err != nil {
+		t.Fatal(err)
+	}
+	got := assertDecoded[stageArchiveResponse](t, inventoryRequest(t, h, http.MethodPost, moveRoute, move, inventoryOrigin, true), http.StatusOK)
+	if !got.History[2].Quarantined || got.History[2].RecoveryEvidenceAvailable {
+		t.Fatalf("moved archive was not quarantined: %+v", got.History[2])
+	}
+	if _, err := os.Stat(paths["older"]); !os.IsNotExist(err) {
+		t.Fatalf("old active path still exists: %v", err)
+	}
+	if status := review(); status.Status != "nothing-to-review" {
+		t.Fatalf("quarantined archive was selected again: %+v", status)
+	}
+	returnInput := map[string]string{"ciphertextSHA256": ciphertexts["older"], "confirmArchive": "older.age"}
+	assertStatus(t, inventoryRequest(t, h, http.MethodPost, undoRoute, returnInput, inventoryOrigin, true), http.StatusOK)
+	if data, err := os.ReadFile(paths["older"]); err != nil || string(data) != "sandbox vault copy for older" {
+		t.Fatalf("undo lost the archive: %v", err)
 	}
 	if err := os.WriteFile(paths["older"], []byte("replacement file"), 0600); err != nil {
 		t.Fatal(err)

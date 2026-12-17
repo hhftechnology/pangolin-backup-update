@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { relocateRetentionArchive, type StageArchive } from './stage-archive-api'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
@@ -46,15 +47,19 @@ async function review(): Promise<Plan> {
   throw new Error('The controller returned an invalid retention review.')
 }
 
-export function RetentionReview({ disabled }: { disabled: boolean }) {
+export function RetentionReview({ disabled, allowQuarantine, onChange }: {
+  disabled: boolean; allowQuarantine: boolean; onChange: (next: StageArchive) => void
+}) {
   const [busy, setBusy] = useState(false)
   const [plan, setPlan] = useState<Plan>()
   const [problem, setProblem] = useState('')
+  const [moved, setMoved] = useState('')
   async function check() {
     if (disabled || busy) return
     setBusy(true)
     setProblem('')
     setPlan(undefined)
+    setMoved('')
     try { setPlan(await review()) }
     catch (err) { setProblem(err instanceof Error ? err.message : 'Could not review retention.') }
     finally { setBusy(false) }
@@ -68,6 +73,7 @@ export function RetentionReview({ disabled }: { disabled: boolean }) {
         {busy ? 'Checking vault copies…' : 'Check retention plan'}
       </Button></div>
       {problem && <Banner type="danger" title={problem} />}
+      {moved && <Text role="status">{moved}.age moved to quarantine. The file was not deleted.</Text>}
       {plan?.status === 'held' && <Text role="status">{plan.explanation}</Text>}
       {plan?.status === 'nothing-to-review' && <Text role="status">No older unprotected backup in the recent history to review.</Text>}
       {plan?.status === 'reviewable' && <div role="status" className="flex min-w-0 flex-col gap-2">
@@ -80,7 +86,46 @@ export function RetentionReview({ disabled }: { disabled: boolean }) {
           <Text>Older copy</Text><code className="block wrap-anywhere">{plan.digest}</code>
           <Text>Retention plan</Text><code className="block wrap-anywhere">{plan.plan}</code>
         </details>
+        {allowQuarantine && <ArchiveQuarantineAction key={plan.plan} id={plan.stageId} digest={plan.digest}
+          plan={plan.plan} disabled={disabled} onChange={next => {
+            onChange(next); setMoved(plan.stageId); setPlan(undefined)
+          }} />}
       </div>}
     </Card>
   </section>
+}
+
+
+export function ArchiveQuarantineAction({ id, digest, plan, disabled, onChange }: {
+  id: string; digest: string; plan?: string; disabled: boolean; onChange: (value: StageArchive) => void
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState('')
+  const label = plan ? 'Move to quarantine' : 'Return to vault'
+  async function execute() {
+    if (!confirm || busy || disabled) return
+    setBusy(true)
+    setProblem('')
+    try {
+      onChange(await relocateRetentionArchive(id, digest, plan))
+      setConfirm(false)
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : 'Could not confirm the archive location. Refresh before retrying.')
+      setConfirm(false)
+    } finally { setBusy(false) }
+  }
+  return <div className="flex min-w-0 flex-col items-start gap-2">
+    {problem && <Banner type="danger" title={problem} />}
+    {confirm && <Text>{plan ?
+      <>Move <strong>{id}.age</strong> into the private quarantine. You can return it to the vault later. Nothing will be deleted.</> :
+      <>Return <strong>{id}.age</strong> to the active vault without overwriting another file.</>}</Text>}
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" appearance="secondary" disabled={disabled || busy}
+        onClick={() => { if (confirm) { void execute() } else { setProblem(''); setConfirm(true) } }}>
+        {busy ? 'Checking and moving…' : confirm ? label : `Review: ${label.toLowerCase()}`}
+      </Button>
+      {confirm && <Button type="button" appearance="secondary" disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button>}
+    </div>
+  </div>
 }
