@@ -157,11 +157,11 @@ func (e *stagedArchiveEndpoints) respond(w http.ResponseWriter, ctx context.Cont
 			problem(w, http.StatusServiceUnavailable, "Could not confirm archive locations")
 			return
 		}
-		if e.config.AllowEncryptedExport == "1" {
-			for i := range status.History {
-				entry := &status.History[i]
-				entry.EncryptedExportAvailable = e.exportableEntry(*entry)
-			}
+		for i := range status.History {
+			entry := &status.History[i]
+			enrolled := e.enrolledSealedEntry(*entry)
+			entry.EncryptedExportAvailable = enrolled && e.config.AllowEncryptedExport == "1"
+			entry.OfflineRescueAvailable = enrolled && e.config.StackStageDirectory != ""
 		}
 	}
 	if e.config.ID != "" {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { EncryptedBackupDownload } from './EncryptedBackupDownload'
 import { ArchiveQuarantineAction, QuarantineCloseout, RetentionReview } from './RetentionReview'
+import { OfflineRescue } from './OfflineRescue'
 import { RecoveryEvidence, recoveryProfileLabel } from './RecoveryEvidence'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
@@ -59,6 +60,8 @@ function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checkin
             {entry.recoveryVerifiedAt && <Text color="subtle">Isolated rehearsal verified on{' '}
               <time dateTime={entry.recoveryVerifiedAt}>{dateTime.format(new Date(entry.recoveryVerifiedAt))}</time>.
               Verified profile: {recoveryProfileLabel(entry.recoveryProfile)}. This is not a current vault or cutover check.</Text>}
+            {entry.offlineRescueAvailable && entry.ciphertextSHA256 &&
+              <OfflineRescue key={entry.ciphertextSHA256} archiveId={entry.stageId} digest={entry.ciphertextSHA256} />}
             {entry.recoveryEvidenceAvailable && <RecoveryEvidence entry={entry} disabled={disabled} onVerified={onEvidence} />}
             {entry.ciphertextSHA256 && <details>
               <summary className="cursor-pointer">Archive identity</summary>

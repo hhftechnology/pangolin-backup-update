@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash, sign } from 'node:crypto'
 import { mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -84,6 +85,48 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
     const sealed = await (await client('GET')).json()
     assert.match(sealed.attempt.ciphertextSHA256, /^[0-9a-f]{64}$/)
     await page.waitForFunction(digest => document.body.innerText.includes(digest), {}, sealed.attempt.ciphertextSHA256)
+    if (process.env.PABU_TEST_OFFLINE_RESCUE === '1') {
+      const name = `${config.stageId}.age`
+      const recovery = sealed.history.find(entry => entry.stageId === config.stageId)
+      assert.equal(recovery.offlineRescueAvailable, true)
+      assert.equal(recovery.encryptedExportAvailable, undefined, 'offline planning does not require browser exports')
+      const detail = `[aria-label="Offline Quick Rescue for ${name}"]`
+      await page.locator(`${detail} summary`).click()
+      const rendered = await page.$eval(`${detail} code`, el => el.textContent)
+      assert.match(rendered, /archive prepare-rescue --dry-run/)
+      assert.ok(rendered.includes(sealed.attempt.ciphertextSHA256) && rendered.includes(`./${name}`))
+      const temp = await mkdtemp(join(tmpdir(), 'rescue-ui-'))
+      try {
+        const body = execFileSync(process.env.PABU_TEST_RESCUE_BINARY, ['archive', 'prepare-rescue', '--dry-run',
+          '--archive', join(process.env.PABU_TEST_RESCUE_VAULT, name), '--identity-file', process.env.PABU_TEST_RESCUE_IDENTITY,
+          '--expected-sha256', sealed.attempt.ciphertextSHA256, '--destination', join(temp, 'restore')])
+        const fields = JSON.parse(body)
+        assert.equal(fields.destinationPrepared, false)
+        assert.deepEqual(await readdir(temp), [])
+        const good = join(temp, 'good.json')
+        const wrong = join(temp, 'wrong.json')
+        await writeFile(good, body)
+        await writeFile(wrong, JSON.stringify({ ...fields, ciphertextSHA256: '0'.repeat(64) }))
+        const network = []
+        page.on('request', request => network.push(request.url()))
+        const input = await page.$(`${detail} input`)
+        assert.ok(input)
+        await input.uploadFile(wrong)
+        await page.waitForFunction(() => document.body.innerText.includes('not a matching Quick Rescue dry-run report'))
+        await input.uploadFile(good)
+        await page.waitForFunction(() => document.body.innerText.includes('It is unsigned and does not verify a restore'))
+        assert.deepEqual(network, [], 'report validation must not make requests')
+        if (process.env.PABU_TEST_OFFLINE_CAPTURE) {
+          await page.$eval(detail, el => el.scrollIntoView({ block: 'center' }))
+          await page.screenshot({ path: process.env.PABU_TEST_OFFLINE_CAPTURE, type: 'webp', quality: 90 })
+        }
+        console.log('PASS: real offline report matches its backup; mismatched report held without network traffic')
+      } finally {
+        await rm(temp, { recursive: true, force: true })
+      }
+    } else if (!bundle) {
+      assert.ok(sealed.history.every(entry => entry.offlineRescueAvailable !== true))
+    }
     if (process.env.PABU_TEST_ENCRYPTED_DOWNLOAD_DIR) {
       const name = `${config.stageId}.age`
       const downloadDir = process.env.PABU_TEST_ENCRYPTED_DOWNLOAD_DIR

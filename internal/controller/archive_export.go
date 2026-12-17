@@ -11,7 +11,7 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
-func (e *stagedArchiveEndpoints) exportableEntry(entry archiveHistoryEntry) bool {
+func (e *stagedArchiveEndpoints) enrolledSealedEntry(entry archiveHistoryEntry) bool {
 	return e.scope != "" && entry.RetentionScope == e.scope && !entry.Quarantined &&
 		entry.Status == "sealed" && isRetentionDigest(entry.CiphertextSHA256) && state.ValidStageID(entry.ID)
 }
@@ -57,7 +57,7 @@ func (e *stagedArchiveEndpoints) exportEncrypted(w http.ResponseWriter, r *http.
 			break
 		}
 	}
-	if len(rows) != 1 || !e.exportableEntry(rows[0]) {
+	if len(rows) != 1 || !e.enrolledSealedEntry(rows[0]) {
 		problem(w, http.StatusConflict, "The selected sealed backup is not available in this enrollment")
 		return
 	}
@@ -65,7 +65,7 @@ func (e *stagedArchiveEndpoints) exportEncrypted(w http.ResponseWriter, r *http.
 		problem(w, http.StatusServiceUnavailable, "Could not confirm the private vault location")
 		return
 	}
-	if !e.exportableEntry(rows[0]) {
+	if !e.enrolledSealedEntry(rows[0]) {
 		problem(w, http.StatusConflict, "The selected sealed backup is not available in this enrollment")
 		return
 	}

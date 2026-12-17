@@ -19,6 +19,7 @@ type archiveHistoryEntry struct {
 	RecoveryEvidenceAvailable bool       `json:"recoveryEvidenceAvailable,omitempty"`
 	RecoveryProfile           string     `json:"recoveryProfile,omitempty"`
 	Quarantined               bool       `json:"quarantined,omitempty"`
+	OfflineRescueAvailable    bool       `json:"offlineRescueAvailable,omitempty"`
 	EncryptedExportAvailable  bool       `json:"encryptedExportAvailable,omitempty"`
 }
 

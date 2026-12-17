@@ -83,6 +83,11 @@ state, verify recovery, grant approval, or start an update.
 
 ### Dry-run offline Quick Rescue
 
+Under Backups, open **Plan offline Quick Rescue** on an enrolled, sealed recovery
+bundle. The command is tied to that bundle’s filename and fingerprint. The optional
+JSON check stays in the browser; a match is not signed recovery evidence. The
+controller never receives your recovery identity.
+
 On your trusted Linux recovery machine, use the selected bundle's encrypted-file
 SHA-256 from Backups and your offline recovery identity:
 
