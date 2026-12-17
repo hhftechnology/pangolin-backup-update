@@ -7,7 +7,7 @@ export type ArchiveAttempt = {
 
 export type RetentionHold = 'protected' | 'unconfirmed' | 'unscoped' | 'recent' | 'needs-recovery-proof'
 
-export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string; protected?: boolean; retention?: RetentionHold; recoveryVerifiedAt?: string; recoveryEvidenceAvailable?: boolean; quarantined?: boolean }
+export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string; protected?: boolean; retention?: RetentionHold; recoveryVerifiedAt?: string; recoveryEvidenceAvailable?: boolean; quarantined?: boolean; encryptedExportAvailable?: boolean }
 
 export type StageArchive = ({ enabled: false; attempt: null; history: ArchiveHistoryEntry[] } |
   { enabled: true; history: ArchiveHistoryEntry[]; source: 'staged' | 'pangolin-sqlite' | 'pangolin-bundle'; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }) & { retentionKeep?: number; retentionReviewAvailable?: boolean; retentionQuarantineAvailable?: boolean }
@@ -29,6 +29,8 @@ function isHistoryEntry(value: unknown): value is ArchiveHistoryEntry {
       value.retention === 'unscoped' || value.retention === 'recent' || value.retention === 'needs-recovery-proof') &&
     (value.quarantined === undefined || (value.quarantined === true && value.status === 'sealed' &&
       typeof value.ciphertextSHA256 === 'string')) &&
+    (value.encryptedExportAvailable === undefined || (value.encryptedExportAvailable === true && value.status === 'sealed' &&
+      typeof value.ciphertextSHA256 === 'string' && value.quarantined !== true)) &&
     (value.recoveryEvidenceAvailable === undefined || (value.recoveryEvidenceAvailable === true &&
       value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string')) &&
     (value.recoveryVerifiedAt === undefined || (validDate(value.recoveryVerifiedAt) &&
@@ -148,4 +150,37 @@ export async function fetchArchivePreflight(abort: AbortSignal): Promise<Archive
     state: value.state, stageId: value.stageId, source: value.source, preparedEntries: value.preparedEntries,
     preparedBytes: value.preparedBytes, reason: value.reason as PreflightReason | undefined,
   }
+}
+
+// The response is ciphertext only; the decryption identity is never needed here.
+export async function downloadEncryptedBackup(entry: ArchiveHistoryEntry, signal: AbortSignal): Promise<void> {
+  if (!entry.encryptedExportAvailable || !entry.ciphertextSHA256 || !globalThis.crypto?.subtle) {
+    throw new Error('Use the private HTTPS controller to download an available encrypted backup.')
+  }
+  const response = await fetch(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/export`, {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', mode: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/octet-stream' },
+    body: JSON.stringify({ ciphertextSHA256: entry.ciphertextSHA256 }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
+  })
+  const maxBytes = 72 * 1024 * 1024
+  const length = Number(response.headers.get('Content-Length'))
+  if (!response.ok || response.headers.get('Content-Type') !== 'application/octet-stream' ||
+    !Number.isSafeInteger(length) || length < 1 || length > maxBytes) {
+    if (response.body) await response.body.cancel().catch(() => undefined)
+    throw new Error('The controller could not verify the encrypted copy. Refresh backup history and try again.')
+  }
+  const data = await response.arrayBuffer()
+  if (data.byteLength !== length || signal.aborted) throw new Error('The encrypted copy did not finish downloading.')
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)),
+    byte => byte.toString(16).padStart(2, '0')).join('')
+  if (digest !== entry.ciphertextSHA256 || signal.aborted) throw new Error('The encrypted copy did not match the recorded fingerprint.')
+  const url = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `${entry.stageId}.age`
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 15000)
 }

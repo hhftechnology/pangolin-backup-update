@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { EncryptedBackupDownload } from './EncryptedBackupDownload'
 import { ArchiveQuarantineAction, RetentionReview } from './RetentionReview'
 import { RecoveryEvidence } from './RecoveryEvidence'
 import { Badge } from './yads/components/Badge'
@@ -80,6 +81,7 @@ function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checkin
               type="button" appearance="secondary" disabled={disabled}
               aria-label={`Check stored copy of ${entry.stageId}.age`}
               onClick={() => onCheck(entry)} aria-busy={checking === entry.stageId}>{checking === entry.stageId ? 'Checking…' : 'Check stored copy'}</Button>}
+            {entry.encryptedExportAvailable && <EncryptedBackupDownload entry={entry} disabled={disabled} />}
             {checked?.id === entry.stageId && <Text role="status">{storedCopyLabels[checked.status]}</Text>}
           </div>
         </li>)}

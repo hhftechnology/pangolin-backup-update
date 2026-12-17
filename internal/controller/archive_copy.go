@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -64,7 +65,13 @@ func (e *stagedArchiveEndpoints) checkCopy(w http.ResponseWriter, r *http.Reques
 	}{Status: status, CheckedAt: time.Now().UTC()})
 }
 
-func checkVaultCopy(ctx context.Context, vault, name, expected string) (_ string, resultErr error) {
+func checkVaultCopy(ctx context.Context, vault, name, expected string) (string, error) {
+	return readVaultCopy(ctx, vault, name, expected, nil)
+}
+
+// The optional buffer receives the same bytes as the verifier, never a
+// reopened file. Do not use it until the returned state is "matches".
+func readVaultCopy(ctx context.Context, vault, name, expected string, output *bytes.Buffer) (_ string, resultErr error) {
 	if _, ok := canonicalArchiveDirectory(vault, true); !ok {
 		return "", errors.New("archive vault is not a canonical private directory")
 	}
@@ -93,7 +100,19 @@ func checkVaultCopy(ctx context.Context, vault, name, expected string) (_ string
 		return "", errors.New("vault copy is not a bounded regular file")
 	}
 	sum := sha256.New()
-	n, err := io.Copy(sum, io.LimitReader(vaultCheckReader{ctx, f}, maxVaultCiphertext+1))
+	var writer io.Writer = sum
+	limit := int64(maxVaultCiphertext + 1)
+	if output != nil {
+		if before.Mode().Perm()&0077 != 0 {
+			return "", errors.New("vault copy is not private")
+		}
+		// The extra byte detects append races; one request at a time can
+		// allocate this buffer. Never allow bytes beyond the product limit.
+		limit = before.Size() + 1
+		output.Grow(int(limit))
+		writer = io.MultiWriter(sum, output)
+	}
+	n, err := io.Copy(writer, io.LimitReader(vaultCheckReader{ctx, f}, limit))
 	if err != nil || n != before.Size() {
 		return "", errors.New("could not read a stable vault copy")
 	}

@@ -21,6 +21,7 @@ type StageArchiveOptions struct {
 	SQLiteSourceDirectory, StackStageDirectory    string
 	RetentionScopeID, RetentionKeep               string
 	RecoveryVerifier, RetentionQuarantine         string
+	AllowEncryptedExport                          string
 }
 
 type stageArchiveStore interface {
@@ -77,6 +78,9 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 	}
 	if opts.RetentionQuarantine != "" && (opts.RetentionQuarantine != "1" || runtime.GOOS != "linux" || e.verifier == nil) {
 		return nil, errors.New("retention quarantine requires Linux and an enrolled recovery verifier")
+	}
+	if opts.AllowEncryptedExport != "" && (opts.AllowEncryptedExport != "1" || runtime.GOOS != "linux" || scope == "") {
+		return nil, errors.New("encrypted export requires Linux and an explicit compatible source/vault enrollment")
 	}
 	e.config, e.scope, e.keep = opts, scope, keep
 	return e, nil
@@ -151,6 +155,12 @@ func (e *stagedArchiveEndpoints) respond(w http.ResponseWriter, ctx context.Cont
 		if err := e.markQuarantined(status.History); err != nil {
 			problem(w, http.StatusServiceUnavailable, "Could not confirm archive locations")
 			return
+		}
+		if e.config.AllowEncryptedExport == "1" {
+			for i := range status.History {
+				entry := &status.History[i]
+				entry.EncryptedExportAvailable = e.exportableEntry(*entry)
+			}
 		}
 	}
 	if e.config.ID != "" {

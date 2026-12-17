@@ -17,6 +17,7 @@ type archiveHistoryEntry struct {
 	RecoveryVerifiedAt        *time.Time `json:"recoveryVerifiedAt,omitempty"`
 	RecoveryEvidenceAvailable bool       `json:"recoveryEvidenceAvailable,omitempty"`
 	Quarantined               bool       `json:"quarantined,omitempty"`
+	EncryptedExportAvailable  bool       `json:"encryptedExportAvailable,omitempty"`
 }
 
 // retentionScope never discloses the source or vault paths to the browser.

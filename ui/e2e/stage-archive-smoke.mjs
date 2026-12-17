@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { sign } from 'node:crypto'
+import { createHash, sign } from 'node:crypto'
 import { mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -84,6 +84,33 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
     const sealed = await (await client('GET')).json()
     assert.match(sealed.attempt.ciphertextSHA256, /^[0-9a-f]{64}$/)
     await page.waitForFunction(digest => document.body.innerText.includes(digest), {}, sealed.attempt.ciphertextSHA256)
+    if (process.env.PABU_TEST_ENCRYPTED_DOWNLOAD_DIR) {
+      const name = `${config.stageId}.age`
+      const downloadDir = process.env.PABU_TEST_ENCRYPTED_DOWNLOAD_DIR
+      assert.deepEqual(await readdir(downloadDir), [], 'use a new private browser download directory')
+      const cdp = await page.createCDPSession()
+      try {
+        await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloadDir })
+        await page.locator(`button[aria-label="Download encrypted copy of ${name}"]`).click()
+        await page.waitForFunction(() => document.body.innerText.includes('Fingerprint matched. Encrypted copy sent to browser downloads.'))
+        let data
+        for (let i = 0; i < 60 && !data; i++) {
+          data = await readFile(join(downloadDir, name)).catch(error => {
+            if (error.code !== 'ENOENT') throw error
+          })
+          if (!data) await new Promise(resolve => setTimeout(resolve, 100))
+        }
+        assert.ok(data, 'Chromium saved the encrypted file')
+        assert.equal(createHash('sha256').update(data).digest('hex'), sealed.attempt.ciphertextSHA256)
+        if (process.env.PABU_TEST_ENCRYPTED_DOWNLOAD_CAPTURE) {
+          await page.evaluate(() => [...document.querySelectorAll('[role="status"]')].find(el =>
+            el.textContent?.includes('Fingerprint matched. Encrypted copy'))?.scrollIntoView({ block: 'center' }))
+          await page.screenshot({ path: process.env.PABU_TEST_ENCRYPTED_DOWNLOAD_CAPTURE, type: 'webp', quality: 90 })
+        }
+      } finally {
+        await cdp.detach()
+      }
+    }
     if (process.env.PABU_TEST_RETENTION === '1') {
       await page.waitForFunction(() => document.body.innerText.includes('Retention preview:') && document.body.innerText.includes('Kept: recent backup'))
       const preview = await (await client('GET')).json()

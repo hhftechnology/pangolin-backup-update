@@ -141,3 +141,21 @@ newer reservation took over, or the capture did not seal, nothing moves.
 The same slot is never replayed after a restart. Return and then protect a file
 if you want to keep it out of subsequent reviews. Permanent deletion is not
 implemented, and automatic quarantine does not free disk space.
+
+### Optional verified browser download
+
+On an enrolled Linux SQLite controller, set
+`PABU_ARCHIVE_ALLOW_ENCRYPTED_EXPORT=1` and configure an explicit
+`PABU_ARCHIVE_RETENTION_SCOPE`. Keep this off on publicly exposed
+controllers; use it only over private HTTPS or trusted localhost. In
+**Backups**, choose **Download encrypted copy** on a sealed archive in
+the current enrollment. The controller supplies only the encrypted
+`.age` file, not stage contents or the recovery identity. Changed, missing,
+quarantined, and other-enrollment files are refused. The controller and
+browser verify the encrypted bytes against the recorded SHA-256 before
+starting a browser download; this is not a restore test.
+
+Download one file at a time. Each copy can use up to 72 MiB of temporary
+server memory plus browser memory. Keep the receipt or trusted digest
+and the independently stored age recovery identity off the controller.
+Test recovery in an empty, isolated destination before relying on the copy.
