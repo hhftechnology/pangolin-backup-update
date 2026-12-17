@@ -41,6 +41,8 @@ type inventoryStore interface {
 	Domain(context.Context, int64) (state.Domain, error)
 	PutDomain(context.Context, state.Domain) (state.Domain, error)
 	DeleteDomain(context.Context, int64) error
+	Rehearsal(context.Context) (*state.RehearsalDraft, error)
+	SaveRehearsal(context.Context, int64, state.RehearsalSelection) (state.RehearsalDraft, error)
 }
 
 type inventoryEndpoints struct {
@@ -118,6 +120,8 @@ func makeInventory(settings *settingsEndpoints, db inventoryStore, opts Inventor
 }
 
 func (e *inventoryEndpoints) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/rehearsal-draft", e.readRehearsal)
+	mux.HandleFunc("PUT /api/v1/rehearsal-draft", e.saveRehearsal)
 	mux.HandleFunc("GET /api/v1/hosts", e.hosts)
 	mux.HandleFunc("POST /api/v1/hosts", e.putHost)
 	mux.HandleFunc("PUT /api/v1/hosts/{id}", e.putHost)

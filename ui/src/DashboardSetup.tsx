@@ -21,6 +21,14 @@ export function DashboardSetup() {
 
   const hosts = inventory?.hosts.length
   const domains = inventory?.domains.length
+  const eligibleSources = inventory?.hosts.filter(source => source.role !== 'destination' &&
+    inventory.hosts.some(destination => destination.role !== 'source' && destination.id !== source.id &&
+      destination.ip !== source.ip && destination.hostKeyFingerprint !== source.hostKeyFingerprint)) ?? []
+  const hasSourceDomains = inventory?.domains.some(domain => eligibleSources.some(source => source.id === domain.hostId))
+  const entry = eligibleSources.length === 0
+    ? { href: '#hosts/vps', label: 'Manage VPS hosts' }
+    : !hasSourceDomains ? { href: '#hosts/domains', label: 'Map domains' }
+      : { href: '#rehearsal', label: 'Plan a rehearsal' }
   const steps = [
     { title: 'Register a VPS', description: 'Save its address, role and independently verified SSH fingerprint.', href: '#hosts/vps', count: hosts, action: 'VPS hosts' },
     { title: 'Map the domains', description: 'Link each hostname and address family to the correct VPS.', href: '#hosts/domains', count: domains, action: 'Domains' },
@@ -34,8 +42,8 @@ export function DashboardSetup() {
           <Text color="subtle" className="max-w-140">Prepare your hosts and domain mappings before a backup, restore or VPS move.</Text>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <ClickableCard href="#hosts/vps" padding={2} className="w-auto min-h-10 justify-center">
-            <Text weight="semibold" render={<span />}>Manage VPS hosts</Text>
+          <ClickableCard href={entry.href} padding={2} className="w-auto min-h-10 justify-center">
+            <Text weight="semibold" render={<span />}>{entry.label}</Text>
           </ClickableCard>
           <Link href="#activity">View activity</Link>
           <Link href="#settings">Controller settings</Link>

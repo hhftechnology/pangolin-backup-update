@@ -20,7 +20,7 @@ import (
 
 const (
 	maxHistory    = 500
-	schemaVersion = 2
+	schemaVersion = 3
 	applicationID = 0x50414255 // PABU
 	openTimeout   = 5 * time.Second
 )
@@ -188,7 +188,7 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 			return fmt.Errorf("mark state schema: %w", err)
 		}
 		version = 1
-	case application == applicationID && (version == 1 || version == schemaVersion):
+	case application == applicationID && (version >= 1 && version <= schemaVersion):
 		// The schema is already initialized; still validate it before use.
 	default:
 		return ErrIncompatibleSchema
@@ -197,15 +197,24 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		if _, err := tx.ExecContext(ctx, inventorySchema); err != nil {
 			return fmt.Errorf("create host and domain inventory schema: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 2"); err != nil {
 			return fmt.Errorf("mark inventory schema: %w", err)
+		}
+		version = 2
+	}
+	if version == 2 {
+		if _, err := tx.ExecContext(ctx, rehearsalSchema); err != nil {
+			return fmt.Errorf("create rehearsal draft schema: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 3"); err != nil {
+			return fmt.Errorf("mark rehearsal draft schema: %w", err)
 		}
 	}
 	var inventoryTables int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains')").Scan(&inventoryTables); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft')").Scan(&inventoryTables); err != nil {
 		return fmt.Errorf("verify inventory schema: %w", err)
 	}
-	if inventoryTables != 2 {
+	if inventoryTables != 3 {
 		return ErrIncompatibleSchema
 	}
 	var dangling int

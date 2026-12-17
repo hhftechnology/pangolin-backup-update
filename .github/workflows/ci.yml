@@ -122,11 +122,13 @@ jobs:
           export CHROME_EXECUTABLE="$(command -v google-chrome)"
           (cd ui && corepack pnpm exec node e2e/controller-smoke.mjs)
           (cd ui && corepack pnpm exec node e2e/inventory-smoke.mjs)
+          (cd ui && corepack pnpm exec node e2e/rehearsal-smoke.mjs)
           docker stop "$name" >/dev/null
           docker rm "$name" >/dev/null
           start_controller
           export PABU_TEST_ORIGIN="$origin"
           (cd ui && PABU_CHECK_PERSISTED=1 corepack pnpm exec node e2e/inventory-smoke.mjs)
+          (cd ui && PABU_CHECK_PERSISTED=1 corepack pnpm exec node e2e/rehearsal-smoke.mjs)
           curl -qfsS --max-time 5 -u "$credentials" "$origin/api/v1/overview" |
             jq -e '.project == "pangolin-e2e"'
           curl -qfsS --max-time 5 -u "$credentials" "$origin/api/v1/activity" |

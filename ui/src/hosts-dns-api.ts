@@ -49,8 +49,8 @@ function isDomain(value: unknown): value is Domain {
 }
 
 async function api(
-  resource: 'hosts' | 'domains', method: 'GET' | 'POST' | 'PUT' | 'DELETE',
-  id?: number, body?: HostValues | DomainValues, signal?: AbortSignal, operation?: 'check' | 'preflight' | 'provider-check',
+  resource: 'hosts' | 'domains' | 'rehearsal-draft', method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  id?: number, body?: HostValues | DomainValues | RehearsalSelection, signal?: AbortSignal, operation?: 'check' | 'preflight' | 'provider-check',
 ): Promise<Response> {
   const timeout = AbortSignal.timeout(operation === 'preflight' ? 16000 : 8000)
   const response = await fetch('/api/v1/' + resource + (id === undefined ? '' : '/' + id) + (operation ? '/' + operation : ''), {
@@ -138,4 +138,44 @@ export async function observeProvider(id: number): Promise<ProviderObservation> 
     throw new Error('Invalid provider record observation')
   }
   return { status: data.status, proxied: data.proxied === true, providerWarning: data.providerWarning === true }
+}
+
+type RehearsalPeer = { id: number; name: string; ip: string }
+type RehearsalRecord = { id: number; name: string; recordType: RecordType; provider: Provider; sourceIp: string; destinationIp?: string }
+export type RehearsalSelection = { expectedRevision: number; sourceId: number; destinationId: number; domainIds: number[] }
+export type RehearsalDraft = {
+  revision: number; savedAt: string; stale: boolean; source: RehearsalPeer; destination: RehearsalPeer
+  selection: Omit<RehearsalSelection, 'expectedRevision'>; records: RehearsalRecord[]; blockers: string[]
+}
+
+function rehearsalPeer(v: unknown): v is RehearsalPeer {
+  return record(v) && positiveId(v.id) && typeof v.name === 'string' && typeof v.ip === 'string'
+}
+
+function rehearsalRecord(v: unknown): v is RehearsalRecord {
+  return record(v) && positiveId(v.id) && typeof v.name === 'string' &&
+    (v.recordType === 'A' || v.recordType === 'AAAA') &&
+    (v.provider === 'cloudflare' || v.provider === 'porkbun' || v.provider === 'manual') &&
+    typeof v.sourceIp === 'string' && (v.destinationIp === undefined || typeof v.destinationIp === 'string')
+}
+
+function isRehearsalDraft(v: unknown): v is RehearsalDraft {
+  return record(v) && positiveId(v.revision) && typeof v.savedAt === 'string' && typeof v.stale === 'boolean' &&
+    rehearsalPeer(v.source) && rehearsalPeer(v.destination) &&
+    record(v.selection) && positiveId(v.selection.sourceId) && positiveId(v.selection.destinationId) &&
+    Array.isArray(v.selection.domainIds) && v.selection.domainIds.length <= 256 && v.selection.domainIds.every(positiveId) &&
+    Array.isArray(v.records) && v.records.length <= 256 && v.records.every(rehearsalRecord) &&
+    Array.isArray(v.blockers) && v.blockers.length <= 16 && v.blockers.every((b: unknown) => typeof b === 'string')
+}
+
+export async function readRehearsal(signal: AbortSignal): Promise<RehearsalDraft | null> {
+  const data: unknown = await (await api('rehearsal-draft', 'GET', undefined, undefined, signal)).json()
+  if (!record(data) || (data.draft !== null && !isRehearsalDraft(data.draft))) throw new Error('Invalid rehearsal draft')
+  return data.draft
+}
+
+export async function saveRehearsal(selection: RehearsalSelection): Promise<RehearsalDraft> {
+  const data: unknown = await (await api('rehearsal-draft', 'PUT', undefined, selection)).json()
+  if (!record(data) || !isRehearsalDraft(data.draft)) throw new Error('Invalid rehearsal draft')
+  return data.draft
 }

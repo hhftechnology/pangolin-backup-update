@@ -50,7 +50,7 @@ func TestInventoryMigratesVersionOneWithSettingsAndHistory(t *testing.T) {
 		t.Fatalf("lost history: %+v %v", entries, err)
 	}
 	var version int
-	if err := s.db.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+	if err := s.db.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version); err != nil || version != schemaVersion {
 		t.Fatalf("migration version %d: %v", version, err)
 	}
 }
@@ -115,4 +115,40 @@ func TestInventoryNoOpAuditAndPersistentRelations(t *testing.T) {
 func stateHostFixture() Host {
 	return Host{Name: "Migration fixture", Role: "either", IP: "8.8.8.8", SSHPort: 22, SSHUser: "pabu",
 		HostKeyFingerprint: "SHA256:" + strings.Repeat("A", 43)}
+}
+
+func TestRehearsalSchemaMigrationPreservesV2Inventory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "private", "controller.sqlite")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.PutHost(t.Context(), stateHostFixture())
+	if err != nil {
+		if closeErr := s.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+		t.Fatal(err)
+	}
+	_, err = s.db.ExecContext(t.Context(), "DROP TABLE rehearsal_draft; PRAGMA user_version = 2")
+	if err := errors.Join(err, s.Close()); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	got, err := s.Host(t.Context(), before.ID)
+	if err != nil || got != before {
+		t.Fatalf("host inventory changed after upgrade: %+v, %v", got, err)
+	}
+	draft, err := s.Rehearsal(t.Context())
+	if err != nil || draft != nil {
+		t.Fatalf("unexpected draft after upgrade: %+v, %v", draft, err)
+	}
 }

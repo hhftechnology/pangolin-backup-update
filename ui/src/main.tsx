@@ -1,6 +1,6 @@
 import { lazy, StrictMode, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { BookOpen, History, LayoutDashboard, LockKeyhole, Moon, RefreshCw, Server, Settings as SettingsIcon, Sun } from 'lucide-react'
+import { BookOpen, History, LayoutDashboard, LockKeyhole, Moon, RefreshCw, Server, Settings as SettingsIcon, Sun, Waypoints } from 'lucide-react'
 import '@fontsource/inter/400.css'
 import '@fontsource/inter/600.css'
 import '@fontsource/inter/700.css'
@@ -23,11 +23,14 @@ import { readOverview, type ControllerOverview } from './controller'
 
 const HostsDns = lazy(() => import('./HostsDns').then(module => ({ default: module.HostsDns })))
 
+const Rehearsal = lazy(() => import('./Rehearsal').then(module => ({ default: module.Rehearsal })))
+
 type Theme = 'light' | 'dark'
 const themeKey = 'pangolin-backup-move-theme'
 const routeList = [
   { hash: '#overview', title: 'Overview', icon: LayoutDashboard },
   { hash: '#hosts', title: 'Hosts & DNS', icon: Server },
+  { hash: '#rehearsal', title: 'Rehearsal', icon: Waypoints },
   { hash: '#activity', title: 'Activity', icon: History },
   { hash: '#settings', title: 'Settings', icon: SettingsIcon },
   { hash: '#guide', title: 'Do’s & Don’ts', icon: BookOpen },
@@ -251,6 +254,9 @@ function App() {
           </div>
           {route.hash === '#hosts' && <Suspense fallback={<div className="flex max-w-200 flex-col gap-3" role="status"><span className="sr-only">Loading host and DNS setup</span><Skeleton className="h-6 w-40" /><Skeleton className="h-12 w-full" /></div>}>
             <div className="motion-safe:animate-fade-in"><HostsDns section={hash === '#hosts/vps' ? 'vps' : hash === '#hosts/domains' ? 'domains' : undefined} /></div>
+          </Suspense>}
+          {route.hash === '#rehearsal' && <Suspense fallback={<Text role="status">Loading rehearsal…</Text>}>
+            <Rehearsal />
           </Suspense>}
           {route.hash === '#activity' && <div className="motion-safe:animate-fade-in"><Activity /></div>}
           {route.hash === '#guide' && <div className="motion-safe:animate-fade-in"><Guide /></div>}

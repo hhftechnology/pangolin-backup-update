@@ -90,7 +90,11 @@ func scanDomain(row scanner) (Domain, error) {
 	return d, err
 }
 
-func listInventory[T any](ctx context.Context, db *sql.DB, query string, scan func(scanner) (T, error), limit int) (result []T, resultErr error) {
+type inventoryQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func listInventory[T any](ctx context.Context, db inventoryQuerier, query string, scan func(scanner) (T, error), limit int) (result []T, resultErr error) {
 	rows, err := db.QueryContext(ctx, query, limit+1)
 	if err != nil {
 		return nil, fmt.Errorf("load inventory: %w", err)
