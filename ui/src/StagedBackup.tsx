@@ -4,7 +4,7 @@ import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
 import { Heading, Text } from './yads/components/Text'
-import { fetchStageArchive, setArchiveProtection, type ArchiveHistoryEntry, type StageArchive } from './stage-archive-api'
+import { checkStoredCopy, fetchStageArchive, setArchiveProtection, type ArchiveHistoryEntry, type StageArchive, type StoredCopyStatus } from './stage-archive-api'
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -15,10 +15,20 @@ function ArchiveDigest({ digest }: { digest: string }) {
   </div>
 }
 
-function ArchiveHistory({ entries, disabled, onToggle }: {
+const storedCopyLabels: Record<StoredCopyStatus, string> = {
+  matches: 'Encrypted bytes match. Restore not tested.',
+  changed: 'Stored file does not match its fingerprint.',
+  missing: 'No matching archive filename in this vault.',
+  unavailable: 'Could not verify the stored copy.',
+}
+
+function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checking }: {
   entries: ArchiveHistoryEntry[]
   disabled: boolean
   onToggle: (entry: ArchiveHistoryEntry) => void
+  onCheck?: (entry: ArchiveHistoryEntry) => void
+  checked?: { id: string; status: StoredCopyStatus }
+  checking?: string
 }) {
   return <section aria-labelledby="backup-history">
     <Card padding={4} className="gap-3 sm:p-6">
@@ -43,6 +53,11 @@ function ArchiveHistory({ entries, disabled, onToggle }: {
               onClick={() => onToggle(entry)}>
               {entry.protected ? 'Remove protection' : 'Protect backup'}
             </Button>}
+            {onCheck && entry.status === 'sealed' && entry.ciphertextSHA256 && <Button
+              type="button" appearance="secondary" disabled={disabled}
+              aria-label={`Check stored copy of ${entry.stageId}.age`}
+              onClick={() => onCheck(entry)} aria-busy={checking === entry.stageId}>{checking === entry.stageId ? 'Checking…' : 'Check stored copy'}</Button>}
+            {checked?.id === entry.stageId && <Text role="status">{storedCopyLabels[checked.status]}</Text>}
           </div>
         </li>)}
       </ul>}
@@ -90,6 +105,8 @@ export function StagedBackup() {
   const [review, setReview] = useState(false)
   const [busy, setBusy] = useState(false)
   const [protecting, setProtecting] = useState(false)
+  const [checking, setChecking] = useState<string>()
+  const [checked, setChecked] = useState<{ id: string; status: StoredCopyStatus }>()
   const reviewHeading = useRef<HTMLHeadingElement>(null)
   const resultHeading = useRef<HTMLHeadingElement>(null)
 
@@ -103,15 +120,16 @@ export function StagedBackup() {
   }, [generation])
 
   function refresh() {
-    if (protecting || busy) return
+    if (protecting || checking || busy) return
     setProblem('')
     setReview(false)
+    setChecked(undefined)
     setValue(undefined)
     setGeneration(previous => previous + 1)
   }
 
   async function create() {
-    if (busy || protecting || !review || value?.enabled !== true || value.attempt) return
+    if (busy || protecting || checking || !review || value?.enabled !== true || value.attempt) return
     setBusy(true)
     try {
       setValue(await fetchStageArchive('POST'))
@@ -126,7 +144,7 @@ export function StagedBackup() {
   }
 
   async function toggleProtection(entry: ArchiveHistoryEntry) {
-    if (busy || protecting || problem || !entry.ciphertextSHA256 || entry.status !== 'sealed') return
+    if (busy || protecting || checking || problem || !entry.ciphertextSHA256 || entry.status !== 'sealed') return
     setProtecting(true)
     try {
       setValue(await setArchiveProtection(entry, !entry.protected))
@@ -134,6 +152,19 @@ export function StagedBackup() {
       setProblem(err instanceof Error ? err.message : 'Could not confirm backup protection. Refresh before trying again.')
     } finally {
       setProtecting(false)
+    }
+  }
+
+  async function checkCopy(entry: ArchiveHistoryEntry) {
+    if (busy || protecting || checking || problem || !value?.enabled) return
+    setChecking(entry.stageId)
+    setChecked(undefined)
+    try {
+      setChecked({ id: entry.stageId, status: await checkStoredCopy(entry) })
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : 'Could not check the stored copy.')
+    } finally {
+      setChecking(undefined)
     }
   }
 
@@ -147,7 +178,7 @@ export function StagedBackup() {
     <Card padding={4} className="gap-4 sm:p-6">
       {problem ? <>
         <Banner type="danger" title={problem} />
-        <div><Button type="button" onClick={refresh} disabled={protecting || busy}>Refresh status</Button></div>
+        <div><Button type="button" onClick={refresh} disabled={protecting || Boolean(checking) || busy}>Refresh status</Button></div>
       </> : !value ? <Text role="status">Loading backup status…</Text> : !value.enabled ? <>
         <Heading level={3} size="lg">No stage configured</Heading>
         <Text color="subtle">An administrator must configure a private stage, vault, and public age recipient on this controller.</Text>
@@ -161,19 +192,21 @@ export function StagedBackup() {
         {attempt.status === 'sealed' ?
           <Text color="subtle">The encrypted archive was written. Verify and restore it separately with the off-host recovery identity before relying on it.</Text> :
           <Banner type="warning" title="Do not retry this stage automatically">The operation may still be running, or the result may not have been recorded. Check the private vault before using another stage ID.</Banner>}
-        <div><Button type="button" appearance="secondary" onClick={refresh} disabled={protecting || busy}>Refresh status</Button></div>
+        <div><Button type="button" appearance="secondary" onClick={refresh} disabled={protecting || Boolean(checking) || busy}>Refresh status</Button></div>
       </> : <>
         <Heading ref={reviewHeading} tabIndex={-1} level={3} size="lg">{review ? copy.reviewHeading : 'Ready to archive'}</Heading>
         <Text className="wrap-anywhere">{value.stageId} → {value.archiveName}</Text>
         <Text color="subtle">{review ? copy.confirm : copy.scope}</Text>
         <div className="flex flex-wrap gap-2">
           {review ? <>
-            <Button type="button" disabled={busy || protecting} onClick={() => { void create() }}>{busy ? copy.pending : copy.createButton}</Button>
+            <Button type="button" disabled={busy || protecting || Boolean(checking)} onClick={() => { void create() }}>{busy ? copy.pending : copy.createButton}</Button>
             <Button type="button" disabled={busy} appearance="secondary" onClick={() => { setReview(false); requestAnimationFrame(() => reviewHeading.current?.focus()) }}>Back</Button>
           </> : <Button type="button" onClick={() => { setReview(true); requestAnimationFrame(() => reviewHeading.current?.focus()) }}>{copy.reviewButton}</Button>}
         </div>
       </>}
     </Card>
-    {value && <ArchiveHistory entries={value.history} disabled={busy || protecting || problem !== ''} onToggle={entry => { void toggleProtection(entry) }} />}
+    {value && <ArchiveHistory entries={value.history} disabled={busy || protecting || Boolean(checking) || problem !== ''}
+      onToggle={entry => { void toggleProtection(entry) }} checked={checked} checking={checking}
+      onCheck={value.enabled ? entry => { void checkCopy(entry) } : undefined} />}
   </div>
 }

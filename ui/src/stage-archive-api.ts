@@ -66,3 +66,20 @@ async function readStageArchiveResponse(response: Response): Promise<StageArchiv
   }
   throw new Error('The controller returned an invalid archive status.')
 }
+
+export type StoredCopyStatus = 'matches' | 'changed' | 'missing' | 'unavailable'
+
+export async function checkStoredCopy(entry: ArchiveHistoryEntry): Promise<StoredCopyStatus> {
+  const response = await fetch(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/check-copy`, {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ciphertextSHA256: entry.ciphertextSHA256 }),
+    signal: AbortSignal.timeout(10_000),
+  })
+  const json: unknown = await response.json().catch(() => null)
+  if (response.ok && object(json) && validDate(json.checkedAt) &&
+    (json.status === 'matches' || json.status === 'changed' || json.status === 'missing' || json.status === 'unavailable')) {
+    return json.status
+  }
+  throw new Error(object(json) && typeof json.error === 'string' && json.error.length <= 240 ? json.error : 'Could not check the stored copy.')
+}

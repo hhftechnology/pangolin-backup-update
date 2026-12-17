@@ -72,6 +72,10 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
       const protectedStatus = await (await client('GET')).json()
       assert.equal(protectedStatus.history.find(entry => entry.stageId === config.stageId)?.protected, true)
     }
+    if (process.env.PABU_TEST_CHECK_COPY === '1') {
+      await page.locator(`button[aria-label="Check stored copy of ${config.stageId}.age"]`).click()
+      await page.waitForFunction(() => document.body.innerText.includes('Encrypted bytes match. Restore not tested.'))
+    }
     assert.equal(await page.$eval('html', element => element.scrollWidth <= element.clientWidth), true)
     assert.equal((await client('POST')).status, 409)
     assert.deepEqual(external, [])
