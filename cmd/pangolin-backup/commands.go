@@ -17,11 +17,12 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/controller"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
 	"github.com/hhftechnology/pangolin-backup-update/internal/migration"
+	"github.com/hhftechnology/pangolin-backup-update/internal/rescueboot"
 	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
 )
 
 func command(ctx context.Context, args []string, out io.Writer) error {
-	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, probe-staged-pangolin, or check-upstream"
+	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, probe-staged-pangolin, boot-rescue, or check-upstream"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -36,6 +37,8 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 		return verifyStagedHTTPS(ctx, args[1:], out)
 	case "probe-staged-pangolin":
 		return probeStagedPangolin(ctx, args[1:], out)
+	case "boot-rescue":
+		return bootRescue(ctx, args[1:], out)
 	case "check-upstream":
 		return checkUpstream(ctx, args[1:], out, upstream.Check)
 	default:
@@ -139,6 +142,33 @@ func probeStagedPangolin(ctx context.Context, args []string, out io.Writer) erro
 	}
 	_, err = fmt.Fprintln(out, "Pangolin is healthy over trusted staged HTTPS and reports setup complete. Login and routes were not checked.")
 	return err
+}
+
+func bootRescue(ctx context.Context, args []string, out io.Writer) (resultErr error) {
+	f := flagsFor("boot-rescue")
+	run := f.Bool("isolated-local-docker", false, "permit a temporary no-network container on a disposable local Linux Docker engine")
+	path := f.String("archive", "", "encrypted Pangolin recovery bundle")
+	identityFile := f.String("identity-file", "", "private recovery identity file")
+	digest := f.String("expected-sha256", "", "trusted ciphertext SHA-256")
+	account := f.String("account-sha256", "", "SHA-256 of a preexisting account ID from an independent record")
+	source := f.String("source-version", "", "exact supported version of the source before recovery")
+	if err := f.Parse(args); err != nil || f.NArg() != 0 || !*run || *source != "1.28.3" || *path == "" || *identityFile == "" || *digest == "" || *account == "" {
+		return errors.New("use boot-rescue --isolated-local-docker --source-version 1.28.3 --archive FILE --identity-file FILE --expected-sha256 DIGEST --account-sha256 DIGEST")
+	}
+	key, err := readAgeKey(*identityFile, true)
+	if err != nil {
+		return err
+	}
+	input, err := openRegular(*path, false)
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, input.Close()) }()
+	result, err := rescueboot.Run(ctx, cancelReader{ctx, input}, key, *digest, *account)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(result)
 }
 
 func archiveCommand(ctx context.Context, args []string, out io.Writer) error {

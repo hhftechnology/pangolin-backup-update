@@ -309,6 +309,16 @@ setup_complete true
 login
 
 phase=capture
+expected_account=$(python3 - "$source/config/db/db.sqlite" "$admin" <<'PYTHON'
+import hashlib, pathlib, sqlite3, sys
+uri = pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro"
+with sqlite3.connect(uri, uri=True) as db:
+    rows = db.execute('SELECT id FROM "user" WHERE email = ?', (sys.argv[2],)).fetchall()
+if len(rows) != 1 or not rows[0][0]:
+    raise SystemExit("could not independently record the fixture account identity")
+print(hashlib.sha256(rows[0][0].encode()).hexdigest())
+PYTHON
+)
 snapshot_fixture "$source" "$staged"
 cat > "$lab/keygen.go" <<'GO'
 package main
@@ -328,6 +338,14 @@ go run "$lab/keygen.go" "$lab/recovery" "$lab/recipient"
 "$binary" archive create --staged "$staged" --recipient-file "$lab/recipient" --output "$lab/fixture.age"
 expected_fixture=$(sha256sum "$lab/fixture.age" | cut -d' ' -f1)
 "$binary" archive verify --archive "$lab/fixture.age" --identity-file "$lab/recovery" --expected-sha256 "$expected_fixture"
+
+phase=standalone-boot-proof
+"$binary" boot-rescue --isolated-local-docker --source-version 1.28.3 \
+  --archive "$lab/fixture.age" --identity-file "$lab/recovery" \
+  --expected-sha256 "$expected_fixture" --account-sha256 "$expected_account" |
+  jq -e --arg archive "$expected_fixture" --arg image "$pangolin" \
+    '.archiveSHA256 == $archive and .image == $image and .setupComplete and .accountPresent' >/dev/null
+printf '%s\n' 'Isolated Pangolin boot proof passed with the original fixture account still present.'
 
 phase=cold-restore
 docker stop "$name-edge" "$name-app" >/dev/null

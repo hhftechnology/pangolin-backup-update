@@ -96,3 +96,9 @@ The final directory must not exist. This checks the archive identity, exact mani
 ### Check a staged Pangolin service after starting it
 
 Run `pangolin-backup probe-staged-pangolin --hostname pangolin.example.test --address 192.0.2.10:8443` from the staging network. Use `--ca-file` only for a trusted private lab CA. This checks trusted HTTPS and whether the service reports healthy and setup complete. It dials the supplied IPv4 directly, keeping the hostname and SNI, and cannot prove login, routes, restored data identity or cutover readiness.
+
+### Prove standalone boot separately
+
+Only on a disposable local Linux amd64 Docker engine, as a non-root operator, can you use `boot-rescue` with `--isolated-local-docker`, `--source-version 1.28.3`, `--archive`, `--identity-file`, `--expected-sha256`, and `--account-sha256`. The account fingerprint is SHA-256 of the exact Pangolin account ID bytes (no newline) recorded independently before the backup, not its email, password, or a value read from the archive. Load the documented pinned on-host image from the normal trusted distribution path before testing; this command never pulls an image. It uses the local Docker socket only in this separate CLI and does not inherit remote Docker contexts.
+
+The command checks a bundle up to 64 MiB, boots a disposable copy of its database using a generated standalone config, and checks health, completed setup and account presence. No network or host ports are opened. It never boots archived Compose, Traefik, Gerbil, Newt or CrowdSec, and does not prove login, tunnels, the original configuration or production readiness. It removes only its own temporary container and data. If interrupted forcibly, check for an owned `pabu-boot-…` container before disposing of the lab.
