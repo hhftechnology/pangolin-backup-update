@@ -40,6 +40,7 @@ type Entry struct {
 }
 
 var (
+	ErrSettingsChanged    = errors.New("controller settings changed before the save")
 	ErrInvalidSettings    = errors.New("settings contain invalid characters or exceed the storage limits")
 	ErrInvalidLimit       = errors.New("history limit must be positive")
 	ErrIncompatibleSchema = errors.New("state database has an unrecognized or newer schema")
@@ -295,7 +296,17 @@ func validPreference(value string, maxBytes int) bool {
 
 // Put stores changed settings and adds exactly one audit entry atomically.
 // Values are not part of the audit table. A no-op does not add a history row.
-func (s *Store) Put(ctx context.Context, settings Settings) (changed bool, resultErr error) {
+func (s *Store) Put(ctx context.Context, settings Settings) (bool, error) {
+	return s.putSettings(ctx, nil, settings)
+}
+
+// PutIfUnchanged compares the raw settings inside the same transaction that
+// updates them and writes the audit event.
+func (s *Store) PutIfUnchanged(ctx context.Context, expected, settings Settings) (bool, error) {
+	return s.putSettings(ctx, &expected, settings)
+}
+
+func (s *Store) putSettings(ctx context.Context, expected *Settings, settings Settings) (changed bool, resultErr error) {
 	if !validPreferences(settings) {
 		return false, ErrInvalidSettings
 	}
@@ -308,6 +319,9 @@ func (s *Store) Put(ctx context.Context, settings Settings) (changed bool, resul
 	previous, err := getSettings(ctx, tx)
 	if err != nil {
 		return false, err
+	}
+	if expected != nil && previous != *expected {
+		return false, ErrSettingsChanged
 	}
 	changed = previous != settings
 	if changed {

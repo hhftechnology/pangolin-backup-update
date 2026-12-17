@@ -50,21 +50,25 @@ export async function readOverview(signal?: AbortSignal): Promise<ControllerOver
   return parseOverview(await get('/api/v1/overview', signal))
 }
 
-export async function saveSettings(values: SettingsValues) {
+export class SettingsSaveError extends Error {
+  constructor(message: string, readonly status: number) { super(message) }
+}
+
+export async function saveSettings(values: SettingsValues, expected: SettingsValues) {
   const response = await fetch('/api/v1/settings', {
     method: 'PUT',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(8000),
-    body: JSON.stringify(values),
+    body: JSON.stringify({ ...values, expected }),
   })
   if (!response.ok) {
     const problem: unknown = await response.json().catch(() => null)
     if (typeof problem === 'object' && problem !== null && 'error' in problem &&
       typeof problem.error === 'string' && problem.error.length > 0 && problem.error.length <= 240) {
-      throw new Error(problem.error)
+      throw new SettingsSaveError(problem.error, response.status)
     }
-    throw new Error('The controller did not accept the save. Check the connection before retrying.')
+    throw new SettingsSaveError('The controller did not accept the save. Check the connection before retrying.', response.status)
   }
   return response
 }

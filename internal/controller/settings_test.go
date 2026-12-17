@@ -85,12 +85,15 @@ func TestSettingsAPIWithSQLite(t *testing.T) {
 	put(h, origin, "application/json", `{"project":"lab","backupDirectory":"/\u0000next"}`, 400)
 	put(h, origin, "application/json", `{"project":"lab","backupDirectory":"/data","secret":"`+strings.Repeat("x", 5000)+`"}`, 400)
 	count(0)
-	put(h, origin, "application/json", body, 200)
+	put(h, origin, "application/json", body, 428)
+	const first = `{"project":"pabu-lab","backupDirectory":"/data/next","expected":{"project":"pangolin","backupDirectory":"/data/backups"}}`
+	put(h, origin, "application/json", first, 200)
 	count(1)
 	if got := overview(h); got.Project != "pabu-lab" || got.BackupDirectory != "/data/next" {
 		t.Fatalf("save lost: %+v", got)
 	}
-	put(h, origin, "application/json", body, 200)
+	put(h, origin, "application/json", first, 412)
+	put(h, origin, "application/json", `{"project":"pabu-lab","backupDirectory":"/data/next","expected":{"project":"pabu-lab","backupDirectory":"/data/next"}}`, 200)
 	count(1)
 	locked := defaults
 	locked.ProjectLocked = true
@@ -101,8 +104,8 @@ func TestSettingsAPIWithSQLite(t *testing.T) {
 	if got := overview(lockedHandler); got.Project != "pangolin" || !got.ProjectLocked {
 		t.Fatalf("env did not win: %+v", got)
 	}
-	put(lockedHandler, origin, "application/json", body, 409)
-	put(lockedHandler, origin, "application/json", `{"project":"pangolin","backupDirectory":"/data/next-2"}`, 200)
+	put(lockedHandler, origin, "application/json", `{"project":"pabu-lab","backupDirectory":"/data/next","expected":{"project":"pangolin","backupDirectory":"/data/next"}}`, 409)
+	put(lockedHandler, origin, "application/json", `{"project":"pangolin","backupDirectory":"/data/next-2","expected":{"project":"pangolin","backupDirectory":"/data/next"}}`, 200)
 	count(2)
 	if got := overview(h); got.Project != "pabu-lab" || got.BackupDirectory != "/data/next-2" {
 		t.Fatalf("env-locked write overwrote saved project: %+v", got)
@@ -138,7 +141,7 @@ func TestTailnetHTTPSOriginBehindLocalProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const body = `{"project":"phone-rescue","backupDirectory":"/data/backups"}`
+	const body = `{"project":"phone-rescue","backupDirectory":"/data/backups","expected":{"project":"pangolin","backupDirectory":"/data/backups"}}`
 	for _, tc := range []struct {
 		origin   string
 		signedIn bool

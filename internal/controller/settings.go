@@ -30,7 +30,7 @@ func ValidBackupDirectory(directory string) bool {
 
 type SettingsStore interface {
 	Get(context.Context) (state.Settings, error)
-	Put(context.Context, state.Settings) (bool, error)
+	PutIfUnchanged(context.Context, state.Settings, state.Settings) (bool, error)
 	History(context.Context, int) ([]state.Entry, error)
 }
 
@@ -124,8 +124,9 @@ func (e *settingsEndpoints) put(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	fields := struct {
-		Project         string `json:"project"`
-		BackupDirectory string `json:"backupDirectory"`
+		Project         string          `json:"project"`
+		BackupDirectory string          `json:"backupDirectory"`
+		Expected        *state.Settings `json:"expected"`
 	}{}
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -147,6 +148,14 @@ func (e *settingsEndpoints) put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	current := e.effective(stored)
+	if fields.Expected == nil {
+		problem(w, http.StatusPreconditionRequired, "Load the saved settings before editing them")
+		return
+	}
+	if fields.Expected.Project != current.Project || fields.Expected.BackupDirectory != current.BackupDirectory {
+		problem(w, http.StatusPreconditionFailed, "The saved settings changed. Reload them before reapplying your edits")
+		return
+	}
 	if (current.ProjectLocked && fields.Project != current.Project) ||
 		(current.BackupDirectoryLocked && fields.BackupDirectory != current.BackupDirectory) {
 		problem(w, http.StatusConflict, "An environment-managed value cannot be changed")
@@ -159,11 +168,13 @@ func (e *settingsEndpoints) put(w http.ResponseWriter, r *http.Request) {
 	if !current.BackupDirectoryLocked && fields.BackupDirectory != current.BackupDirectory {
 		next.BackupDirectory = fields.BackupDirectory
 	}
-	if next != stored {
-		if _, err := e.db.Put(r.Context(), next); err != nil {
+	if _, err := e.db.PutIfUnchanged(r.Context(), stored, next); err != nil {
+		if errors.Is(err, state.ErrSettingsChanged) {
+			problem(w, http.StatusPreconditionFailed, "The saved settings changed. Reload them before reapplying your edits")
+		} else {
 			problem(w, http.StatusServiceUnavailable, "Could not save settings")
-			return
 		}
+		return
 	}
 	respondJSON(w, http.StatusOK, e.effective(next))
 }

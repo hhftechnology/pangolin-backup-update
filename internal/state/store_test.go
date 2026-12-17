@@ -323,3 +323,49 @@ func TestRejectsUnsafeStatePaths(t *testing.T) {
 	}
 	mustRefuseOpen(t, filepath.Join(alias, "state.sqlite"), nil)
 }
+
+func TestCompareAndPutAllowsExactlyOneCompetingSettingsSave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "private", "controller.sqlite")
+	open := func() *Store {
+		store, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := store.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		return store
+	}
+	first, second := open(), open()
+	expected, err := first.Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	save := func(store *Store, project string) {
+		<-start
+		_, err := store.PutIfUnchanged(t.Context(), expected, Settings{Project: project, BackupDirectory: "/backup"})
+		results <- err
+	}
+	go save(first, "first")
+	go save(second, "second")
+	close(start)
+	var accepted, stale int
+	for range 2 {
+		switch err := <-results; {
+		case err == nil:
+			accepted++
+		case errors.Is(err, ErrSettingsChanged):
+			stale++
+		default:
+			t.Fatalf("unexpected concurrent save result: %v", err)
+		}
+	}
+	history, err := first.History(t.Context(), 10)
+	if err != nil || accepted != 1 || stale != 1 || len(history) != 1 {
+		t.Fatalf("accepted=%d stale=%d history=%+v err=%v", accepted, stale, history, err)
+	}
+}

@@ -7,17 +7,18 @@ import { Card } from './yads/components/Card'
 import { Field } from './yads/components/Field/Field'
 import { Input } from './yads/components/Input/Input'
 import { Heading, Text } from './yads/components/Text'
-import { parseOverview, readOverview, saveSettings, type ControllerOverview, type SettingsValues } from './controller'
+import { parseOverview, readOverview, saveSettings, SettingsSaveError, type ControllerOverview, type SettingsValues } from './controller'
 
 type Props = {
   snapshot: ControllerOverview
   onSaved: (settings: ControllerOverview) => void
 }
 
-type SaveStatus = 'idle' | 'saving' | 'saved' | 'failed' | 'saved-unverified'
+type SaveStatus = 'idle' | 'saving' | 'saved' | 'failed' | 'saved-unverified' | 'stale'
 
 export function Settings({ snapshot, onSaved }: Props) {
   const [draft, setDraft] = useState<Partial<SettingsValues>>({})
+  const [baseline, setBaseline] = useState<SettingsValues>()
   const [status, setStatus] = useState<SaveStatus>('idle')
   const [saveError, setSaveError] = useState('')
   const running = useRef(false)
@@ -28,30 +29,34 @@ export function Settings({ snapshot, onSaved }: Props) {
     ? snapshot.backupDirectory : (draft.backupDirectory ?? snapshot.backupDirectory)
   const dirty = project !== snapshot.project || backupDirectory !== snapshot.backupDirectory
   const saving = status === 'saving'
+  const stale = status === 'stale' || Boolean(dirty && baseline &&
+    (baseline.project !== snapshot.project || baseline.backupDirectory !== snapshot.backupDirectory))
 
   function update(field: keyof SettingsValues, value: string) {
+    if (!dirty) setBaseline({ project: snapshot.project, backupDirectory: snapshot.backupDirectory })
     setDraft(previous => ({ ...previous, [field]: value }))
     setStatus('idle')
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (running.current || locked || !dirty || status === 'saved-unverified') return
+    if (running.current || locked || !dirty || stale || !baseline || status === 'saved-unverified') return
     running.current = true
     setStatus('saving')
     try {
-      const response = await saveSettings({ project, backupDirectory })
+      const response = await saveSettings({ project, backupDirectory }, baseline)
       try {
         const latest = parseOverview(await response.json())
         onSaved(latest)
         setDraft({})
+        setBaseline(undefined)
         setStatus('saved')
       } catch {
         setStatus('saved-unverified')
       }
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'The save could not be confirmed.')
-      setStatus('failed')
+      setStatus(error instanceof SettingsSaveError && error.status === 412 ? 'stale' : 'failed')
     } finally {
       running.current = false
     }
@@ -59,15 +64,19 @@ export function Settings({ snapshot, onSaved }: Props) {
 
   async function verify() {
     if (running.current) return
+    const wasStale = stale
     running.current = true
     setStatus('saving')
     try {
       const latest = await readOverview()
       onSaved(latest)
       setDraft({})
-      setStatus('saved')
+      setBaseline(undefined)
+      setSaveError('')
+      setStatus(wasStale ? 'idle' : 'saved')
     } catch {
-      setStatus('saved-unverified')
+      if (wasStale) setSaveError('Could not reload the saved settings. Your edits are still here.')
+      setStatus(wasStale ? 'stale' : 'saved-unverified')
     } finally {
       running.current = false
     }
@@ -80,7 +89,8 @@ export function Settings({ snapshot, onSaved }: Props) {
         <Text color="subtle">Values set through the environment take precedence over saved settings.</Text>
       </div>
       {status === 'saved' && <Banner type="success" title="Settings saved">The controller is using the updated settings.</Banner>}
-      {status === 'failed' && (
+      {stale && <Banner type="warning" title="Saved settings changed">{saveError || 'Your draft was not saved. Reload the current values before editing again.'}</Banner>}
+      {status === 'failed' && !stale && (
         <Banner type="danger" title="Couldn’t save settings">{saveError} Your edits are still here.</Banner>
       )}
       {status === 'saved-unverified' && (
@@ -97,7 +107,7 @@ export function Settings({ snapshot, onSaved }: Props) {
               spellCheck={false}
               value={project}
               name="project"
-              disabled={saving || snapshot.projectLocked || status === 'saved-unverified'}
+              disabled={saving || stale || snapshot.projectLocked || status === 'saved-unverified'}
               onChange={event => update('project', event.target.value)}
               required
             />
@@ -109,13 +119,15 @@ export function Settings({ snapshot, onSaved }: Props) {
               spellCheck={false}
               value={backupDirectory}
               name="backupDirectory"
-              disabled={saving || snapshot.backupDirectoryLocked || status === 'saved-unverified'}
+              disabled={saving || stale || snapshot.backupDirectoryLocked || status === 'saved-unverified'}
               onChange={event => update('backupDirectory', event.target.value)}
               required
             />
           </Field>
           <div>
-            {status === 'saved-unverified' ? (
+            {stale ? (
+              <Button type="button" disabled={saving} onClick={verify}>Discard draft and reload</Button>
+            ) : status === 'saved-unverified' ? (
               <Button type="button" onClick={verify}>Refresh settings</Button>
             ) : (
               <Button type="submit" disabled={saving || locked || !dirty}>

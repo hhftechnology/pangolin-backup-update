@@ -39,7 +39,7 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
   const fingerprint = value => 'SHA256:' + Buffer.alloc(32, value).toString('base64').replace(/=+$/, '')
   const base = { sshPort: 22, sshUser: 'pabu', credentialRef: '' }
   const src = await request('hosts', 201, { ...base, name: 'Rehearsal source', role: 'source', ip: '8.8.4.4', hostKeyFingerprint: fingerprint(141) })
-  const dst = await request('hosts', 201, { ...base, name: 'Rehearsal destination', role: 'destination', ip: '1.0.0.1', hostKeyFingerprint: fingerprint(142) })
+  const dst = await request('hosts', 201, { ...base, name: 'Rehearsal destination', role: 'destination', ip: '149.112.112.10', hostKeyFingerprint: fingerprint(142) })
   const record = { name: 'rehearsal-ci.example.net', provider: 'manual', zoneId: '', hostId: src.id }
   const aRecord = await request('domains', 201, { ...record, recordType: 'A', expectedIp: src.ip })
   await request('domains', 201, { ...record, recordType: 'AAAA', expectedIp: '2001:4860:4860::8844' })

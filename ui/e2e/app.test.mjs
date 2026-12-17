@@ -77,7 +77,12 @@ before(async () => {
         return
       }
       if (settingsMode === 'hold') await new Promise(resolve => { unblock = resolve })
-      overview = { ...overview, ...receivedPayload }
+      const { project, backupDirectory, expected } = receivedPayload
+      if (expected?.project !== overview.project || expected?.backupDirectory !== overview.backupDirectory) {
+        res.writeHead(412, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'The saved settings changed. Reload them before reapplying your edits' }))
+        return
+      }
+      overview = { ...overview, project, backupDirectory }
       entries = [{ id: 1, at: '2026-12-17T07:15:00Z', action: 'settings_updated' }]
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify(overview))
@@ -306,7 +311,9 @@ test('settings lock, failed save and retry, reflected overview, and recorded act
   assert.equal(typeof unblock, 'function')
   assert.equal(settingsRequests, 2)
   assert.equal(receivedOrigin, origin)
-  assert.deepEqual(receivedPayload, { project: 'pangolin-restore-lab', backupDirectory: '/data/backups' })
+  assert.deepEqual(receivedPayload, { project: 'pangolin-restore-lab', backupDirectory: '/data/backups',
+    expected: { project: 'pangolin-lab', backupDirectory: '/data/backups' },
+  })
   settingsMode = 'ok'
   unblock()
   await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('Settings saved'))
@@ -344,6 +351,29 @@ async function inventoryField(page, name, value) {
 async function mainText(page, value) {
   await page.waitForFunction(text => document.querySelector('main')?.innerText.includes(text), {}, value)
 }
+
+test('a stale Settings draft cannot overwrite another tab’s save', () => withPage(async page => {
+  const previous = overview
+  try {
+    await page.goto(origin + '/#settings')
+    await page.waitForSelector('input[name="project"]:enabled')
+    await page.focus('input[name="project"]')
+    await page.keyboard.down('Control')
+    await page.keyboard.press('A')
+    await page.keyboard.up('Control')
+    await page.keyboard.type('local-draft')
+    overview = { ...overview, project: 'newer-other-tab' }
+    await page.focus('form button[type=submit]')
+    await page.keyboard.press('Enter')
+    await mainText(page, 'Saved settings changed')
+    assert.equal(overview.project, 'newer-other-tab')
+    assert.equal(await page.$eval('input[name="project"]', input => input.value), 'local-draft')
+    await page.locator('button::-p-text(Discard draft and reload)').click()
+    await page.waitForFunction(() => document.querySelector('input[name="project"]')?.value === 'newer-other-tab')
+  } finally {
+    overview = previous
+  }
+}))
 
 test('real inventory UI reviews VPS and DNS records before writes, then runs only explicit observations', () => withPage(async page => {
   await page.setViewport({ width: 1150, height: 900 })

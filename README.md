@@ -117,7 +117,7 @@ Open **http://127.0.0.1:8088/** and enter username `operator` and the value stor
 | `PABU_PUBLIC_ORIGIN` | Loopback only unless configured | Exact trusted HTTPS origin (or loopback HTTP) for settings changes |
 | `PABU_OPERATOR_TOKEN_FILE` | `/run/secrets/operator_token` | One line of 32–256 bytes, in a regular file readable only by the owner or trusted group |
 
-Settings saved through the UI and the last 500 settings activity events are stored in SQLite. An environment variable overrides the saved setting and locks its control. The app uses one SQLite driver, `modernc.org/sqlite`, so both target architectures build without CGO. The database does not contain the operator credential. Keep the Docker volume private.
+Settings saved through the UI and the last 500 settings activity events are stored in SQLite. A save is rejected if another tab has changed the saved values; reload before reapplying your edits. An environment variable overrides the saved setting and locks its control. The app uses one SQLite driver, `modernc.org/sqlite`, so both target architectures build without CGO. The database does not contain the operator credential. Keep the Docker volume private.
 
 ## Reach the preview from your phone
 
