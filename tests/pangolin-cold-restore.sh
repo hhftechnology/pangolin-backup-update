@@ -33,7 +33,7 @@ cleanup() {
     # Never emit raw logs: the first clean boot can print a setup token.
     for service in "$name-app" "$name-edge" "$name-gerbil" "$name-newt" "$name-tunnel-edge"; do
       markers=$(docker logs --tail 100 "$service" 2>&1 | grep -Eo \
-        'EACCES|EPERM|ENOENT|EADDRINUSE|ECONNREFUSED|SQLITE_[A-Z_]+|MODULE_NOT_FOUND|Cannot find module|Invalid configuration file|Permission denied|Read-only file system|[Uu]nknown field|Failed to start|Failed to fetch|command not found|Operation not permitted|Operation not supported|invalid CIDR|/app/([a-zA-Z0-9_.-]+/){0,5}[a-zA-Z0-9_.-]+' | sort -u || true)
+        'EACCES|EPERM|ENOENT|EADDRINUSE|ECONNREFUSED|SQLITE_[A-Z_]+|MODULE_NOT_FOUND|Cannot find module|Invalid configuration file|[Pp]ermission denied|Read-only file system|[Uu]nknown field|Failed to (read|parse|save) private key|Failed to ensure WireGuard interface|Failed to assign IP address|Failed to start|Failed to fetch|command not found|Operation not permitted|Operation not supported|invalid CIDR|/app/([a-zA-Z0-9_.-]+/){0,5}[a-zA-Z0-9_.-]+' | sort -u || true)
       printf '%s startup markers: %s\n' "$service" "${markers:-none}" >&2
     done
   fi
@@ -143,18 +143,27 @@ snapshot_fixture() {
   cp -r "$directory/config/tls" "$stage/config/tls"
 }
 start_gerbil() {
-  local network=$1 restored_key=${2:-} attempt
-  docker create --pull=never --name "$name-gerbil" --network "$network" --network-alias gerbil --network-alias "$relay" \
-    --cap-drop ALL --cap-add NET_ADMIN --security-opt no-new-privileges \
-    --tmpfs /run:rw,noexec,nosuid,nodev,mode=0700,size=1m "$gerbil" \
-    --reachableAt=http://gerbil:3004 --generateAndSaveKeyTo=/pabu-gerbil.key \
-    --remoteConfig=http://pangolin:3001/api/v1/ >/dev/null
-  # docker cp into a not-yet-started fixture gives the root-owned process its
-  # old key without mounting host state or granting extra read capabilities.
+  local network=$1 restored_key=${2:-} attempt require_key=0
+  [[ -z $restored_key ]] || require_key=1
+  docker run -d --pull=never --name "$name-gerbil" --network "$network" --network-alias gerbil --network-alias "$relay" \
+    --cap-drop ALL --cap-add NET_ADMIN --security-opt no-new-privileges --entrypoint /bin/sh \
+    --tmpfs /run:rw,noexec,nosuid,nodev,mode=0700,size=1m "$gerbil" -ec '
+      if [ "$1" = 1 ]; then
+        for attempt in $(seq 1 20); do
+          [ ! -s /run/pabu-gerbil.key ] || break
+          sleep 1
+        done
+        [ -s /run/pabu-gerbil.key ]
+      fi
+      exec gerbil --reachableAt=http://gerbil:3004 --generateAndSaveKeyTo=/run/pabu-gerbil.key \
+        --remoteConfig=http://pangolin:3001/api/v1/
+    ' gerbil "$require_key" >/dev/null
+  # Stream only the fixture key into the container's protected tmpfs. Gerbil
+  # cannot generate a replacement in the restore case before this write.
   if [[ -n $restored_key ]]; then
-    docker cp "$restored_key" "$name-gerbil:/pabu-gerbil.key"
+    docker exec -i "$name-gerbil" sh -ec \
+      'umask 077; cat > /run/pabu-gerbil.pending; mv /run/pabu-gerbil.pending /run/pabu-gerbil.key' < "$restored_key"
   fi
-  docker start "$name-gerbil" >/dev/null
   for ((attempt=0; attempt<30; attempt++)); do
     if [[ $(docker exec "$name-gerbil" wg show wg0 listen-port 2>/dev/null || true) == 51820 ]]; then
       return 0
@@ -293,7 +302,7 @@ phase=tunnel-capture
 tunnel_stage=$lab/tunnel-staged
 final=$lab/tunnel-restored
 snapshot_fixture "$restored" "$tunnel_stage"
-docker cp "$name-gerbil:/pabu-gerbil.key" "$tunnel_stage/gerbil.key"
+docker exec "$name-gerbil" cat /run/pabu-gerbil.key > "$tunnel_stage/gerbil.key"
 chmod 600 "$tunnel_stage/gerbil.key"
 test -s "$tunnel_stage/gerbil.key"
 relay_public_key=$(docker exec "$name-gerbil" wg show wg0 public-key)
@@ -319,11 +328,13 @@ docker rm "$name-tunnel-edge" "$name-gerbil" "$name-edge" "$name-app" >/dev/null
 docker network rm "$name-after" >/dev/null
 "$binary" archive restore --archive "$lab/tunnel.age" --identity-file "$lab/recovery" --destination "$final"
 cmp -s "$tunnel_stage/config/tls/server.pem" "$final/config/tls/server.pem"
+cmp -s "$tunnel_stage/gerbil.key" "$final/gerbil.key"
 start_stack "$final" "$name-final"
 setup_complete true
 login
 api "$origin/api/v1/site/$site_id" | jq -e --arg id "$newt_id" \
   '.success and .data.type == "newt" and .data.newtId == $id' >/dev/null
+phase=restored-relay-identity
 start_gerbil "$name-final" "$final/gerbil.key"
 test "$(docker exec "$name-gerbil" wg show wg0 public-key)" = "$relay_public_key"
 phase=existing-newt-reconnect
