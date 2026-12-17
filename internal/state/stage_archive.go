@@ -19,6 +19,20 @@ const stageArchiveSchema = `
  ) STRICT;
 `
 
+const backupAuditSchema = `
+ ALTER TABLE audit_history RENAME TO audit_history_v6;
+ CREATE TABLE audit_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  occurred_at TEXT NOT NULL,
+  action TEXT NOT NULL CHECK(action IN (
+   'settings_updated','host_added','host_updated','host_deleted','domain_added','domain_updated','domain_deleted',
+   'backup_sealed','backup_unconfirmed','scheduled_backup_sealed','scheduled_backup_unconfirmed'
+  ))
+ ) STRICT;
+ INSERT INTO audit_history (id, occurred_at, action) SELECT id, occurred_at, action FROM audit_history_v6 ORDER BY id;
+ DROP TABLE audit_history_v6;
+`
+
 var stageIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 var archiveDigestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var ErrStageArchiveExists = errors.New("this stage already has a recorded attempt")
@@ -132,7 +146,7 @@ func (s *Store) ReserveStageArchive(ctx context.Context, id string, now time.Tim
 	return nil
 }
 
-func (s *Store) FinishStageArchive(ctx context.Context, id string, ciphertextSHA256 string, now time.Time) error {
+func (s *Store) FinishStageArchive(ctx context.Context, id string, ciphertextSHA256 string, now time.Time) (resultErr error) {
 	if !ValidStageID(id) || now.IsZero() {
 		return errors.New("invalid stage archive completion")
 	}
@@ -144,7 +158,12 @@ func (s *Store) FinishStageArchive(ctx context.Context, id string, ciphertextSHA
 		}
 		status, digest = "sealed", ciphertextSHA256
 	}
-	result, err := s.db.ExecContext(ctx, `
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin archive completion: %w", err)
+	}
+	defer finishTx(tx, &resultErr)
+	result, err := tx.ExecContext(ctx, `
 	 UPDATE stage_archive SET status = ?, finished_at = ?, ciphertext_sha256 = ? WHERE stage_id = ? AND status = 'reserved'
 	`, status, now.UTC().Format(time.RFC3339Nano), digest, id)
 	if err != nil {
@@ -156,6 +175,16 @@ func (s *Store) FinishStageArchive(ctx context.Context, id string, ciphertextSHA
 	}
 	if rows != 1 {
 		return errors.New("archive reservation is not active")
+	}
+	action := "backup_" + status
+	if IsScheduledArchiveID(id) {
+		action = "scheduled_" + action
+	}
+	if err := writeAuditAt(ctx, tx, action, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit archive completion: %w", err)
 	}
 	return nil
 }

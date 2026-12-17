@@ -377,6 +377,30 @@ async function mainText(page, value) {
   await page.waitForFunction(text => document.querySelector('main')?.innerText.includes(text), {}, value)
 }
 
+test('Activity shows redacted backup outcomes and links to Backups', () => withPage(async page => {
+  const at = '2026-12-17T02:15:00Z'
+  entries = [
+    { id: 4, at, action: 'scheduled_backup_unconfirmed' },
+    { id: 3, at, action: 'scheduled_backup_sealed' },
+    { id: 2, at, action: 'backup_unconfirmed' },
+    { id: 1, at, action: 'backup_sealed' },
+  ]
+  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+  await page.click('[aria-label="Main navigation"] a[href="#activity"]')
+  const selector = 'section[aria-labelledby="activity-heading"]'
+  await page.waitForFunction(s => document.querySelector(s)?.textContent?.includes('Scheduled backup not confirmed'), {}, selector)
+  const notices = await page.$$eval(selector + ' li', rows => rows.map(row => ({
+    label: row.querySelector('p')?.textContent ?? row.textContent,
+    detail: row.textContent,
+    href: row.querySelector('a')?.getAttribute('href'),
+  })))
+  for (const [i, label] of ['Scheduled backup not confirmed', 'Scheduled backup sealed', 'Backup not confirmed', 'Backup sealed'].entries()) {
+    assert.ok(notices[i].label.includes(label))
+    assert.equal(notices[i].href, '#backups')
+    assert.ok(notices[i].detail.includes(i % 2 === 0 ? 'Check the vault before trying again.' : 'Restore not tested.'))
+  }
+}))
+
 test('a stale Settings draft cannot overwrite another tab’s save', () => withPage(async page => {
   const previous = overview
   try {

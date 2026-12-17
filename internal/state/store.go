@@ -20,7 +20,7 @@ import (
 
 const (
 	maxHistory    = 500
-	schemaVersion = 6
+	schemaVersion = 7
 	applicationID = 0x50414255 // PABU
 	openTimeout   = 5 * time.Second
 )
@@ -239,6 +239,15 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		}
 		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 6"); err != nil {
 			return fmt.Errorf("mark archive protection schema: %w", err)
+		}
+		version = 6
+	}
+	if version == 6 {
+		if _, err := tx.ExecContext(ctx, backupAuditSchema); err != nil {
+			return fmt.Errorf("extend state audit with backup outcomes: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, "PRAGMA user_version = 7"); err != nil {
+			return fmt.Errorf("mark backup outcome audit schema: %w", err)
 		}
 	}
 	var inventoryTables int

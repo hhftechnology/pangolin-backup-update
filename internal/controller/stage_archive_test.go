@@ -50,6 +50,14 @@ func TestStageArchiveSealsAndRecoversFixture(t *testing.T) {
 		t.Fatalf("bad completion status: %+v", made)
 	}
 	assertStatus(t, inventoryRequest(t, h, http.MethodPost, stageArchivePath, nil, inventoryOrigin, true), http.StatusConflict)
+	assertStatus(t, inventoryRequest(t, h, http.MethodGet, "/activity", nil, "", false), http.StatusUnauthorized)
+	activity := inventoryRequest(t, h, http.MethodGet, "/activity", nil, "", true)
+	if activity.Code != http.StatusOK || strings.Count(activity.Body.String(), "backup_sealed") != 1 ||
+		strings.Contains(activity.Body.String(), "fixture-01") || strings.Contains(activity.Body.String(), vault) ||
+		strings.Contains(activity.Body.String(), key.Recipient().String()) || strings.Contains(activity.Body.String(), made.Attempt.CiphertextSHA256) {
+		t.Fatalf("unexpected redacted completion notice: %s", activity.Body.String())
+	}
+
 	path := filepath.Join(vault, "fixture-01.age")
 	ciphertext, err := os.ReadFile(path)
 	if err != nil {
@@ -124,6 +132,12 @@ func TestStageArchiveLeavesExistingArtifactUntouched(t *testing.T) {
 	if made.Attempt == nil || made.Attempt.Status != "unconfirmed" {
 		t.Fatalf("an occupied destination was marked sealed: %+v", made)
 	}
+	activity := inventoryRequest(t, h, http.MethodGet, "/activity", nil, "", true)
+	if activity.Code != http.StatusOK || strings.Count(activity.Body.String(), "backup_unconfirmed") != 1 ||
+		strings.Contains(activity.Body.String(), "collision") || strings.Contains(activity.Body.String(), vault) {
+		t.Fatalf("unexpected redacted unconfirmed notice: %s", activity.Body.String())
+	}
+
 	data, err := os.ReadFile(target)
 	if err != nil || string(data) != marker {
 		t.Fatal("archive at occupied destination was changed")

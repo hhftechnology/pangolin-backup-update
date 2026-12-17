@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { Banner } from './yads/components/Banner'
+import { Link } from './yads/components/Link'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
 import { Skeleton } from './yads/components/Skeleton'
@@ -8,7 +9,15 @@ import { Heading, Text } from './yads/components/Text'
 import { readActivity, type ActivityEntry } from './controller'
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const backupNotices: Record<string, string> = {
+  backup_sealed: 'Backup sealed',
+  backup_unconfirmed: 'Backup not confirmed',
+  scheduled_backup_sealed: 'Scheduled backup sealed',
+  scheduled_backup_unconfirmed: 'Scheduled backup not confirmed',
+}
+
 const labels: Record<string, string> = {
+  ...backupNotices,
   settings_updated: 'Settings updated',
   host_added: 'VPS added',
   host_updated: 'VPS updated',
@@ -48,7 +57,7 @@ export function Activity() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Heading id="activity-heading" level={2} size="lg">Controller activity</Heading>
-          <Text color="subtle">History recorded by this controller.</Text>
+          <Text color="subtle">Changes and backup outcomes recorded by this controller.</Text>
         </div>
         <Button startIcon={RefreshCw} appearance="secondary" disabled={loading} onClick={retry}>
           {loading ? 'Refreshing…' : error ? 'Retry' : 'Refresh'}
@@ -76,6 +85,12 @@ export function Activity() {
                   <Text className="wrap-anywhere">{Object.hasOwn(labels, entry.action) ? labels[entry.action] : entry.action}</Text>
                   <Text color="subtle"><time dateTime={entry.at}>{dateTime.format(new Date(entry.at))}</time></Text>
                 </div>
+                {Object.hasOwn(backupNotices, entry.action) && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <Text color="subtle">{entry.action.endsWith('_unconfirmed') ? 'Check the vault before trying again.' : 'Encrypted archive saved. Restore not tested.'}</Text>
+                    <Link href="#backups">View Backups</Link>
+                  </div>
+                )}
               </Card>
             </li>
           ))}

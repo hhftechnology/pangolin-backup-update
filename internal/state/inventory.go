@@ -178,7 +178,11 @@ func (s *Store) inventoryChange(ctx context.Context, action string, change func(
 }
 
 func writeAudit(ctx context.Context, tx *sql.Tx, action string) error {
-	if _, err := tx.ExecContext(ctx, "INSERT INTO audit_history (occurred_at, action) VALUES (?, ?)", time.Now().UTC().Format(time.RFC3339Nano), action); err != nil {
+	return writeAuditAt(ctx, tx, action, time.Now())
+}
+
+func writeAuditAt(ctx context.Context, tx *sql.Tx, action string, at time.Time) error {
+	if _, err := tx.ExecContext(ctx, "INSERT INTO audit_history (occurred_at, action) VALUES (?, ?)", at.UTC().Format(time.RFC3339Nano), action); err != nil {
 		return fmt.Errorf("write audit event: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM audit_history WHERE id <= (SELECT id FROM audit_history ORDER BY id DESC LIMIT 1 OFFSET ?)", maxHistory); err != nil {
