@@ -79,7 +79,9 @@ before(async () => {
       const status = scheduleMode === 'off' ? { enabled: false } : {
         enabled: true, atUtc: '02:15', nextUtc: '2026-12-18T02:15:00Z',
         ...(scheduleMode === 'weekly' ? { atLocal: '03:25', timezone: 'America/New_York', weekday: 'Sunday' } : {}),
-        latest: { stageId: 'scheduled-pangolin-20261217', status: scheduleMode === 'weekly' ? 'sealed' : scheduleMode, startedAt: '2026-12-17T02:15:00Z' },
+        ...(scheduleMode === 'selected-days' || scheduleMode === 'bad-days' ? { atLocal: '03:25', timezone: 'Asia/Kolkata',
+          weekdays: scheduleMode === 'selected-days' ? ['Monday', 'Wednesday', 'Friday'] : ['Monday', 'Monday'] } : {}),
+        latest: { stageId: 'scheduled-pangolin-20261217', status: ['weekly', 'selected-days', 'bad-days'].includes(scheduleMode) ? 'sealed' : scheduleMode, startedAt: '2026-12-17T02:15:00Z' },
       }
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(status))
       return
@@ -641,6 +643,12 @@ test('Backups shows schedule off, sealed, unconfirmed and unavailable without of
   scheduleMode = 'weekly'
   await refresh()
   await see('Weekly on Sunday at 03:25 America/New_York')
+  scheduleMode = 'selected-days'
+  await refresh()
+  await see('Weekly on Monday, Wednesday, Friday at 03:25 Asia/Kolkata')
+  scheduleMode = 'bad-days'
+  await refresh()
+  await see('Could not read the backup schedule.')
   scheduleMode = 'reserved'
   await refresh()
   await see('Not confirmed')

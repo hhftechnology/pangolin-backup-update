@@ -123,6 +123,7 @@ func run(ctx context.Context) (result error) {
 		Time:           env("PABU_BACKUP_TIME", ""),
 		Timezone:       env("PABU_BACKUP_TIMEZONE", ""),
 		Weekday:        env("PABU_BACKUP_WEEKDAY", ""),
+		Weekdays:       env("PABU_BACKUP_WEEKDAYS", ""),
 	})
 	if err != nil {
 		return err

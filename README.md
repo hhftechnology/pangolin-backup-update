@@ -92,6 +92,9 @@ prepared recovery bundle. Use one controller per persistent state database and v
   `PABU_BACKUP_TIMEZONE=Asia/Kolkata`.
 - Weekly: set those two variables and add `PABU_BACKUP_WEEKDAY=Sunday`
   (use a full English weekday name).
+- Selected days: set those two variables and add
+  `PABU_BACKUP_WEEKDAYS=Monday,Wednesday,Friday` instead of the single-day
+  variable. Use distinct full English weekday names.
 
 Restart the controller after configuring it. Do not combine the legacy variable
 with the named-zone variables. The schedule uses the configured zone, independent

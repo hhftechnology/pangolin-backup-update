@@ -5,7 +5,7 @@ import { Card } from './yads/components/Card'
 import { Heading, Text } from './yads/components/Text'
 
 type Attempt = { stageId: string; status: 'reserved' | 'unconfirmed' | 'sealed'; startedAt: string }
-type Schedule = { enabled: false } | { enabled: true; time: string; timezone: string; nextUtc?: string; weekday?: string; latest?: Attempt }
+type Schedule = { enabled: false } | { enabled: true; time: string; timezone: string; nextUtc?: string; days: string[]; latest?: Attempt }
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
@@ -25,6 +25,14 @@ function parseSchedule(input: unknown): Schedule {
     (value.weekday !== undefined && (typeof value.weekday !== 'string' || !weekdays.includes(value.weekday)))) {
     throw new Error('Invalid backup schedule')
   }
+  let days: string[] = typeof value.weekday === 'string' ? [value.weekday] : []
+  if (value.weekdays !== undefined) {
+    const rawDays: unknown = value.weekdays
+    if (days.length !== 0 || !Array.isArray(rawDays) || rawDays.length < 2 || rawDays.length > weekdays.length ||
+        !rawDays.every((day): day is string => typeof day === 'string' && weekdays.includes(day)) ||
+        new Set(rawDays).size !== rawDays.length) throw new Error('Invalid scheduled days')
+    days = rawDays
+  }
   let latest: Attempt | undefined
   if (value.latest !== undefined) {
     const attempt = record(value.latest)
@@ -33,7 +41,7 @@ function parseSchedule(input: unknown): Schedule {
       (attempt.status !== 'reserved' && attempt.status !== 'unconfirmed' && attempt.status !== 'sealed')) throw new Error('Invalid scheduled attempt')
     latest = { stageId: attempt.stageId, status: attempt.status, startedAt: attempt.startedAt }
   }
-  return { enabled: true, time, timezone, nextUtc: value.nextUtc, weekday: value.weekday, latest }
+  return { enabled: true, time, timezone, nextUtc: value.nextUtc, days, latest }
 }
 
 export function BackupSchedule() {
@@ -61,7 +69,7 @@ export function BackupSchedule() {
         {!result ? <Text>Loading backup schedule…</Text> :
           result === 'unavailable' ? <Text>Could not read the backup schedule.</Text> :
           !result.enabled ? <><Badge>Off</Badge><Text>An administrator can enable scheduled capture on an enrolled controller.</Text></> : <>
-            <Badge>{result.weekday ? `Weekly on ${result.weekday}` : 'Daily'} at {result.time} {result.timezone}</Badge>
+            <Badge>{result.days.length ? `Weekly on ${result.days.join(', ')}` : 'Daily'} at {result.time} {result.timezone}</Badge>
             {result.nextUtc ? <Text>Next regular slot: <time dateTime={result.nextUtc}>{new Date(result.nextUtc).toUTCString()}</time>.</Text>
               : <Text>Next regular slot is not available.</Text>}
             {!result.latest ? <Text>No scheduled attempt recorded yet.</Text> : <>

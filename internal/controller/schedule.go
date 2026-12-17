@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 	_ "time/tzdata"
 
@@ -22,7 +23,7 @@ type scheduledArchiveStore interface {
 type BackupSchedule struct {
 	at       time.Time
 	location *time.Location
-	weekday  *time.Weekday
+	days     uint8
 	archive  *stagedArchiveEndpoints
 	db       scheduledArchiveStore
 }
@@ -31,7 +32,8 @@ type BackupScheduleOptions struct {
 	LegacyDailyUTC string
 	Time           string
 	Timezone       string
-	Weekday        string // Empty means daily; otherwise an English weekday name.
+	Weekday        string // Legacy single English weekday name.
+	Weekdays       string // Comma-separated distinct English weekday names.
 }
 
 func NewBackupSchedule(options BackupScheduleOptions) (*BackupSchedule, error) {
@@ -39,7 +41,7 @@ func NewBackupSchedule(options BackupScheduleOptions) (*BackupSchedule, error) {
 		return nil, nil
 	}
 	if options.LegacyDailyUTC != "" {
-		if options.Time != "" || options.Timezone != "" || options.Weekday != "" {
+		if options.Time != "" || options.Timezone != "" || options.Weekday != "" || options.Weekdays != "" {
 			return nil, errors.New("do not combine PABU_BACKUP_DAILY_UTC with the timezone-aware schedule settings")
 		}
 		options.Time, options.Timezone = options.LegacyDailyUTC, "UTC"
@@ -55,17 +57,56 @@ func NewBackupSchedule(options BackupScheduleOptions) (*BackupSchedule, error) {
 	if err != nil {
 		return nil, errors.New("PABU_BACKUP_TIMEZONE is not a recognized IANA time zone")
 	}
-	s := &BackupSchedule{at: at, location: location}
+	if options.Weekday != "" && options.Weekdays != "" {
+		return nil, errors.New("set only one of PABU_BACKUP_WEEKDAY and PABU_BACKUP_WEEKDAYS")
+	}
+	days := options.Weekdays
 	if options.Weekday != "" {
+		if strings.Contains(options.Weekday, ",") || options.Weekday != strings.TrimSpace(options.Weekday) {
+			return nil, errors.New("PABU_BACKUP_WEEKDAY requires one English weekday name")
+		}
+		days = options.Weekday
+	}
+	selected, err := scheduleDays(days)
+	if err != nil {
+		return nil, err
+	}
+	return &BackupSchedule{at: at, location: location, days: selected}, nil
+}
+
+func scheduleDays(input string) (uint8, error) {
+	if input == "" {
+		return 0, nil
+	}
+	invalid := errors.New("PABU_BACKUP_WEEKDAYS requires distinct English weekday names separated by commas")
+	if len(input) > 80 {
+		return 0, invalid
+	}
+	var selected uint8
+	for _, item := range strings.Split(input, ",") {
+		var flag uint8
 		for day := time.Sunday; day <= time.Saturday; day++ {
-			if day.String() == options.Weekday {
-				s.weekday = &day
-				return s, nil
+			if day.String() == strings.TrimSpace(item) {
+				flag = 1 << day
+				break
 			}
 		}
-		return nil, errors.New("PABU_BACKUP_WEEKDAY must be an English weekday name, such as Sunday")
+		if flag == 0 || selected&flag != 0 {
+			return 0, invalid
+		}
+		selected |= flag
 	}
-	return s, nil
+	return selected, nil
+}
+
+func (s *BackupSchedule) selectedDays() []string {
+	var result []string
+	for day := time.Sunday; day <= time.Saturday; day++ {
+		if s.days&(1<<day) != 0 {
+			result = append(result, day.String())
+		}
+	}
+	return result
 }
 
 func (s *BackupSchedule) configure(archive *stagedArchiveEndpoints) error {
@@ -89,7 +130,7 @@ func (s *BackupSchedule) calendarDay(now time.Time) time.Time {
 // During a spring-forward gap there is no occurrence. Enumerating the zone
 // periods avoids time.Date's implementation-defined choice at DST boundaries.
 func (s *BackupSchedule) slotOn(day time.Time) time.Time {
-	if s.weekday != nil && day.Weekday() != *s.weekday {
+	if s.days != 0 && s.days&(1<<day.Weekday()) == 0 {
 		return time.Time{}
 	}
 	wall := day.Add(time.Duration(s.at.Hour())*time.Hour + time.Duration(s.at.Minute())*time.Minute)
@@ -140,6 +181,7 @@ func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 		AtUTC   string                   `json:"atUtc,omitempty"`
 		Zone    string                   `json:"timezone,omitempty"`
 		Weekday string                   `json:"weekday,omitempty"`
+		Days    []string                 `json:"weekdays,omitempty"`
 		NextUTC *time.Time               `json:"nextUtc,omitempty"`
 		Latest  *state.StageArchiveEntry `json:"latest,omitempty"`
 	}
@@ -157,8 +199,12 @@ func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 	if s.location == time.UTC {
 		result.AtUTC = result.AtLocal // Retain the legacy UTC field.
 	}
-	if s.weekday != nil {
-		result.Weekday = s.weekday.String()
+	switch days := s.selectedDays(); len(days) {
+	case 0:
+	case 1:
+		result.Weekday = days[0]
+	default:
+		result.Days = days
 	}
 	respondJSON(w, http.StatusOK, result)
 }
