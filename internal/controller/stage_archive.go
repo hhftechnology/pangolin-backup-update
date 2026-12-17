@@ -23,6 +23,7 @@ type StageArchiveOptions struct {
 
 type stageArchiveStore interface {
 	StageArchive(context.Context, string) (*state.StageArchive, error)
+	StageArchiveHistory(context.Context) ([]state.StageArchiveEntry, error)
 	ReserveStageArchive(context.Context, string, time.Time) error
 	FinishStageArchive(context.Context, string, bool, time.Time) error
 }
@@ -34,15 +35,17 @@ type stagedArchiveEndpoints struct {
 }
 
 type stageArchiveResponse struct {
-	Enabled     bool                `json:"enabled"`
-	StageID     string              `json:"stageId,omitempty"`
-	Source      string              `json:"source,omitempty"`
-	ArchiveName string              `json:"archiveName,omitempty"`
-	Attempt     *state.StageArchive `json:"attempt"`
+	Enabled     bool                      `json:"enabled"`
+	StageID     string                    `json:"stageId,omitempty"`
+	Source      string                    `json:"source,omitempty"`
+	ArchiveName string                    `json:"archiveName,omitempty"`
+	Attempt     *state.StageArchive       `json:"attempt"`
+	History     []state.StageArchiveEntry `json:"history"`
 }
 
 func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts StageArchiveOptions) (*stagedArchiveEndpoints, error) {
-	e := &stagedArchiveEndpoints{settings: settings}
+	archiveDB, _ := db.(stageArchiveStore)
+	e := &stagedArchiveEndpoints{settings: settings, db: archiveDB}
 	if opts == (StageArchiveOptions{}) {
 		return e, nil
 	}
@@ -50,11 +53,10 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 		backup.ValidateRecipient(opts.Recipient) != nil || settings.origin == "" {
 		return nil, errors.New("staged archive requires a stage ID, disjoint private stage and vault, a public hybrid age recipient, and the configured controller origin; SQLite capture also requires an independent, canonical Linux source directory")
 	}
-	archiveDB, ok := db.(stageArchiveStore)
-	if !ok {
+	if archiveDB == nil {
 		return nil, errors.New("staged archive requires durable controller state")
 	}
-	e.db, e.config = archiveDB, opts
+	e.config = opts
 	return e, nil
 }
 
@@ -114,30 +116,37 @@ func canonicalArchiveDirectory(path string, private bool) (os.FileInfo, bool) {
 }
 
 func (e *stagedArchiveEndpoints) status(w http.ResponseWriter, r *http.Request) {
-	if e.db == nil {
-		respondJSON(w, http.StatusOK, stageArchiveResponse{})
-		return
-	}
 	e.respond(w, r.Context())
 }
 
 func (e *stagedArchiveEndpoints) respond(w http.ResponseWriter, ctx context.Context) {
-	attempt, err := e.db.StageArchive(ctx, e.config.ID)
-	if err != nil {
-		problem(w, http.StatusServiceUnavailable, "Could not read the archive attempt")
-		return
+	status := stageArchiveResponse{History: []state.StageArchiveEntry{}}
+	if e.db != nil {
+		history, err := e.db.StageArchiveHistory(ctx)
+		if err != nil {
+			problem(w, http.StatusServiceUnavailable, "Could not read archive history")
+			return
+		}
+		status.History = history
 	}
-	source := "staged"
-	if e.config.SQLiteSourceDirectory != "" {
-		source = "pangolin-sqlite"
+	if e.config.ID != "" {
+		attempt, err := e.db.StageArchive(ctx, e.config.ID)
+		if err != nil {
+			problem(w, http.StatusServiceUnavailable, "Could not read the archive attempt")
+			return
+		}
+		status.Source = "staged"
+		if e.config.SQLiteSourceDirectory != "" {
+			status.Source = "pangolin-sqlite"
+		}
+		status.Enabled, status.StageID = true, e.config.ID
+		status.ArchiveName, status.Attempt = e.config.ID+".age", attempt
 	}
-	respondJSON(w, http.StatusOK, stageArchiveResponse{
-		Source: source, Enabled: true, StageID: e.config.ID, ArchiveName: e.config.ID + ".age", Attempt: attempt,
-	})
+	respondJSON(w, http.StatusOK, status)
 }
 
 func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) {
-	if e.db == nil {
+	if e.config.ID == "" {
 		problem(w, http.StatusNotFound, "Staged archive is not enabled")
 		return
 	}

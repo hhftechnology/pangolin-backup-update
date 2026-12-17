@@ -4,7 +4,27 @@ import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
 import { Heading, Text } from './yads/components/Text'
-import { fetchStageArchive, type StageArchive } from './stage-archive-api'
+import { fetchStageArchive, type ArchiveHistoryEntry, type StageArchive } from './stage-archive-api'
+
+const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+function ArchiveHistory({ entries }: { entries: ArchiveHistoryEntry[] }) {
+  return <section aria-labelledby="backup-history">
+    <Card padding={4} className="gap-3 sm:p-6">
+      <Heading id="backup-history" level={3} size="lg">Backup history</Heading>
+      <Text color="subtle">Last 30 attempts on this controller. A sealed entry records creation, not current vault contents or a verified restore.</Text>
+      {!entries.length ? <Text>No archive attempts recorded.</Text> : <ul className="flex flex-col gap-3">
+        {entries.map(entry => <li key={entry.stageId} className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <Text weight="semibold" className="wrap-anywhere">{entry.stageId}.age</Text>
+            <Text color="subtle">Started <time dateTime={entry.startedAt}>{dateTime.format(new Date(entry.startedAt))}</time></Text>
+          </div>
+          <Badge>{entry.status === 'sealed' ? 'Sealed at creation' : entry.status === 'reserved' ? 'In progress or interrupted' : 'Not confirmed'}</Badge>
+        </li>)}
+      </ul>}
+    </Card>
+  </section>
+}
 
 export function StagedBackup() {
   const [value, setValue] = useState<StageArchive>()
@@ -82,5 +102,6 @@ export function StagedBackup() {
         </div>
       </>}
     </Card>
+    {value && <ArchiveHistory entries={value.history} />}
   </div>
 }

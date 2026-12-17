@@ -47,7 +47,7 @@ The opt-in **Backups** screen can seal one operator-staged copy (up to 64 MiB ac
 
 Review the stage and select **Create encrypted archive**. It attempts to produce `<stage-id>.age` without overwriting anything. Concurrent or repeated requests for the same stage cannot start another attempt. The ledger records the reservation before file publication and completion only after publication and sync. An interrupted or unconfirmed result is not safe to retry blindly: inspect the vault separately. Keep the same SQLite state on restart. The schema is v4; preserve an earlier controller-state backup if you may need to run an earlier binary.
 
-A sealed status is not proof of recovery. Copy the artifact through the approved private channel, then verify it and restore it to an empty, isolated destination with the recovery identity as documented above. Check expected contents before relying on it.
+Backup history shows the last 30 attempts, even if the current stage is disabled. It records outcomes from the controller database, not the current contents of the vault. A sealed status is not proof of recovery. Copy the artifact through the approved private channel, then verify it and restore it to an empty, isolated destination with the recovery identity as documented above. Check expected contents before relying on it.
 
 ## Local capture for Pangolin’s SQLite Compose layout
 

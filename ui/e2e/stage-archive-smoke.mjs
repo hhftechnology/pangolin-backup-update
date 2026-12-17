@@ -14,8 +14,9 @@ const client = method => fetch(endpoint, {
 if (process.env.PABU_CHECK_PERSISTED === '1') {
   const response = await client('GET')
   assert.equal(response.status, 200)
-  const { attempt } = await response.json()
+  const { attempt, stageId, history } = await response.json()
   assert.equal(attempt.status, 'sealed')
+  assert.ok(history.some(entry => entry.stageId === stageId && entry.status === 'sealed'))
   assert.equal((await client('POST')).status, 409)
   console.log('PASS: archive ledger survived restart and rejected a duplicate')
 } else {
@@ -52,6 +53,7 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
     await page.locator(`button::-p-text(${create})`).click()
     await page.waitForFunction(() => document.activeElement?.textContent === 'Archive result')
     await page.waitForFunction(() => document.body.innerText.includes('Sealed, not restore-tested'))
+    await page.waitForFunction(() => document.body.innerText.includes('Backup history') && document.body.innerText.includes('Sealed at creation'))
     assert.equal(await page.$eval('html', element => element.scrollWidth <= element.clientWidth), true)
     assert.equal((await client('POST')).status, 409)
     assert.deepEqual(external, [])

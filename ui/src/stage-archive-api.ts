@@ -4,16 +4,28 @@ export type ArchiveAttempt = {
   finishedAt?: string
 }
 
-export type StageArchive = { enabled: false; attempt: null } |
-  { enabled: true; source: 'staged' | 'pangolin-sqlite'; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }
+export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string }
+
+export type StageArchive = { enabled: false; attempt: null; history: ArchiveHistoryEntry[] } |
+  { enabled: true; history: ArchiveHistoryEntry[]; source: 'staged' | 'pangolin-sqlite'; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+const stagePattern = /^[a-z0-9][a-z0-9_-]{0,62}$/
+
+function validDate(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 35 && Number.isFinite(Date.parse(value))
+}
+
+function isHistoryEntry(value: unknown): value is ArchiveHistoryEntry {
+  return object(value) && typeof value.stageId === 'string' && stagePattern.test(value.stageId) && attempt(value)
+}
+
 function attempt(value: unknown): value is ArchiveAttempt {
   return object(value) && (value.status === 'reserved' || value.status === 'sealed' || value.status === 'unconfirmed') &&
-    typeof value.startedAt === 'string' && (value.finishedAt === undefined || typeof value.finishedAt === 'string')
+    validDate(value.startedAt) && (value.status === 'reserved' ? value.finishedAt === undefined : validDate(value.finishedAt))
 }
 
 export async function fetchStageArchive(method: 'GET' | 'POST', abort?: AbortSignal): Promise<StageArchive> {
@@ -24,12 +36,15 @@ export async function fetchStageArchive(method: 'GET' | 'POST', abort?: AbortSig
   })
   const json: unknown = await response.json().catch(() => null)
   if (!response.ok) throw new Error(object(json) && typeof json.error === 'string' && json.error.length <= 240 ? json.error : 'The controller did not confirm the request.')
-  if (object(json) && json.enabled === false && json.attempt === null) return { enabled: false, attempt: null }
-  if (object(json) && json.enabled === true && typeof json.stageId === 'string' &&
-    /^[a-z0-9][a-z0-9_-]{0,62}$/.test(json.stageId) && json.archiveName === json.stageId + '.age' &&
+  if (!object(json)) throw new Error('The controller returned an invalid archive status.')
+  const history = json.history ?? []
+  if (!Array.isArray(history) || history.length > 30 || !history.every(isHistoryEntry)) throw new Error('The controller returned invalid backup history.')
+  if (json.enabled === false && json.attempt === null) return { enabled: false, attempt: null, history }
+  if (json.enabled === true && typeof json.stageId === 'string' &&
+    stagePattern.test(json.stageId) && json.archiveName === json.stageId + '.age' &&
     (json.attempt === null || attempt(json.attempt))) {
     if (json.source !== undefined && json.source !== 'staged' && json.source !== 'pangolin-sqlite') throw new Error('The controller returned an invalid backup source.')
-    return { enabled: true, source: json.source ?? 'staged', stageId: json.stageId, archiveName: json.archiveName, attempt: json.attempt }
+    return { enabled: true, source: json.source ?? 'staged', history, stageId: json.stageId, archiveName: json.archiveName, attempt: json.attempt }
   }
   throw new Error('The controller returned an invalid archive status.')
 }

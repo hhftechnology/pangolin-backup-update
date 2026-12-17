@@ -1,11 +1,13 @@
 package controller
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
@@ -114,5 +116,33 @@ func TestStageArchiveLeavesExistingArtifactUntouched(t *testing.T) {
 	data, err := os.ReadFile(target)
 	if err != nil || string(data) != marker {
 		t.Fatal("archive at occupied destination was changed")
+	}
+}
+
+func TestStageArchiveHistoryOutlivesActiveConfiguration(t *testing.T) {
+	h, endpoints := inventoryFixture(t, InventoryOptions{})
+	db := endpoints.archive.db
+	now := time.Now()
+	for i := 0; i < 32; i++ {
+		id := fmt.Sprintf("prior-%02d", i)
+		if err := db.ReserveStageArchive(t.Context(), id, now); err != nil {
+			t.Fatal(err)
+		}
+		if i == 30 {
+			if err := db.FinishStageArchive(t.Context(), id, true, now.Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	assertStatus(t, inventoryRequest(t, h, http.MethodGet, stageArchivePath, nil, "", false), http.StatusUnauthorized)
+	assertStatus(t, inventoryRequest(t, h, http.MethodPost, stageArchivePath, nil, inventoryOrigin, true), http.StatusNotFound)
+	got := assertDecoded[stageArchiveResponse](t, inventoryRequest(t, h, http.MethodGet, stageArchivePath, nil, "", true), http.StatusOK)
+	if got.Enabled || got.Attempt != nil || len(got.History) != 30 {
+		t.Fatalf("unexpected disabled controller history: %+v", got)
+	}
+	if got.History[0].ID != "prior-31" || got.History[0].Status != "reserved" ||
+		got.History[1].ID != "prior-30" || got.History[1].Status != "sealed" ||
+		got.History[29].ID != "prior-02" {
+		t.Fatalf("wrong history order or states: %+v", got.History)
 	}
 }

@@ -30,30 +30,73 @@ type StageArchive struct {
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 }
 
+type StageArchiveEntry struct {
+	ID string `json:"stageId"`
+	StageArchive
+}
+
 func (s *Store) StageArchive(ctx context.Context, id string) (*StageArchive, error) {
-	var value StageArchive
-	var started string
-	var finished sql.NullString
-	err := s.db.QueryRowContext(ctx, "SELECT status, started_at, finished_at FROM stage_archive WHERE stage_id = ?", id).
-		Scan(&value.Status, &started, &finished)
+	value, err := readArchiveRow(s.db.QueryRowContext(ctx,
+		"SELECT stage_id, status, started_at, finished_at FROM stage_archive WHERE stage_id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read stage archive state: %w", err)
+		return nil, err
 	}
+	return &value.StageArchive, nil
+}
+
+type archiveScanner interface {
+	Scan(...any) error
+}
+
+func readArchiveRow(row archiveScanner) (StageArchiveEntry, error) {
+	var value StageArchiveEntry
+	var started string
+	var finished sql.NullString
+	if err := row.Scan(&value.ID, &value.Status, &started, &finished); err != nil {
+		return value, fmt.Errorf("read stage archive state: %w", err)
+	}
+	var err error
 	value.StartedAt, err = time.Parse(time.RFC3339Nano, started)
 	if err != nil {
-		return nil, fmt.Errorf("parse stage archive start: %w", err)
+		return value, fmt.Errorf("parse stage archive start: %w", err)
 	}
 	if finished.Valid {
 		stamp, err := time.Parse(time.RFC3339Nano, finished.String)
 		if err != nil {
-			return nil, fmt.Errorf("parse stage archive completion: %w", err)
+			return value, fmt.Errorf("parse stage archive completion: %w", err)
 		}
 		value.FinishedAt = &stamp
 	}
-	return &value, nil
+	return value, nil
+}
+
+const StageArchiveHistoryLimit = 30
+
+// StageArchiveHistory is a bounded event list, not evidence that older files still exist.
+func (s *Store) StageArchiveHistory(ctx context.Context) (entries []StageArchiveEntry, resultErr error) {
+	rows, err := s.db.QueryContext(ctx, `
+	 SELECT stage_id, status, started_at, finished_at FROM stage_archive
+	 ORDER BY rowid DESC LIMIT ?
+	`, StageArchiveHistoryLimit)
+	if err != nil {
+		return nil, fmt.Errorf("read stage archive history: %w", err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, rows.Close()) }()
+	entries = make([]StageArchiveEntry, 0)
+	for rows.Next() {
+		entry, err := readArchiveRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read stage archive history rows: %w", err)
+	}
+	return entries, nil
 }
 
 func (s *Store) ReserveStageArchive(ctx context.Context, id string, now time.Time) error {
