@@ -36,6 +36,7 @@ type HTTPSRescueProfile struct {
 	LeafSHA256   string
 	ServerSecret string
 	Roots        *x509.CertPool
+	Relay        *RescueRelay
 }
 
 // PrepareHTTPSRescue builds only an isolated rehearsal project. It never uses
@@ -76,8 +77,15 @@ func PrepareHTTPSRescue(ctx context.Context, source io.Reader, dest string, prof
 	if err := verifyRescuePair(hostname, profile, cert, key); err != nil {
 		return err
 	}
+	var relayKey []byte
+	if profile.Relay != nil {
+		relayKey, err = readVerifiedRelayKey(extracted, manifest, *profile.Relay)
+		if err != nil {
+			return err
+		}
+	}
 	project := filepath.Join(work, "project")
-	if err := writeHTTPSProject(project, extracted, hostname, profile, cert, key); err != nil {
+	if err := writeHTTPSProject(project, extracted, hostname, profile, cert, key, relayKey); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -109,6 +117,14 @@ func validateHTTPSRescueProfile(profile HTTPSRescueProfile) (string, error) {
 	pin, err := hex.DecodeString(profile.LeafSHA256)
 	if err != nil || len(pin) != sha256.Size || hex.EncodeToString(pin) != profile.LeafSHA256 {
 		return "", bad
+	}
+	if profile.Relay != nil {
+		if !validRescueDNSName(profile.Relay.Hostname) || profile.Relay.Hostname == origin.Hostname() {
+			return "", errors.New("relay rehearsal requires a separate unchanged relay hostname")
+		}
+		if _, err := decodeWireGuardKey(profile.Relay.PublicKey); err != nil {
+			return "", errors.New("relay rehearsal requires the original relay public key")
+		}
 	}
 	return origin.Hostname(), nil
 }
@@ -178,7 +194,7 @@ func verifyRescuePair(hostname string, profile HTTPSRescueProfile, cert, key []b
 	return nil
 }
 
-func writeHTTPSProject(root, extracted, hostname string, profile HTTPSRescueProfile, cert, key []byte) error {
+func writeHTTPSProject(root, extracted, hostname string, profile HTTPSRescueProfile, cert, key, relayKey []byte) error {
 	for _, dir := range []string{"pangolin/config/db", "edge/tls"} {
 		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0700); err != nil {
 			return fmt.Errorf("create isolated project directory: %w", err)
@@ -188,8 +204,21 @@ func writeHTTPSProject(root, extracted, hostname string, profile HTTPSRescueProf
 	if err := os.Rename(filepath.Join(extracted, filepath.FromSlash(pangolinSQLiteRelative)), database); err != nil {
 		return fmt.Errorf("stage verified rehearsal database: %w", err)
 	}
+	relayHost := "relay.rescue.invalid"
+	if profile.Relay != nil {
+		relayHost = profile.Relay.Hostname
+		if err := os.Mkdir(filepath.Join(root, "gerbil"), 0700); err != nil {
+			return fmt.Errorf("create private relay directory: %w", err)
+		}
+		if err := writeRescueFile(filepath.Join(root, "gerbil", rescueRelayKey), relayKey); err != nil {
+			return fmt.Errorf("stage verified relay key: %w", err)
+		}
+		if err := syncDirectory(filepath.Join(root, "gerbil")); err != nil {
+			return fmt.Errorf("sync the relay directory: %w", err)
+		}
+	}
 	pangolin := fmt.Sprintf(`gerbil:
-  base_endpoint: "relay.rescue.invalid"
+  base_endpoint: %q
 app:
   dashboard_url: %q
   telemetry:
@@ -204,7 +233,7 @@ server:
     credentials: true
 flags:
   require_email_verification: false
-`, profile.Origin, profile.BaseDomain, profile.ServerSecret, profile.Origin)
+`, relayHost, profile.Origin, profile.BaseDomain, profile.ServerSecret, profile.Origin)
 	apiRule := fmt.Sprintf("Host(\x60%s\x60) && PathPrefix(\x60/api/v1\x60)", hostname)
 	uiRule := fmt.Sprintf("Host(\x60%s\x60)", hostname)
 	edge := fmt.Sprintf(`http:
@@ -233,7 +262,7 @@ tls:
     - certFile: "/rehearsal/tls/server.pem"
       keyFile: "/rehearsal/tls/server.key"
 `, apiRule, uiRule)
-	layout, err := httpsRescueCompose(hostname, fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid()))
+	layout, err := httpsRescueCompose(hostname, fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid()), profile.Relay)
 	if err != nil {
 		return err
 	}
@@ -262,7 +291,7 @@ func writeRescueFile(name string, body []byte) error {
 	return errors.Join(err, f.Sync(), f.Close())
 }
 
-func httpsRescueCompose(hostname, uid string) ([]byte, error) {
+func httpsRescueCompose(hostname, uid string, relay *RescueRelay) ([]byte, error) {
 	service := func(image, mount string, aliases []string) map[string]any {
 		return map[string]any{
 			"image": image, "pull_policy": "never", "user": uid,
@@ -275,8 +304,16 @@ func httpsRescueCompose(hostname, uid string) ([]byte, error) {
 	app["environment"] = map[string]string{"HOME": "/tmp", "NEXT_TELEMETRY_DISABLED": "1"}
 	edge := service(TraefikRescueImage, "./edge:/rehearsal:ro", []string{hostname})
 	edge["command"] = []string{"--entrypoints.secure.address=:8443", "--providers.file.filename=/rehearsal/dynamic.yml"}
+	services := map[string]any{"pangolin": app, "traefik": edge}
+	if relay != nil {
+		app["healthcheck"] = map[string]any{
+			"test":     []string{"CMD", "curl", "-qfsS", "--max-time", "2", "--noproxy", "*", "http://127.0.0.1:3000/api/v1/"},
+			"interval": "1s", "timeout": "3s", "retries": 30,
+		}
+		services["gerbil"] = gerbilRescueService(*relay)
+	}
 	spec := map[string]any{
-		"services": map[string]any{"pangolin": app, "traefik": edge},
+		"services": services,
 		"networks": map[string]any{"rehearsal": map[string]bool{"internal": true}},
 	}
 	data, err := json.MarshalIndent(spec, "", "  ")

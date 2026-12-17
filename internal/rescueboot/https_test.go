@@ -56,3 +56,31 @@ func TestHTTPSProbeRequiresHealthAndExistingSetup(t *testing.T) {
 		})
 	}
 }
+
+func TestRelayReadinessRejectsRegeneratedKey(t *testing.T) {
+	for _, match := range []bool{true, false} {
+		calls := 0
+		err := waitRelay(t.Context(), "expected", func(_ context.Context, field string) ([]byte, error) {
+			calls++
+			switch field {
+			case "public-key":
+				if match {
+					return []byte("expected\n"), nil
+				}
+				return []byte("generated\n"), nil
+			case "listen-port":
+				return []byte("51820\n"), nil
+			default:
+				t.Fatalf("readiness attempted an unsupported field %q", field)
+			}
+			return nil, nil
+		})
+		checks := 1
+		if match {
+			checks++
+		}
+		if (err == nil) != match || calls != checks {
+			t.Fatalf("unexpected relay check: match=%v calls=%d err=%v", match, calls, err)
+		}
+	}
+}

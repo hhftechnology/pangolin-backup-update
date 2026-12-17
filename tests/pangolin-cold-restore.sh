@@ -636,6 +636,16 @@ docker rm "$name-crowdsec" >/dev/null
 expected_tunnel=$(sha256sum "$lab/tunnel.age" | cut -d' ' -f1)
 "$binary" archive verify --archive "$lab/tunnel.age" --identity-file "$lab/recovery" --expected-sha256 "$expected_tunnel"
 
+phase=operator-gerbil-identity-rehearsal
+"$binary" rehearse-https-rescue --isolated-local-docker --source-version 1.28.3 \
+  --archive "$lab/tunnel.age" --identity-file "$lab/recovery" --server-secret-file "$lab/server-secret" \
+  --expected-sha256 "$expected_tunnel" --origin "$origin" --base-domain fixture.test \
+  --leaf-sha256 "$leaf_sha" --ca-file "$lab/ca.pem" --account-sha256 "$expected_account" \
+  --relay-hostname "$relay" --relay-public-key "$relay_public_key" |
+  jq -e --arg archive "$expected_tunnel" '.archiveSha256 == $archive and .setupComplete and .accountPresent and .relayVerified and (.canCutOver|not)' >/dev/null
+test -z "$(docker ps -aq --filter 'label=com.docker.compose.project' --filter 'name=pabu-https-')"
+printf '%s\n' 'Generated operator rehearsal booted pinned Gerbil with the original WireGuard identity and no published ports.'
+
 phase=newt-negative
 docker stop "$name-newt" >/dev/null
 test "$(docker exec "$name-origin" curl -qfsS --max-time 2 http://127.0.0.1:18080/pabu)" = "$marker"

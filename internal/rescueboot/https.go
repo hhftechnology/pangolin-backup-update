@@ -28,6 +28,7 @@ type HTTPSReport struct {
 	Origin         string `json:"origin"`
 	SetupComplete  bool   `json:"setupComplete"`
 	AccountPresent bool   `json:"accountPresent"`
+	RelayVerified  bool   `json:"relayVerified,omitempty"`
 	CanCutOver     bool   `json:"canCutOver"`
 }
 
@@ -90,6 +91,16 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 	if _, err := compose(ctx, 30*time.Second, nil, "up", "-d", "--pull", "never", "--no-build"); err != nil {
 		return HTTPSReport{}, errors.New("could not start the generated local HTTPS project with its pinned images")
 	}
+	if profile.Relay != nil {
+		key, err := os.ReadFile(filepath.Join(project, "gerbil", "gerbil.key"))
+		if err != nil || len(key) != 45 {
+			return HTTPSReport{}, errors.New("could not read the verified local relay key")
+		}
+		if _, err := compose(ctx, 8*time.Second, bytes.NewReader(key), "exec", "-T", "gerbil", "sh", "-ec",
+			"umask 077; cat > /run/pabu-gerbil.pending; mv /run/pabu-gerbil.pending /run/pabu-gerbil.key"); err != nil {
+			return HTTPSReport{}, errors.New("could not stage the relay key in private container memory")
+		}
+	}
 	const caPath = "/tmp/pabu-rehearsal-ca.pem"
 	if len(ca) > 0 {
 		if _, err := compose(ctx, 8*time.Second, bytes.NewReader(ca), "exec", "-T", "pangolin",
@@ -106,6 +117,13 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 	}); err != nil {
 		return HTTPSReport{}, err
 	}
+	if profile.Relay != nil {
+		if err := waitRelay(ctx, profile.Relay.PublicKey, func(ctx context.Context, field string) ([]byte, error) {
+			return compose(ctx, 8*time.Second, nil, "exec", "-T", "gerbil", "wg", "show", "wg0", field)
+		}); err != nil {
+			return HTTPSReport{}, err
+		}
+	}
 	if _, err := compose(ctx, 20*time.Second, nil, "stop", "--timeout", "6"); err != nil {
 		return HTTPSReport{}, errors.New("could not stop the isolated HTTPS project for its database check")
 	}
@@ -113,7 +131,7 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 		return HTTPSReport{}, err
 	}
 	return HTTPSReport{
-		ArchiveSHA256: digest, LeafSHA256: profile.LeafSHA256, Origin: profile.Origin, SetupComplete: true, AccountPresent: true,
+		ArchiveSHA256: digest, LeafSHA256: profile.LeafSHA256, Origin: profile.Origin, SetupComplete: true, AccountPresent: true, RelayVerified: profile.Relay != nil,
 	}, nil
 }
 
@@ -189,4 +207,26 @@ func waitHTTPS(ctx context.Context, request func(context.Context, string) ([]byt
 		}
 	}
 	return errors.New("the generated HTTPS project did not report healthy and setup complete with the expected TLS identity")
+}
+
+func waitRelay(ctx context.Context, expected string, observe func(context.Context, string) ([]byte, error)) error {
+	tick := time.NewTicker(700 * time.Millisecond)
+	defer tick.Stop()
+	for ctx.Err() == nil {
+		key, err := observe(ctx, "public-key")
+		if err == nil && len(bytes.TrimSpace(key)) != 0 {
+			if strings.TrimSpace(string(key)) != expected {
+				return errors.New("the running relay does not match the original WireGuard public key")
+			}
+			port, err := observe(ctx, "listen-port")
+			if err == nil && strings.TrimSpace(string(port)) == "51820" {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+		case <-tick.C:
+		}
+	}
+	return errors.New("the isolated relay did not become ready with the original WireGuard identity")
 }

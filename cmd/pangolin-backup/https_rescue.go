@@ -35,11 +35,22 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 	} else {
 		f.StringVar(&dest, "destination", "", "new project directory in a private parent")
 	}
+	relayHost := f.String("relay-hostname", "", "optional unchanged separate Gerbil hostname")
+	relayKey := f.String("relay-public-key", "", "independently recorded Gerbil WireGuard public key")
 	caFile := f.String("ca-file", "", "optional trusted PEM CA for the original hostname")
 	if err := f.Parse(args); err != nil || f.NArg() != 0 || *version != "1.28.3" || *input == "" || *identity == "" ||
 		*secretFile == "" || !validReviewDigest(*digest) || profile.Origin == "" || profile.BaseDomain == "" ||
 		!validReviewDigest(profile.LeafSHA256) || (boot && (!allowDocker || !validReviewDigest(account))) || (!boot && dest == "") {
-		return fmt.Errorf("use %s --source-version 1.28.3 --archive FILE --identity-file FILE --server-secret-file FILE --expected-sha256 DIGEST --origin HTTPS_ORIGIN --base-domain NAME --leaf-sha256 DIGEST %s [--ca-file CA]", name, extra)
+		return fmt.Errorf("use %s --source-version 1.28.3 --archive FILE --identity-file FILE --server-secret-file FILE --expected-sha256 DIGEST --origin HTTPS_ORIGIN --base-domain NAME --leaf-sha256 DIGEST %s [--ca-file CA] [--relay-hostname NAME --relay-public-key KEY]", name, extra)
+	}
+	if (*relayHost == "") != (*relayKey == "") {
+		return errors.New("specify both relay hostname and original public key for relay rehearsal")
+	}
+	if *relayHost != "" {
+		if !boot {
+			return errors.New("relay boot is only supported by the isolated rehearsal command")
+		}
+		profile.Relay = &backup.RescueRelay{Hostname: *relayHost, PublicKey: *relayKey}
 	}
 	secret, err := readBounded(*secretFile, true, 257)
 	if err != nil {
