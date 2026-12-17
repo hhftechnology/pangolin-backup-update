@@ -231,6 +231,10 @@ func (e *inventoryEndpoints) checkDomain(w http.ResponseWriter, r *http.Request)
 		inventoryProblem(w, err)
 		return
 	}
+	if strings.HasPrefix(domain.Name, "*.") {
+		problem(w, http.StatusBadRequest, "A public DNS check needs a concrete hostname; review the wildcard owner separately")
+		return
+	}
 	ip, err := netip.ParseAddr(domain.ExpectedIP)
 	name, valid := canonicalDomain(domain.Name)
 	if err != nil || !publicAddress(ip) || !valid || !publicLookupName(name) ||

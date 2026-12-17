@@ -238,3 +238,19 @@ this profile. The runner rejects known CrowdSec archive state instead of
 quietly dropping it from the proof. Only the matching controller
 enrollment accepts the signed result. The no-CrowdSec result does not
 prove enforcement, browser login, public routing, or cutover readiness.
+
+On the controller's **Rehearsal** page, save the draft and use
+**Review route parity** to open the CLI JSON report. It stays in the
+browser and is cleared when the saved selection changes. The review
+compares both IPv4 endpoints, HTTPS port 443, timestamp and scope to the
+selected A records. It lists exact names without a sample and always
+marks wildcard coverage as unproven. This is a review of operator-supplied
+data, not signed recovery evidence, and nothing is sent or changed.
+
+An existing leading-wildcard **A** owner such as
+`*.development.example.com` can be recorded alongside exact A owners.
+For an enrolled Cloudflare zone the read-only [provider record list](https://developers.cloudflare.com/api/dns/records/methods/list/)
+is filtered by that literal owner and record type. Non-Cloudflare wildcard
+owners stay manual. Public DNS observations still require concrete
+hostnames. An observation of the wildcard record is not a test of each
+hostname, and the draft does not create, update or delete any DNS record.

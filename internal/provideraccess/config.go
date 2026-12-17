@@ -104,7 +104,11 @@ func validName(name string) bool {
 }
 
 func (b *Bindings) match(provider, name, zone string) (enrollment, bool) {
-	if b == nil || !validName(name) {
+	base := name
+	if provider == "cloudflare" && len(name) <= 253 {
+		base = strings.TrimPrefix(name, "*.")
+	}
+	if b == nil || !validName(base) {
 		return enrollment{}, false
 	}
 	var selected enrollment

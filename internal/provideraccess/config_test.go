@@ -26,6 +26,7 @@ func TestConfiguredZones(t *testing.T) {
 	}
 	for _, c := range []struct{ p, name, id, zone, key string }{
 		{"cloudflare", "app.example.net", id, "example.net", "fixture-edge"},
+		{"cloudflare", "*.development.example.net", id, "example.net", "fixture-edge"},
 		{"porkbun", "example.org", "", "example.org", "fixture-parentkey"},
 		{"porkbun", "a.child.example.org", "", "child.example.org", "fixture-childkey"},
 	} {
@@ -34,12 +35,15 @@ func TestConfiguredZones(t *testing.T) {
 			t.Fatal("scoped credentials not resolved")
 		}
 	}
-	for _, name := range []string{"notexample.net", "example.net.attacker.net", "*.example.net"} {
+	for _, name := range []string{"notexample.net", "example.net.attacker.net", "*.other-example.net", "app.*.example.net"} {
 		if b.Configured("cloudflare", name, id) {
 			t.Fatal("out-of-zone host accepted")
 		}
 	}
-	if b.Configured("cloudflare", "app.example.net", strings.Repeat("a", 32)) {
+	if b.Configured("porkbun", "*.example.org", "") {
+		t.Fatal("Porkbun wildcard owner should remain a manual check")
+	}
+	if b.Configured("cloudflare", "*.example.net", strings.Repeat("a", 32)) {
 		t.Fatal("other zone ID was accepted")
 	}
 }

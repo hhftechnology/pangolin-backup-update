@@ -150,7 +150,10 @@ function DomainWizard({ initial, hosts, busy, onSave, onCancel }: {
       name: name.trim().toLowerCase().replace(/\.$/, ''), provider, hostId: Number(hostId),
       zoneId: provider === 'cloudflare' ? zone.trim().toLowerCase() : '', recordType, expectedIp: expectedIp.trim(),
     }
-    if (!exactDomain(domain.name)) { setProblem('Enter one exact fully qualified domain name, without a URL, IP or wildcard.'); return }
+    const wildcard = domain.name.startsWith('*.')
+    if (!(wildcard ? domain.recordType === 'A' && domain.name.length <= 253 && exactDomain(domain.name.slice(2)) : exactDomain(domain.name))) {
+      setProblem('Enter an exact DNS hostname or a leading wildcard on an A record, without a URL or IP.'); return
+    }
     if (provider === 'cloudflare' && !/^[0-9a-f]{32}$/.test(domain.zoneId)) {
       setProblem('Enter the 32-character Cloudflare zone ID, not an API token.'); return
     }
@@ -166,12 +169,12 @@ function DomainWizard({ initial, hosts, busy, onSave, onCancel }: {
     onBack={() => setReview(undefined)} onCancel={onCancel} onSubmit={submit}>
     {problem && <Banner type="danger" title={problem} />}
     {review ? <Summary rows={[
-      ['Exact domain', review.name], ['DNS provider', providerLabel(review.provider)],
+      ['DNS record name', review.name], ['DNS provider', providerLabel(review.provider)],
       ['Record type', review.recordType], ['Expected public IP', review.expectedIp],
       ['Linked VPS host', hosts.find(host => host.id === review.hostId)?.name ?? 'Unavailable'],
       ...(review.zoneId ? [['Cloudflare zone ID', review.zoneId] as const] : []),
     ]}/> : <>
-      <Field label="Exact domain" description="Add one hostname at a time, for example gateway.example.com."><Input value={name} maxLength={254} placeholder="gateway.example.com" autoComplete="off" spellCheck={false} disabled={busy} onChange={event => setName(event.target.value)} /></Field>
+      <Field label="DNS record name" description="Enter a hostname, or a leading wildcard on an A record such as *.lab.example.com."><Input value={name} maxLength={254} placeholder="gateway.example.com" autoComplete="off" spellCheck={false} disabled={busy} onChange={event => setName(event.target.value)} /></Field>
       <Choices label="DNS provider" options={providerItems} value={provider} disabled={busy} onChange={setProvider} />
       <Choices<RecordType> label="DNS record type" options={[{ value: 'A', label: 'A (IPv4)' }, { value: 'AAAA', label: 'AAAA (IPv6)' }]} value={recordType} disabled={busy} onChange={setRecordType} />
       <Field label="Expected public IP" description="The public address stored in this record, separate from the VPS’s SSH IP. A proxied record may return a different address.">
@@ -390,9 +393,13 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
           const checkingProvider = checking?.resource === 'provider' && checking.id === domain.id
           const providerResult = providerResults[domain.id]
           const name = domain.name + ' ' + domain.recordType
+          const wildcard = domain.name.startsWith('*.')
           return <li key={domain.id}><Card padding={4}>
             <div className="flex flex-wrap items-center gap-2"><Heading level={4} size="base" className="wrap-anywhere">{domain.name}</Heading><Badge>{domain.recordType}</Badge><Badge>{providerLabel(domain.provider)}</Badge><Badge>{observed ? !observationRecent(observed.observedAt, now) ? 'DNS check not current' : observed.status === 'match' ? 'Expected answer observed' : 'Needs review' : 'DNS not checked'}</Badge></div>
             <Text color="subtle" className="wrap-anywhere">Linked VPS: {data.hosts.find(host => host.id === domain.hostId)?.name ?? 'Unavailable'} · Expected public IP: {domain.expectedIp}</Text>
+            {wildcard && <Text color="subtle">{domain.provider === 'cloudflare' ?
+              'Provider checks read the wildcard owner. Verify individual hostnames separately.' :
+              'Review the wildcard owner in its provider dashboard. Verify individual hostnames separately.'}</Text>}
             {observed && <Card emphasis="subtle">
               <Heading level={5} size="base">{observed.status === 'match' ? 'Expected address returned' :
                 observed.status === 'multiple' ? 'Multiple DNS answers returned' : observed.status === 'not_found' ? 'No DNS answer observed' : 'DNS answer differs from the expected address'}</Heading>
@@ -414,8 +421,8 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
             </Card>}
             <div className="flex flex-wrap gap-2">
               <Button type="button" appearance="secondary" disabled={locked} aria-label={'Edit ' + name} onClick={event => open(event, { kind: 'domain', record: domain })}>Edit</Button>
-              <Button type="button" appearance="secondary" disabled={locked} aria-label={'Check DNS for ' + name} onClick={() => void check('domains', domain.id)}>{probing ? 'Checking…' : 'Check DNS'}</Button>
-              {domain.provider !== 'manual' && <Button type="button" appearance="secondary" disabled={locked} aria-label={'Check provider record for ' + name} onClick={() => void check('provider', domain.id)}>{checkingProvider ? 'Checking…' : 'Check provider record'}</Button>}
+              {!wildcard && <Button type="button" appearance="secondary" disabled={locked} aria-label={'Check DNS for ' + name} onClick={() => void check('domains', domain.id)}>{probing ? 'Checking…' : 'Check DNS'}</Button>}
+              {(domain.provider === 'cloudflare' || (!wildcard && domain.provider !== 'manual')) && <Button type="button" appearance="secondary" disabled={locked} aria-label={'Check provider record for ' + name} onClick={() => void check('provider', domain.id)}>{checkingProvider ? 'Checking…' : 'Check provider record'}</Button>}
               <Button type="button" appearance="secondary" disabled={locked} aria-label={'Remove ' + name} onClick={event => open(event, { kind: 'remove', resource: 'domains', id: domain.id, label: name })}>Remove</Button>
             </div>
           </Card></li>})}</ul>}

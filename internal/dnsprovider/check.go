@@ -36,7 +36,7 @@ type Query struct {
 	Provider   string
 	Zone       string // Canonical ASCII FQDN of the enrolled provider zone.
 	ZoneID     string // Cloudflare zone ID. Leave empty for Porkbun.
-	Name       string // Canonical ASCII FQDN, exactly at or below Zone.
+	Name       string // Exact RR owner, including a Cloudflare wildcard A record.
 	Type       string // A or AAAA, matching ExpectedIP.
 	ExpectedIP netip.Addr
 }
@@ -242,7 +242,11 @@ func compare(q Query, records []wireRecord, warn bool) (Observation, error) {
 }
 
 func validQuery(q Query) bool {
-	if !validName(q.Zone) || !validName(q.Name) || q.Name != q.Zone && !strings.HasSuffix(q.Name, "."+q.Zone) {
+	base := q.Name
+	if q.Provider == "cloudflare" && q.Type == "A" && len(q.Name) <= 253 {
+		base = strings.TrimPrefix(q.Name, "*.")
+	}
+	if !validName(q.Zone) || !validName(base) || q.Name != q.Zone && !strings.HasSuffix(q.Name, "."+q.Zone) {
 		return false
 	}
 	ip := q.ExpectedIP

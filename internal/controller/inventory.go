@@ -271,6 +271,10 @@ func (e *inventoryEndpoints) putDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, valid := canonicalDomain(p.Name)
+	if prefix, wildcard := strings.CutPrefix(p.Name, "*."); wildcard && p.RecordType == "A" {
+		domain, exact := canonicalDomain(prefix)
+		name, valid = "*."+domain, exact && len(domain)+2 <= 253
+	}
 	ip, err := netip.ParseAddr(p.ExpectedIP)
 	if !valid || !validID(p.HostID) || err != nil || !publicAddress(ip) ||
 		(p.RecordType != "A" || !ip.Is4()) && (p.RecordType != "AAAA" || !ip.Is6()) {

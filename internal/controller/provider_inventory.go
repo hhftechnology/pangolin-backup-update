@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/dnsprovider"
@@ -26,6 +27,10 @@ func (e *inventoryEndpoints) checkProvider(w http.ResponseWriter, r *http.Reques
 	domain, err := e.db.Domain(r.Context(), id)
 	if err != nil {
 		inventoryProblem(w, err)
+		return
+	}
+	if strings.HasPrefix(domain.Name, "*.") && (domain.Provider != "cloudflare" || domain.RecordType != "A") {
+		problem(w, http.StatusBadRequest, "Review this wildcard owner in its provider dashboard")
 		return
 	}
 	if !e.provider.credentials.Configured(domain.Provider, domain.Name, domain.ZoneID) {

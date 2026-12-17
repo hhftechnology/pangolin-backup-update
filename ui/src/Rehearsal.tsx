@@ -6,6 +6,7 @@ import { Card } from './yads/components/Card'
 import { Link } from './yads/components/Link'
 import { Input } from './yads/components/Input/Input'
 import { Heading, Text } from './yads/components/Text'
+import { RouteParityReview } from './RouteParityReview'
 import { focusRing } from './yads/lib/focus'
 import { InventoryError, literalAddress, observationRecent, observeDNS, readInventory, readRehearsal, saveRehearsal, type DNSObservation, type Inventory, type RehearsalDraft } from './hosts-dns-api'
 
@@ -74,6 +75,9 @@ export function Rehearsal() {
     h.ip !== selectedSource?.ip && h.hostKeyFingerprint !== selectedSource?.hostKeyFingerprint) ?? []
   const records = inventory?.domains.filter(d => d.hostId === source && d.recordType === 'A') ?? []
   const targetValid = literalAddress(ipv4.trim()) && !ipv4.includes(':')
+  const savedSelectionVisible = !!draft && !draft.stale && !busy && !conflict && source === draft.selection.sourceId &&
+    destination === draft.selection.destinationId && ipv4.trim() === draft.selection.destinationIpv4 &&
+    ids.length === draft.selection.domainIds.length && ids.every(id => draft.selection.domainIds.includes(id))
   const showDNSEvidence = (id: number) => {
     const evidence = observations[id]
     if (!evidence) return null
@@ -205,7 +209,8 @@ export function Rehearsal() {
               <Text color="subtle">{d.sourceIp} → {d.recordType === 'A' && !draft.stale ? d.destinationIp ?? 'No change' : 'Unchanged'} · {d.provider}</Text>
               {showDNSEvidence(d.id)}
             </div>
-            {d.recordType === 'A' && !draft.stale && <Button type="button" appearance="secondary"
+            {d.recordType === 'A' && d.name.startsWith('*.') && <Text color="subtle">Review the wildcard owner in Hosts &amp; DNS. This is not a check of every hostname.</Text>}
+            {d.recordType === 'A' && !draft.stale && !d.name.startsWith('*.') && <Button type="button" appearance="secondary"
               aria-label={'Check A record for ' + d.name} disabled={checking !== undefined || busy}
               onClick={() => { void checkDNS(d.id) }}>{checking === d.id ? 'Checking…' : 'Check A record'}</Button>}
           </li>)}
@@ -215,6 +220,7 @@ export function Rehearsal() {
           {draft.blockers.map(code => <li key={code}>{Object.hasOwn(blockerText, code) ? blockerText[code] : 'This controller reported an additional unverified check.'}</li>)}
         </ul>
       </Card>}
+      {draft && savedSelectionVisible && <RouteParityReview key={draft.revision} draft={draft} />}
     </>}
   </div>
 }

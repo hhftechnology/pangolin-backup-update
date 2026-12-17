@@ -213,7 +213,7 @@ func TestInventorySecurityBoundaries(t *testing.T) {
 	hSaved := assertDecoded[state.Host](t, inventoryRequest(t, h, "POST", "/hosts", hInput, inventoryOrigin, true), 201)
 	assertStatus(t, inventoryRequest(t, h, "POST", "/hosts/1/preflight", nil, inventoryOrigin, true), 409)
 	for _, p := range []domainPayload{
-		{Name: "*.example.org", Provider: "manual", HostID: hSaved.ID, RecordType: "A", ExpectedIP: "8.8.8.8"},
+		{Name: "app.*.example.org", Provider: "manual", HostID: hSaved.ID, RecordType: "A", ExpectedIP: "8.8.8.8"},
 		{Name: "app.example.org", Provider: "manual", HostID: hSaved.ID, RecordType: "AAAA", ExpectedIP: "8.8.8.8"},
 		{Name: "app.example.org", Provider: "cloudflare", HostID: hSaved.ID, RecordType: "A", ExpectedIP: "8.8.8.8"},
 		{Name: "app.example.org", Provider: "manual", HostID: hSaved.ID, RecordType: "A", ExpectedIP: "100.64.0.1"},
@@ -335,4 +335,22 @@ func TestRejectsMalformedEnrollmentConfiguration(t *testing.T) {
 			t.Fatal("accepted invalid trusted enrollment configuration")
 		}
 	}
+}
+
+func TestWildcardAOwnerRemainsMetadataNotPublicLookup(t *testing.T) {
+	h, endpoint := inventoryFixture(t, InventoryOptions{})
+	host := assertDecoded[state.Host](t, inventoryRequest(t, h, http.MethodPost, "/hosts", fixtureHost(), inventoryOrigin, true), http.StatusCreated)
+	payload := fixtureDomain(host.ID)
+	payload.Name = "*.Development.Example.org."
+	row := assertDecoded[state.Domain](t, inventoryRequest(t, h, http.MethodPost, "/domains", payload, inventoryOrigin, true), http.StatusCreated)
+	if row.Name != "*.development.example.org" {
+		t.Fatalf("did not preserve the wildcard owner: %+v", row)
+	}
+	endpoint.observe = func(context.Context, string, netip.Addr) (dnsobserve.Observation, error) {
+		t.Error("a wildcard review must never initiate a public resolver lookup")
+		return dnsobserve.Observation{}, nil
+	}
+	assertStatus(t, inventoryRequest(t, h, http.MethodPost, "/domains/1/check", nil, inventoryOrigin, true), http.StatusBadRequest)
+	payload.RecordType, payload.ExpectedIP = "AAAA", "2001:4860:4860::8844"
+	assertStatus(t, inventoryRequest(t, h, http.MethodPost, "/domains", payload, inventoryOrigin, true), http.StatusBadRequest)
 }

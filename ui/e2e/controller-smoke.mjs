@@ -51,7 +51,7 @@ try {
   await button('Save host').click()
   await see('VPS host saved. SSH was not checked.')
   await button('Add domain').click()
-  await input('Exact domain').fill('screen-ci.example.net')
+  await input('DNS record name').fill('screen-ci.example.net')
   await input('Expected public IP').fill('9.9.9.9')
   await button('Browser CI VPS').click()
   await button('Review details').click()

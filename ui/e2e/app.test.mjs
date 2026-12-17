@@ -545,7 +545,7 @@ test('real inventory UI reviews VPS and DNS records before writes, then runs onl
   assert.deepEqual(observationRequests, [{ resource: 'hosts', id: 1, observation: 'preflight' }])
 
   await inventoryButton(page, 'Add domain')
-  await inventoryField(page, 'Exact domain', 'GATEWAY.EXAMPLE.TEST.')
+  await inventoryField(page, 'DNS record name', 'GATEWAY.EXAMPLE.TEST.')
   await inventoryButton(page, 'Cloudflare')
   await inventoryField(page, 'Cloudflare zone ID', 'a'.repeat(32))
   await inventoryField(page, 'Expected public IP', '203.0.113.15')
@@ -578,7 +578,7 @@ test('real inventory UI reviews VPS and DNS records before writes, then runs onl
 
 
   await inventoryButton(page, 'Add domain')
-  await inventoryField(page, 'Exact domain', 'gateway.example.test')
+  await inventoryField(page, 'DNS record name', 'gateway.example.test')
   await inventoryButton(page, 'AAAA (IPv6)')
   await inventoryField(page, 'Expected public IP', '2001:db8::42')
   await inventoryButton(page, 'Gateway lab')

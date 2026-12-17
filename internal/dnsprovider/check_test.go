@@ -149,3 +149,32 @@ func TestReadLimitAndCancellation(t *testing.T) {
 		t.Fatalf("wrong error: %v", err)
 	}
 }
+
+func TestCloudflareReadsOnlyExactWildcardOwner(t *testing.T) {
+	q := Query{"cloudflare", "example.com", zoneID, "*.development.example.com", "A", netip.MustParseAddr("192.0.2.42")}
+	creds := Credentials{CloudflareToken: "synthetic-cf-read"}
+	var calls int
+	transport := roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		calls++
+		if request.Method != http.MethodGet || request.URL.Query().Get("name.exact") != q.Name ||
+			request.URL.Query().Get("type") != "A" || request.Body != nil {
+			t.Fatal("wildcard read did not use the literal owner and exact filter")
+		}
+		name := q.Name
+		if calls == 2 {
+			name = "child.development.example.com"
+		}
+		return reply(http.StatusOK, `{"success":true,"result_info":{"count":1,"page":1,"total_count":1,"total_pages":1},"result":[{"name":"`+
+			name+`","type":"A","content":"192.0.2.42","proxied":false}]}`), nil
+	})
+	if got, err := check(t.Context(), transport, q, creds); err != nil || got.Status != "match" {
+		t.Fatalf("exact wildcard owner was not observed: %+v %v", got, err)
+	}
+	if _, err := check(t.Context(), transport, q, creds); !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("accepted a wildcard child as the record owner: %v", err)
+	}
+	q.Name = "*.other-example.com"
+	if _, err := check(t.Context(), transport, q, creds); !errors.Is(err, ErrInput) || calls != 2 {
+		t.Fatalf("issued a query outside the enrolled zone: %v", err)
+	}
+}
