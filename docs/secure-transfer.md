@@ -92,3 +92,7 @@ pangolin-backup archive prepare-rescue \
 ```
 
 The final directory must not exist. This checks the archive identity, exact manifest, minimum Compose and Pangolin configuration files, and integrity of a standalone Pangolin SQLite database. Missing inputs, corrupt data or an occupied destination fail without publishing a new recovery directory. Generic or database-only archives can still use `archive restore` but do not qualify as prepared rescue bundles. Review restored Compose, service versions, credential mounts and paths independently; the command does not evaluate Compose, prove cross-service consistency, start any services, or change DNS.
+
+### Check a staged Pangolin service after starting it
+
+Run `pangolin-backup probe-staged-pangolin --hostname pangolin.example.test --address 192.0.2.10:8443` from the staging network. Use `--ca-file` only for a trusted private lab CA. This checks trusted HTTPS and whether the service reports healthy and setup complete. It dials the supplied IPv4 directly, keeping the hostname and SNI, and cannot prove login, routes, restored data identity or cutover readiness.

@@ -21,7 +21,7 @@ import (
 )
 
 func command(ctx context.Context, args []string, out io.Writer) error {
-	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, or check-upstream"
+	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, probe-staged-pangolin, or check-upstream"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -34,6 +34,8 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 		return hostPreflight(ctx, args[1:], out)
 	case "verify-staged-https":
 		return verifyStagedHTTPS(ctx, args[1:], out)
+	case "probe-staged-pangolin":
+		return probeStagedPangolin(ctx, args[1:], out)
 	case "check-upstream":
 		return checkUpstream(ctx, args[1:], out, upstream.Check)
 	default:
@@ -88,16 +90,9 @@ func verifyStagedHTTPS(ctx context.Context, args []string, out io.Writer) error 
 	if err != nil {
 		return errors.New("staged address must be a literal IPv4 endpoint with a TCP port")
 	}
-	var roots *x509.CertPool
-	if *caFile != "" {
-		pem, err := readBounded(*caFile, false, 64<<10)
-		if err != nil {
-			return errors.New("could not read the trusted lab CA file")
-		}
-		roots = x509.NewCertPool()
-		if !roots.AppendCertsFromPEM(pem) {
-			return errors.New("trusted lab CA file contains no usable certificate")
-		}
+	roots, err := stagedRoots(*caFile)
+	if err != nil {
+		return err
 	}
 	if err := migration.VerifyStagedHTTPS(ctx, migration.StagedHTTPSCheck{
 		Hostname: *hostname, Endpoint: addr, Path: *path, SHA256: *digest, Roots: roots,
@@ -105,6 +100,44 @@ func verifyStagedHTTPS(ctx context.Context, args []string, out io.Writer) error 
 		return err
 	}
 	_, err = fmt.Fprintln(out, "Staged HTTPS certificate and marker verified; no DNS change or cutover approval")
+	return err
+}
+
+func stagedRoots(caFile string) (*x509.CertPool, error) {
+	if caFile == "" {
+		return nil, nil
+	}
+	pem, err := readBounded(caFile, false, 64<<10)
+	if err != nil {
+		return nil, errors.New("could not read the trusted lab CA file")
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		return nil, errors.New("trusted lab CA file contains no usable certificate")
+	}
+	return roots, nil
+}
+
+func probeStagedPangolin(ctx context.Context, args []string, out io.Writer) error {
+	f := flagsFor("probe-staged-pangolin")
+	hostname := f.String("hostname", "", "unchanged Pangolin hostname")
+	address := f.String("address", "", "literal staged IPv4 endpoint with TCP port")
+	caFile := f.String("ca-file", "", "optional trusted lab CA PEM; replaces system roots for this check")
+	if err := f.Parse(args); err != nil || f.NArg() != 0 {
+		return errors.New("use probe-staged-pangolin --hostname NAME --address IP:PORT [--ca-file CA]")
+	}
+	addr, err := netip.ParseAddrPort(*address)
+	if err != nil {
+		return errors.New("staged address must be a literal IPv4 endpoint with a TCP port")
+	}
+	roots, err := stagedRoots(*caFile)
+	if err != nil {
+		return err
+	}
+	if err := migration.ProbeStagedPangolin(ctx, *hostname, addr, roots); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, "Pangolin is healthy over trusted staged HTTPS and reports setup complete. Login and routes were not checked.")
 	return err
 }
 

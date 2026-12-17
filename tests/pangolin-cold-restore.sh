@@ -336,6 +336,11 @@ docker network rm "$name-before" >/dev/null
 "$binary" archive prepare-rescue --archive "$lab/fixture.age" --identity-file "$lab/recovery" --expected-sha256 "$expected_fixture" --destination "$restored"
 cmp "$source/config/tls/server.pem" "$restored/config/tls/server.pem"
 start_stack "$restored" "$name-after"
+# Run the product readiness probe in the recovered stack's private namespace.
+docker cp "$binary" "$name-app:/tmp/pabu-readiness"
+staged_ipv4=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name-edge")
+docker exec "$name-app" /tmp/pabu-readiness probe-staged-pangolin \
+  --hostname "$host" --address "$staged_ipv4:8443" --ca-file /fixture-ca.pem
 setup_complete true
 login
 printf '%s\n' 'Cold restored Pangolin login passed on unchanged trusted HTTPS hostname (no Gerbil, Newt or CrowdSec).'

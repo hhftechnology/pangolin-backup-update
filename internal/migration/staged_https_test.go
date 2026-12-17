@@ -47,6 +47,7 @@ func TestStagedHTTPSRequiresTrustedHostnameAndRestoredMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	var unplannedRequests atomic.Int64
+	var needsSetup atomic.Bool
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil || r.TLS.ServerName != hostname || !strings.HasPrefix(r.Host, hostname+":") ||
 			r.Method != http.MethodGet || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
@@ -56,6 +57,18 @@ func TestStagedHTTPSRequiresTrustedHostnameAndRestoredMarker(t *testing.T) {
 		switch r.URL.Path {
 		case "/marker":
 			http.ServeFile(w, r, filepath.Join(target, "marker"))
+		case "/api/v1/":
+			if _, err := io.WriteString(w, `{"message":"Healthy"}`); err != nil {
+				t.Error(err)
+			}
+		case "/api/v1/auth/initial-setup-complete":
+			reply := `{"success":true,"data":{"complete":true}}`
+			if needsSetup.Load() {
+				reply = `{"success":true,"data":{"complete":false}}`
+			}
+			if _, err := io.WriteString(w, reply); err != nil {
+				t.Error(err)
+			}
 		case "/first-run":
 			if _, err := io.WriteString(w, "initial setup"); err != nil {
 				t.Error(err)
@@ -127,6 +140,16 @@ func TestStagedHTTPSRequiresTrustedHostnameAndRestoredMarker(t *testing.T) {
 				t.Fatal("unsafe result accepted as staged proof")
 			}
 		})
+	}
+	if err := ProbeStagedPangolin(t.Context(), hostname, check.Endpoint, roots); err != nil {
+		t.Fatalf("configured Pangolin probe failed: %v", err)
+	}
+	needsSetup.Store(true)
+	if err := ProbeStagedPangolin(t.Context(), hostname, check.Endpoint, roots); err == nil {
+		t.Fatal("healthy first-run Pangolin accepted as prepared")
+	}
+	if err := ProbeStagedPangolin(t.Context(), "other.fixture.test", check.Endpoint, roots); err == nil {
+		t.Fatal("Pangolin probe accepted the wrong hostname")
 	}
 	if n := unplannedRequests.Load(); n != 0 {
 		t.Fatalf("contacted %d unplanned routes", n)
