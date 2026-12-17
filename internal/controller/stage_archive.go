@@ -139,6 +139,10 @@ func (e *stagedArchiveEndpoints) respond(w http.ResponseWriter, ctx context.Cont
 			return
 		}
 		status.History = previewRetention(history, e.scope, e.keep)
+		if err := e.loadRecoveryEvidence(ctx, status.History); err != nil {
+			problem(w, http.StatusServiceUnavailable, "Could not verify recorded recovery evidence")
+			return
+		}
 	}
 	if e.config.ID != "" {
 		attempt, err := e.db.StageArchive(ctx, e.config.ID)

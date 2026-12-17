@@ -108,3 +108,26 @@ func recoveryWriteResult(result sql.Result, err error) error {
 	}
 	return nil
 }
+
+// LatestRecoveryReceipt returns only evidence still bound to the current
+// enrollment and verifier, and to a matching sealed archive.
+func (s *Store) LatestRecoveryReceipt(ctx context.Context, scope, verifier string) (string, rescueproof.Receipt, error) {
+	var id, raw string
+	var r rescueproof.Receipt
+	err := s.db.QueryRowContext(ctx, `
+	 SELECT a.stage_id, proof.receipt FROM latest_recovery_receipt proof
+	 JOIN stage_archive a ON a.stage_id = proof.stage_id
+	 WHERE proof.singleton = 1 AND proof.verifier = ? AND a.status = 'sealed' AND a.retention_scope = ?
+	   AND a.ciphertext_sha256 = json_extract(proof.receipt, '$.challenge.archiveSha256')
+	`, verifier, scope).Scan(&id, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", r, nil
+	}
+	if err != nil {
+		return "", r, fmt.Errorf("read recovery evidence: %w", err)
+	}
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		return "", r, fmt.Errorf("decode stored recovery evidence: %w", err)
+	}
+	return id, r, nil
+}

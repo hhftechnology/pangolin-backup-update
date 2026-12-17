@@ -184,5 +184,7 @@ scoped stack backup and durable state. It is disabled by default.
    then consumes the exact challenge and records the latest accepted receipt
    in the same transaction. Re-submission is rejected.
 
-This API is not yet exposed in the browser. Its receipt is not a readiness
-decision and does not authorize a cutover, update, or backup deletion.
+Backup history shows the latest accepted rehearsal date for the exact
+backup and current verifier enrollment. Issuing a challenge and submitting
+evidence are still authenticated API operations. The date is historical, not
+a current storage check or authorization for cutover, update, or deletion.

@@ -7,7 +7,7 @@ export type ArchiveAttempt = {
 
 export type RetentionHold = 'protected' | 'unconfirmed' | 'unscoped' | 'recent' | 'needs-recovery-proof'
 
-export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string; protected?: boolean; retention?: RetentionHold }
+export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string; protected?: boolean; retention?: RetentionHold; recoveryVerifiedAt?: string }
 
 export type StageArchive = ({ enabled: false; attempt: null; history: ArchiveHistoryEntry[] } |
   { enabled: true; history: ArchiveHistoryEntry[]; source: 'staged' | 'pangolin-sqlite' | 'pangolin-bundle'; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }) & { retentionKeep?: number }
@@ -27,6 +27,8 @@ function isHistoryEntry(value: unknown): value is ArchiveHistoryEntry {
     (value.protected === undefined || typeof value.protected === 'boolean') &&
     (value.retention === undefined || value.retention === 'protected' || value.retention === 'unconfirmed' ||
       value.retention === 'unscoped' || value.retention === 'recent' || value.retention === 'needs-recovery-proof') &&
+    (value.recoveryVerifiedAt === undefined || (validDate(value.recoveryVerifiedAt) &&
+      value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string')) &&
     (value.protected !== true || (value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string')) && attempt(value)
 }
 

@@ -49,7 +49,11 @@ function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checkin
           <div className="min-w-0">
             <Text weight="semibold" className="wrap-anywhere">{entry.stageId}.age</Text>
             <Text color="subtle">Started <time dateTime={entry.startedAt}>{dateTime.format(new Date(entry.startedAt))}</time></Text>
-            {entry.retention && <Text color="subtle">{retentionLabels[entry.retention]}</Text>}
+            {entry.retention && <Text color="subtle">{entry.recoveryVerifiedAt && entry.retention === 'needs-recovery-proof' ?
+              'Kept: automatic cleanup is off' : retentionLabels[entry.retention]}</Text>}
+            {entry.recoveryVerifiedAt && <Text color="subtle">Isolated rehearsal verified on{' '}
+              <time dateTime={entry.recoveryVerifiedAt}>{dateTime.format(new Date(entry.recoveryVerifiedAt))}</time>.
+              This is not a current vault or cutover check.</Text>}
             {entry.ciphertextSHA256 && <details>
               <summary className="cursor-pointer">Archive identity</summary>
               <ArchiveDigest digest={entry.ciphertextSHA256} />

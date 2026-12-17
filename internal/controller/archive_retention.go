@@ -6,13 +6,15 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
 type archiveHistoryEntry struct {
 	state.StageArchiveEntry
-	Retention string `json:"retention,omitempty"`
+	Retention          string     `json:"retention,omitempty"`
+	RecoveryVerifiedAt *time.Time `json:"recoveryVerifiedAt,omitempty"`
 }
 
 // retentionScope never discloses the source or vault paths to the browser.

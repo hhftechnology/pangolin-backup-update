@@ -89,6 +89,21 @@ func TestRecoveryReceiptRequiresCurrentChallengeAndMatchingVaultCopy(t *testing.
 		t.Fatal(err)
 	}
 	assertStatus(t, request(route+"recovery-receipt", receipt), http.StatusOK)
+	historyResponse := inventoryRequest(t, h, http.MethodGet, stageArchivePath, nil, "", true)
+	history := assertDecoded[stageArchiveResponse](t, historyResponse, http.StatusOK)
+	for _, entry := range history.History {
+		if entry.ID == opts.ID {
+			if entry.RecoveryVerifiedAt == nil || entry.RecoveryVerifiedAt.Unix() != receipt.CompletedAt {
+				t.Fatal("accepted rehearsal unavailable in backup history")
+			}
+		} else if entry.RecoveryVerifiedAt != nil {
+			t.Fatal("rehearsal date attached to the wrong archive")
+		}
+	}
+	if strings.Contains(historyResponse.Body.String(), receipt.Signature) ||
+		strings.Contains(historyResponse.Body.String(), challenge.Nonce) {
+		t.Fatal("history exposed full recovery evidence")
+	}
 	assertStatus(t, request(route+"recovery-receipt", receipt), http.StatusConflict)
 	if got, err := os.ReadFile(file); err != nil || string(got) != string(archive) {
 		t.Fatalf("accepting a receipt touched the vault: %v", err)

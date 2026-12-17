@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { sign } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import puppeteer from 'puppeteer-core'
 
@@ -19,6 +20,7 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
   assert.match(attempt.ciphertextSHA256, /^[0-9a-f]{64}$/)
   if (process.env.PABU_TEST_PROTECTION === '1') assert.equal(history.find(entry => entry.stageId === stageId)?.protected, true)
   assert.ok(history.some(entry => entry.stageId === stageId && entry.status === 'sealed' && entry.ciphertextSHA256 === attempt.ciphertextSHA256))
+  if (process.env.PABU_TEST_RECEIPT_KEY) assert.ok(history.find(entry => entry.stageId === stageId)?.recoveryVerifiedAt)
   assert.equal((await client('POST')).status, 409)
   console.log('PASS: archive ledger survived restart and rejected a duplicate')
 } else {
@@ -81,6 +83,25 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
     if (process.env.PABU_TEST_CHECK_COPY === '1') {
       await page.locator(`button[aria-label="Check stored copy of ${config.stageId}.age"]`).click()
       await page.waitForFunction(() => document.body.innerText.includes('Encrypted bytes match. Restore not tested.'))
+    }
+    if (process.env.PABU_TEST_RECEIPT_KEY) {
+      const post = (suffix, body) => fetch(new URL(`/api/v1/staged-archives/${config.stageId}/${suffix}`, origin), {
+        method: 'POST', signal: AbortSignal.timeout(8000), body: JSON.stringify(body),
+        headers: { authorization: auth, origin: origin.origin, 'content-type': 'application/json' },
+      })
+      const challengeResponse = await post('recovery-challenge', { ciphertextSHA256: sealed.attempt.ciphertextSHA256 })
+      assert.equal(challengeResponse.status, 201)
+      const challenge = await challengeResponse.json()
+      const receipt = { challenge, profile: 'pabu-isolated-https-gerbil-newt-crowdsec-v1', completedAt: challenge.issuedAt, signature: '' }
+      const key = await readFile(process.env.PABU_TEST_RECEIPT_KEY)
+      receipt.signature = sign(null, Buffer.from('pabu:isolated-rescue-receipt:v1\0' + JSON.stringify(receipt)), key).toString('hex')
+      assert.equal((await post('recovery-receipt', receipt)).status, 200)
+      assert.equal((await post('recovery-receipt', receipt)).status, 409)
+      await page.reload()
+      await page.waitForFunction(() => document.body.innerText.includes('Isolated rehearsal verified on') &&
+        document.body.innerText.includes('not a current vault or cutover check'))
+      assert.ok((await (await client('GET')).json()).history.find(entry => entry.stageId === config.stageId).recoveryVerifiedAt)
+      console.log('PASS: the live controller made a stored receipt visible, separately from cutover readiness')
     }
     assert.equal(await page.$eval('html', element => element.scrollWidth <= element.clientWidth), true)
     assert.equal((await client('POST')).status, 409)

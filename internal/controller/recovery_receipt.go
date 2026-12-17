@@ -16,6 +16,7 @@ import (
 )
 
 type recoveryReceiptStore interface {
+	LatestRecoveryReceipt(context.Context, string, string) (string, rescueproof.Receipt, error)
 	IssueRecoveryChallenge(context.Context, string, string, rescueproof.Challenge, time.Time) error
 	RecordRecoveryReceipt(context.Context, string, string, rescueproof.Receipt, time.Time) error
 }
@@ -130,4 +131,29 @@ func (e *stagedArchiveEndpoints) receiptError(w http.ResponseWriter, err error) 
 		return
 	}
 	problem(w, http.StatusServiceUnavailable, "Could not record recovery evidence")
+}
+
+func (e *stagedArchiveEndpoints) loadRecoveryEvidence(ctx context.Context, entries []archiveHistoryEntry) error {
+	if e.verifier == nil {
+		return nil
+	}
+	id, receipt, err := e.verifier.db.LatestRecoveryReceipt(ctx, e.scope, e.verifier.fingerprint)
+	if err != nil || id == "" {
+		return err
+	}
+	completed := time.Unix(receipt.CompletedAt, 0).UTC()
+	// A past challenge can be expired now. Verify at the recorded completion
+	// instead of presenting an expired challenge as usable again.
+	if receipt.Challenge.Scope != e.scope || completed.After(time.Now()) ||
+		!rescueproof.Verify(receipt, receipt.Challenge, e.verifier.key, completed) {
+		return errors.New("stored recovery evidence failed verification")
+	}
+	for i := range entries {
+		if entries[i].ID == id && entries[i].RetentionScope == e.scope &&
+			entries[i].CiphertextSHA256 == receipt.Challenge.ArchiveSHA256 && entries[i].Status == "sealed" {
+			entries[i].RecoveryVerifiedAt = &completed
+			break
+		}
+	}
+	return nil
 }
