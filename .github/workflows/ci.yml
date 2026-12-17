@@ -144,6 +144,8 @@ jobs:
           exit-code: '1'
           scanners: vuln
           severity: HIGH,CRITICAL
+      - name: Verify exact route parity over two local TLS listeners
+        run: python3 tests/route-parity-smoke.py "$RUNNER_TEMP/pabu-amd64"
       - name: Cold restore real Pangolin on an internal network
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
         timeout-minutes: 6

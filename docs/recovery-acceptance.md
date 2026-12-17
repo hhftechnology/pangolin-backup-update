@@ -196,3 +196,28 @@ scope to download its challenge and submit the signed JSON report. The file
 picker also accepts the receipt object on its own. Backup history shows the
 latest accepted date for the exact backup and current verifier enrollment. The date is historical, not
 a current storage check or authorization for cutover, update, or deletion.
+
+### Compare the exact source and staged route roster
+
+Create a private mode-0600 JSON file with one to eight **explicit** known
+read-only markers. Use the expected digest from a separate trusted record,
+not from the destination response. Roster entries are exact hostname/path
+pairs under the named scope, not DNS wildcards.
+
+```json
+{"routes":[{"hostname":"app.development.example.com","path":"/migration-marker","sha256":"REPLACE_WITH_64_LOWERCASE_HEX_DIGITS"}]}
+```
+
+```sh
+pangolin-backup verify-route-parity --source 192.0.2.10:443 \
+  --destination 192.0.2.11:443 --scope-domain development.example.com \
+  --roster ./approved-markers.json
+```
+
+For an isolated lab only, optionally supply a trusted CA PEM with
+`--ca-file`. The command dials only those two literal endpoints using the
+unchanged HTTPS hostname and verifies each body independently. It does not
+discover routes, send credentials, follow redirects, or edit DNS. It prints
+a private JSON report and returns a nonzero exit if a listed marker does
+not pass. A successful roster still does not prove you've listed the
+entire wildcard, that dashboard login works, or that a cutover is safe.

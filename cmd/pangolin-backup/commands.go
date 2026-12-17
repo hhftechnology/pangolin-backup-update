@@ -23,7 +23,7 @@ import (
 )
 
 func command(ctx context.Context, args []string, out io.Writer) error {
-	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, probe-staged-pangolin, boot-rescue, check-upstream, service-inventory, discover-updates, plan-update, recheck-update, rehearse-sqlite-update, prepare-https-rescue, or rehearse-https-rescue"
+	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, verify-route-parity, probe-staged-pangolin, boot-rescue, check-upstream, service-inventory, discover-updates, plan-update, recheck-update, rehearse-sqlite-update, prepare-https-rescue, or rehearse-https-rescue"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -34,6 +34,8 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 		return stagePangolinSQLite(ctx, args[1:], out)
 	case "host-preflight":
 		return hostPreflight(ctx, args[1:], out)
+	case "verify-route-parity":
+		return verifyRouteParity(ctx, args[1:], out)
 	case "verify-staged-https":
 		return verifyStagedHTTPS(ctx, args[1:], out)
 	case "probe-staged-pangolin":
