@@ -15,6 +15,7 @@ import (
 	"regexp"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
+	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
 )
 
 var projectPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
@@ -35,11 +36,12 @@ type SettingsStore interface {
 }
 
 type settingsEndpoints struct {
-	defaults  Overview
-	origin    string
-	db        SettingsStore
-	inventory *inventoryEndpoints
-	automatic *AutomaticUpdate
+	defaults       Overview
+	origin         string
+	db             SettingsStore
+	inventory      *inventoryEndpoints
+	automatic      *AutomaticUpdate
+	updateSnapshot string
 }
 
 func WithSettings(web fs.FS, defaults Overview, token, origin string, db SettingsStore, options ...InventoryOptions) (http.Handler, error) {
@@ -55,6 +57,10 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 	}
 	if len(options) == 1 {
 		settings.automatic = options[0].AutomaticUpdate
+		settings.updateSnapshot = options[0].UpdateSnapshotPath
+		if settings.updateSnapshot != "" && !upstream.ValidSnapshotPath(settings.updateSnapshot) {
+			return nil, errors.New("PABU_UPDATE_SNAPSHOT must be an absolute canonical observation file path")
+		}
 		inventory, ok := db.(inventoryStore)
 		if !ok {
 			return nil, errors.New("inventory store is required")

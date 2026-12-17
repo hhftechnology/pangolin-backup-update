@@ -150,8 +150,9 @@ func run(ctx context.Context) (result error) {
 		Version: version, Project: project, BackupDirectory: directory,
 		ProjectLocked: projectLocked, BackupDirectoryLocked: backupDirectoryLocked,
 	}, token, origin, db, controller.InventoryOptions{
-		BackupSchedule:  schedule,
-		AutomaticUpdate: automatic,
+		BackupSchedule:     schedule,
+		AutomaticUpdate:    automatic,
+		UpdateSnapshotPath: env("PABU_UPDATE_SNAPSHOT", ""),
 		StageArchive: controller.StageArchiveOptions{
 			ID: env("PABU_ARCHIVE_STAGE_ID", ""), StageDirectory: env("PABU_ARCHIVE_STAGE_DIRECTORY", ""),
 			SQLiteSourceDirectory: env("PABU_ARCHIVE_SQLITE_SOURCE_DIRECTORY", ""),

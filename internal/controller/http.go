@@ -8,6 +8,9 @@ import (
 	"io/fs"
 	"net/http"
 	"strings"
+	"time"
+
+	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
 )
 
 type Overview struct {
@@ -38,6 +41,18 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 	mux.HandleFunc("POST /api/v1/pangolin-update-check", releaseChecker.serveHTTP)
 	mux.HandleFunc("GET /api/v1/pangolin-update-status", settings.automatic.status)
 	mux.HandleFunc("POST /api/v1/update-plan", settings.updatePreview)
+	mux.HandleFunc("GET /api/v1/service-release-observations", func(w http.ResponseWriter, _ *http.Request) {
+		status := "off"
+		var snapshot upstream.Snapshot
+		if settings.updateSnapshot != "" {
+			snapshot, status = upstream.ReadSnapshot(settings.updateSnapshot, time.Now())
+		}
+		respondJSON(w, http.StatusOK, struct {
+			State      string                     `json:"state"`
+			ObservedAt time.Time                  `json:"observedAt,omitzero"`
+			Services   []upstream.SnapshotService `json:"services,omitempty"`
+		}{status, snapshot.ObservedAt, snapshot.Services})
+	})
 	if settings.inventory != nil {
 		settings.inventory.routes(mux)
 	}

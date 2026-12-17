@@ -41,8 +41,10 @@ func discoverUpdates(ctx context.Context, args []string, out io.Writer,
 	f := flagsFor("discover-updates")
 	manifest := f.String("manifest", "", "private JSON manifest containing exact local container names")
 	local := f.Bool("local-docker", false, "allow read-only observation through this machine's local Docker socket")
-	if err := f.Parse(args); err != nil || f.NArg() != 0 || *manifest == "" || !*local {
-		return errors.New("use discover-updates --local-docker --manifest PATH")
+	snapshot := f.String("snapshot-output", "", "atomically publish observations to an absolute path in a dedicated mode-0700 directory")
+	if err := f.Parse(args); err != nil || f.NArg() != 0 || *manifest == "" || !*local ||
+		(*snapshot != "" && !upstream.ValidSnapshotPath(*snapshot)) {
+		return errors.New("use discover-updates --local-docker --manifest PATH [--snapshot-output ABSOLUTE_PATH]")
 	}
 	if runtime.GOOS != "linux" {
 		return errors.New("local service discovery is available only on Linux")
@@ -58,6 +60,11 @@ func discoverUpdates(ctx context.Context, args []string, out io.Writer,
 	report := compare(ctx, inventory)
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if *snapshot != "" {
+		if err := upstream.PublishSnapshot(*snapshot, report); err != nil {
+			return err
+		}
 	}
 	return json.NewEncoder(out).Encode(report)
 }

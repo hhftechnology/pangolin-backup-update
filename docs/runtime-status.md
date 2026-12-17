@@ -155,3 +155,28 @@ one per minute. An interrupted or uncertain attempt is deliberately not
 retried; check the controller log and Activity history. A backlog can age out
 of bounded Activity history. A new receiver or re-enrollment after disable
 starts at the then-current Activity tail. Use one controller per state database.
+
+### Show enrolled services in Overview
+
+Enable host observations separately from the manual and Pangolin-only
+release check. On the Docker host, create a dedicated private directory
+(mode 0700) and enroll only the exact container names you want checked.
+Run the collector from one scheduled host job, for example hourly:
+
+```sh
+pangolin-backup discover-updates --local-docker --manifest /path/to/inventory.json \
+  --snapshot-output /path/to/release-observations/services.json
+```
+
+The collector atomically replaces a mode-0600 observation file. If the
+controller is containerized, mount only the snapshot directory read-only,
+not the Docker socket and not the individual file. Run the collector and
+controller as the same numeric owner so the controller can read it. Set
+`PABU_UPDATE_SNAPSHOT` to the absolute filename as seen by the controller.
+This is optional and off by default. Use a trusted dedicated directory
+with no unrelated files; do not expose it as a download.
+
+Overview shows explicitly when there has been no observation, the file is
+unavailable, or the previous observation is at least two hours old. It
+doesn't show expired comparisons. Configured tags can differ from the
+version the program is actually running. The feed cannot apply updates.
