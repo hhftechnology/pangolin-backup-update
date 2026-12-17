@@ -60,3 +60,33 @@ pinned 1.28.2 image. Traefik's container ID must remain the same throughout.
 This is an acceptance test, not an update or rollback action exposed by the
 controller. It does not execute archived Compose, certify other version pairs,
 change DNS, or touch a user's deployment.
+
+## Prepare a private HTTPS rehearsal
+
+For the pinned Pangolin 1.28.3 SQLite and Traefik 3.8.2 profile, use the
+unchanged HTTPS origin, its base domain, the independently recorded DER leaf
+certificate and ciphertext SHA-256 fingerprints, and a private file containing
+the original Pangolin server secret. The encrypted bundle must include
+`config/tls/server.pem` (leaf followed by intermediates if needed) and
+`config/tls/server.key`. Use the independently trusted CA if the certificate
+is not publicly trusted. Do not replace the original server secret: [Pangolin
+uses it to encrypt sensitive stored data](https://docs.pangolin.net/self-host/advanced/config-file).
+
+```sh
+pangolin-backup prepare-https-rescue --source-version 1.28.3 \
+  --archive ./pre-upgrade.age --identity-file ./recovery.identity \
+  --server-secret-file ./pangolin-server-secret --expected-sha256 "$BACKUP_SHA256" \
+  --origin https://pangolin.example.test --base-domain example.test \
+  --leaf-sha256 "$ORIGINAL_LEAF_SHA256" --ca-file ./fixture-ca.pem \
+  --destination "$PRIVATE_PARENT/https-rehearsal"
+```
+
+Keep the newly generated project private. It contains plaintext recovery
+state and keys. It uses an internal Docker network with no published ports or
+Docker socket, and an internal TLS listener on port 8443; the original origin
+is preserved in application settings. The generated project does not reuse
+archived Compose, arbitrary runtime settings or scripts. The command itself
+only prepares files. Use the project only on a disposable Linux host for
+rehearsal, once the two pinned images are loaded. This profile does not launch
+Gerbil, Newt, CrowdSec, or external integrations and is not a production
+restore or cutover approval.

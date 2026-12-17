@@ -22,7 +22,7 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
 )
 
-const Image = "docker.io/fosrl/pangolin:1.28.3@sha256:4c584321065bf8b3be177a30592f91e28e088c50ea5b2e3649438c463a13edc3"
+const Image = backup.PangolinRescueImage
 const previousImage = "docker.io/fosrl/pangolin:1.28.2@sha256:3f6f057c912f0527c5082e415749e633b3e32f0135233acaa4ab703d6885610f"
 const maxOutput = 16 << 10
 

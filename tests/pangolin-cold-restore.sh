@@ -21,6 +21,7 @@ binary=${1:?usage: bash tests/pangolin-cold-restore.sh /absolute/path/to/pangoli
 test "${binary:0:1}" = / && test -x "$binary"
 lab=$(mktemp -d /tmp/pabu-cold.XXXXXXXX)
 name=${lab##*/}
+https_name="pabu-https-$(openssl rand -hex 8)"
 uid_gid="$(id -u):$(id -g)"
 host=pangolin.fixture.test
 origin=https://$host:8443
@@ -42,6 +43,9 @@ cleanup() {
         'EACCES|EPERM|ENOENT|EADDRINUSE|ECONNREFUSED|SQLITE_[A-Z_]+|MODULE_NOT_FOUND|Cannot find module|Invalid configuration file|[Pp]ermission denied|Read-only file system|[Uu]nknown field|Failed to (read|parse|save) private key|Failed to ensure WireGuard interface|Failed to assign IP address|Failed to start|Failed to fetch|command not found|Operation not permitted|Operation not supported|invalid CIDR|/app/([a-zA-Z0-9_.-]+/){0,5}[a-zA-Z0-9_.-]+' | sort -u || true)
       printf '%s startup markers: %s\n' "$service" "${markers:-none}" >&2
     done
+  fi
+  if [[ -f $lab/https-project/compose.json ]]; then
+    docker compose -p "$https_name" -f "$lab/https-project/compose.json" down --timeout 6 >/dev/null 2>&1 || true
   fi
   docker rm -f "$name-guard" "$name-deny" "$name-allow" >/dev/null 2>&1 || true
   docker rm -f "$name-tunnel-edge" "$name-newt" "$name-origin" "$name-gerbil" "$name-edge" "$name-app" "$name-crowdsec" >/dev/null 2>&1 || true
@@ -66,6 +70,7 @@ printf 'subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n' "$host" > "$lab/se
 openssl x509 -req -in "$lab/server.csr" -CA "$lab/ca.pem" -CAkey "$lab/ca.key" \
   -days 1 -extfile "$lab/server.ext" -out "$source/config/tls/server.pem" >/dev/null 2>&1
 
+openssl rand -hex 32 > "$lab/server-secret"
 cat > "$source/config/config.yml" <<YAML
 # Pangolin 1.28.3 validates this endpoint even with no Gerbil service.
 gerbil:
@@ -78,7 +83,7 @@ domains:
   fixture:
     base_domain: "fixture.test"
 server:
-  secret: "$(openssl rand -hex 32)"
+  secret: "$(cat "$lab/server-secret")"
   cors:
     origins: ["$origin"]
     credentials: true
@@ -470,6 +475,42 @@ phase=standalone-boot-proof
   jq -e --arg archive "$expected_fixture" --arg image "$pangolin" \
     '.archiveSHA256 == $archive and .image == $image and .setupComplete and .accountPresent' >/dev/null
 printf '%s\n' 'Isolated Pangolin boot proof passed with the original fixture account still present.'
+
+phase=generated-https-rehearsal
+leaf_sha=$(openssl x509 -in "$source/config/tls/server.pem" -outform DER | sha256sum | cut -d' ' -f1)
+"$binary" prepare-https-rescue --source-version 1.28.3 --archive "$lab/fixture.age" --identity-file "$lab/recovery" \
+  --server-secret-file "$lab/server-secret" --expected-sha256 "$expected_fixture" --origin "$origin" \
+  --base-domain fixture.test --leaf-sha256 "$leaf_sha" --ca-file "$lab/ca.pem" --destination "$lab/https-project"
+cmp -s "$source/config/tls/server.pem" "$lab/https-project/edge/tls/server.pem"
+cmp -s "$staged/config/db/db.sqlite" "$lab/https-project/pangolin/config/db/db.sqlite"
+compose=(docker compose -p "$https_name" -f "$lab/https-project/compose.json")
+"${compose[@]}" config --format json | jq -e --arg app "$pangolin" --arg edge "$traefik" \
+  '.networks.rehearsal.internal and (.services.pangolin.image == $app and .services.traefik.image == $edge)
+   and ([.services[] | has("ports") or .privileged == true or has("network_mode")] | any | not)
+   and ([.services[] | .volumes[] | .target] | sort == ["/app/config","/rehearsal"])' >/dev/null
+"${compose[@]}" up -d --pull never --no-build >/dev/null
+"${compose[@]}" exec -T pangolin sh -ec 'umask 077; cat > /tmp/rescue-ca.pem' < "$lab/ca.pem"
+request_generated() {
+  "${compose[@]}" exec -T pangolin curl -qfsS --max-time 5 --noproxy '*' \
+    --cacert /tmp/rescue-ca.pem -H "Origin: $origin" "$@"
+}
+generated_ok=false
+for ((attempt=0; attempt<40; attempt++)); do
+  if request_generated "$origin/api/v1/auth/initial-setup-complete" 2>/dev/null |
+    jq -e '.success and .data.complete == true' >/dev/null; then
+    generated_ok=true
+    break
+  fi
+  sleep 1
+done
+test "$generated_ok" = true
+jq -n --rawfile password "$lab/password" --arg email "$admin" '{email:$email,password:$password}' |
+  request_generated -H 'Content-Type: application/json' -H 'X-CSRF-Token: x-csrf-protection' \
+    --data-binary @- "$origin/api/v1/auth/login" | jq -e '.success and .data == null' >/dev/null
+request_generated --location --max-redirs 3 --max-filesize 1048576 "$origin/" > "$lab/generated-dashboard.html"
+grep -qi '<!doctype html>' "$lab/generated-dashboard.html"
+"${compose[@]}" down --timeout 6 >/dev/null
+printf '%s\n' 'Generated private Pangolin and Traefik rehearsal served the dashboard and authenticated through the original trusted HTTPS origin without archived Compose.'
 
 phase=cold-restore
 docker stop "$name-edge" "$name-app" >/dev/null
