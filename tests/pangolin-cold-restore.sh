@@ -10,6 +10,9 @@ traefik='docker.io/library/traefik:3.8.2@sha256:941d9c397e4e3a22376d0c7d188c4413
 gerbil='docker.io/fosrl/gerbil:1.6.1@sha256:03f61662b13d711e2c5f54238deaafe898a718d72dcec38cf0041ad4b932d9d2'
 newt='docker.io/fosrl/newt:1.22.2@sha256:811c1b8c383f344b60e9a264bcc4b087496de9b4a56637e7fc78e3b43c587f34'
 crowdsec='docker.io/crowdsecurity/crowdsec:v1.8.3@sha256:37c8e8120838a18e1e27e1cd175764018143121972f3934ae801129fcc3c3c42'
+bouncer_commit=b0431e2e530cadd629583288909b462c8a6e9669 # v1.8.2
+bouncer_sha=159b617a2a7d79d1325a20b2a91b73583c5ed1ba7cc437ea1a92f8d213532fd6
+bouncer_module=github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin
 docker info --format '{{.OSType}}' | grep -qx linux
 test "$(id -u)" != 0
 binary=${1:?usage: bash tests/pangolin-cold-restore.sh /absolute/path/to/pangolin-backup}
@@ -30,16 +33,17 @@ cleanup() {
   if (( rc != 0 )); then
     printf 'Cold restore did not pass; phase: %s\n' "$phase" >&2
     docker inspect --format '{{.Name}} {{.State.Status}} exit={{.State.ExitCode}}' \
-      "$name-app" "$name-edge" "$name-gerbil" "$name-newt" "$name-origin" "$name-tunnel-edge" "$name-crowdsec" 2>/dev/null || true
+      "$name-app" "$name-edge" "$name-gerbil" "$name-newt" "$name-origin" "$name-tunnel-edge" "$name-crowdsec" "$name-guard" 2>/dev/null || true
     # Never emit raw logs: the first clean boot can print a setup token.
-    for service in "$name-app" "$name-edge" "$name-gerbil" "$name-newt" "$name-tunnel-edge" "$name-crowdsec"; do
+    for service in "$name-app" "$name-edge" "$name-gerbil" "$name-newt" "$name-tunnel-edge" "$name-crowdsec" "$name-guard"; do
       markers=$(docker logs --tail 100 "$service" 2>&1 | grep -Eo \
         'EACCES|EPERM|ENOENT|EADDRINUSE|ECONNREFUSED|SQLITE_[A-Z_]+|MODULE_NOT_FOUND|Cannot find module|Invalid configuration file|[Pp]ermission denied|Read-only file system|[Uu]nknown field|Failed to (read|parse|save) private key|Failed to ensure WireGuard interface|Failed to assign IP address|Failed to start|Failed to fetch|command not found|Operation not permitted|Operation not supported|invalid CIDR|/app/([a-zA-Z0-9_.-]+/){0,5}[a-zA-Z0-9_.-]+' | sort -u || true)
       printf '%s startup markers: %s\n' "$service" "${markers:-none}" >&2
     done
   fi
+  docker rm -f "$name-guard" "$name-deny" "$name-allow" >/dev/null 2>&1 || true
   docker rm -f "$name-tunnel-edge" "$name-newt" "$name-origin" "$name-gerbil" "$name-edge" "$name-app" "$name-crowdsec" >/dev/null 2>&1 || true
-  docker network rm "$name-origin" "$name-before" "$name-after" "$name-final" >/dev/null 2>&1 || true
+  docker network rm "$name-origin" "$name-before" "$name-after" "$name-final" "$name-clients" >/dev/null 2>&1 || true
   docker volume rm "$name-cs-source-etc" "$name-cs-source-data" "$name-cs-final-etc" "$name-cs-final-data" >/dev/null 2>&1 || true
   rm -rf -- "$lab"
   exit "$rc"
@@ -236,6 +240,62 @@ has_decision() {
   local ip=$1
   decision_stream | jq -e --arg ip "$ip" 'any(.new[]?; .value == $ip and .type == "ban")' >/dev/null
 }
+start_guard() {
+  local directory=$1
+  local bouncer_dir=$lab/bouncer
+  mkdir "$bouncer_dir"
+  # Fetch checked source on the runner. The Traefik fixture itself has no
+  # internet route and reads the already restored bouncer key from a file.
+  curl -qfsSL --proto '=https' --connect-timeout 10 --max-time 45 \
+    "https://codeload.github.com/maxlerebourg/crowdsec-bouncer-traefik-plugin/tar.gz/$bouncer_commit" \
+    -o "$lab/bouncer.tgz"
+  printf '%s  %s\n' "$bouncer_sha" "$lab/bouncer.tgz" | sha256sum -c
+  tar -xzf "$lab/bouncer.tgz" --strip-components=1 --no-same-owner --no-same-permissions -C "$bouncer_dir"
+  cat > "$lab/guard.yml" <<'YAML'
+http:
+  routers:
+    guard:
+      rule: 'Host(`pangolin.fixture.test`) && Path(`/pabu`)'
+      entryPoints: [guard]
+      tls: {}
+      service: tunnel
+      middlewares: [crowdsec]
+  services:
+    tunnel:
+      loadBalancer:
+        servers: [{url: 'http://gerbil:18081'}]
+  middlewares:
+    crowdsec:
+      plugin:
+        pabu:
+          enabled: true
+          crowdsecMode: stream
+          crowdsecLapiHost: 'crowdsec:8080'
+          crowdsecLapiKeyFile: /fixture-key
+          streamStartupBlock: true
+          updateIntervalSeconds: 2
+          updateMaxFailure: 3
+tls:
+  certificates:
+    - certFile: /fixture-tls/server.pem
+      keyFile: /fixture-tls/server.key
+YAML
+  docker create --pull=never --name "$name-guard" --network "$name-final" --network-alias crowdsec-guard \
+    --user "$uid_gid" --cap-drop ALL --security-opt no-new-privileges --workdir /tmp \
+    --mount "type=bind,src=$bouncer_dir,dst=/tmp/plugins-local/src/$bouncer_module,readonly" \
+    --mount "type=bind,src=$lab/guard.yml,dst=/guard.yml,readonly" \
+    --mount "type=bind,src=$lab/crowdsec.key,dst=/fixture-key,readonly" \
+    --mount "type=bind,src=$directory/config/tls,dst=/fixture-tls,readonly" "$traefik" \
+    --entrypoints.guard.address=:8443 --providers.file.filename=/guard.yml \
+    --experimental.localplugins.pabu.modulename="$bouncer_module" >/dev/null
+  docker network connect --alias "$host" "$name-clients" "$name-guard"
+  docker start "$name-guard" >/dev/null
+}
+guard_request() {
+  local client=$1
+  shift
+  docker exec "$name-$client" curl -qsS --noproxy '*' --max-time 5 --cacert /fixture-ca.pem "$@" "$origin/pabu"
+}
 
 phase=source
 start_stack "$source" "$name-before"
@@ -335,11 +395,19 @@ start_tunnel_edge
 wait_for_tunnel
 
 phase=crowdsec-source
+docker network create --internal "$name-clients" >/dev/null
+for client in allow deny; do
+  docker run -d --pull=never --name "$name-$client" --network "$name-clients" \
+    --user "$uid_gid" --cap-drop ALL --security-opt no-new-privileges \
+    --mount "type=bind,src=$lab/ca.pem,dst=/fixture-ca.pem,readonly" \
+    --entrypoint /bin/sleep "$pangolin" infinity >/dev/null
+done
 docker pull --quiet "$crowdsec" >/dev/null
 start_crowdsec "$name-after" "$name-cs-source"
 docker exec "$name-crowdsec" cscli bouncers add pabu-remediator -o raw > "$lab/crowdsec.key"
 test -s "$lab/crowdsec.key"
-old_decision=192.0.2.57
+old_decision=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name-deny")
+[[ $old_decision =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
 docker exec "$name-crowdsec" cscli decisions add --ip "$old_decision" --duration 20m >/dev/null
 has_decision "$old_decision"
 
@@ -423,3 +491,36 @@ fresh_decision=192.0.2.58
 docker exec "$name-crowdsec" cscli decisions add --ip "$fresh_decision" --duration 20m >/dev/null
 has_decision "$fresh_decision"
 printf '%s\n' 'Recovered CrowdSec accepted its original bouncer key, rejected a wrong key and returned both the restored and a newly added decision. HTTP enforcement is a separate check.'
+
+phase=restored-crowdsec-enforcement
+start_guard "$final"
+allowed=false
+for ((attempt=0; attempt<40; attempt++)); do
+  if [[ $(guard_request allow -f 2>/dev/null || true) == "$marker" ]]; then
+    allowed=true
+    break
+  fi
+  [[ $(docker inspect --format '{{.State.Running}}' "$name-guard") == true ]] || break
+  sleep 1
+done
+test "$allowed" = true
+test "$(guard_request deny -o /dev/null -w '%{http_code}')" = 403
+
+phase=crowdsec-fresh-poll
+previously_allowed=$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$name-allow")
+[[ $previously_allowed =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+docker exec "$name-crowdsec" cscli decisions add --ip "$previously_allowed" --duration 20m >/dev/null
+changed=false
+for ((attempt=0; attempt<25; attempt++)); do
+  if [[ $(guard_request allow -o /dev/null -w '%{http_code}' 2>/dev/null || true) == 403 ]]; then
+    changed=true
+    break
+  fi
+  sleep 1
+done
+test "$changed" = true
+# A third unlisted source still succeeds, so the two denies are not merely
+# the bouncer's startup or outage policy rejecting everyone.
+test "$(docker exec "$name-app" curl -qfsS --noproxy '*' --max-time 5 --cacert /fixture-ca.pem \
+  --connect-to "$host:8443:crowdsec-guard:8443" "$origin/pabu")" = "$marker"
+printf '%s\n' 'Recovered CrowdSec enforced the archived deny on the trusted HTTPS Newt route, admitted unlisted traffic and applied a fresh decision without blocking an unlisted client.'
