@@ -14,7 +14,6 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -269,7 +268,7 @@ func run(ctx context.Context) (result error) {
 	if err != nil {
 		return err
 	}
-	schedule, err := controller.NewBackupSchedule(controller.BackupScheduleOptions{
+	schedule := controller.BackupScheduleOptions{
 		AutoQuarantine:   autoQuarantine == "1",
 		MaxRetries:       maxRetries,
 		CatchUp:          env("PABU_BACKUP_CATCHUP", "") == "1",
@@ -283,20 +282,12 @@ func run(ctx context.Context) (result error) {
 		Timezone:         env("PABU_BACKUP_TIMEZONE", ""),
 		Weekday:          env("PABU_BACKUP_WEEKDAY", ""),
 		Weekdays:         env("PABU_BACKUP_WEEKDAYS", ""),
-	})
-	if err != nil {
-		return err
-	}
-	automatic, err := controller.NewAutomaticUpdate(env("PABU_AUTO_UPDATE_INSTALLED_VERSION", ""), db)
-	if err != nil {
-		return err
 	}
 	pinnedIP := env("PABU_NOTIFICATION_PINNED_IP", "")
 	if pinnedIP == "" {
 		pinnedIP = env("PABU_NOTIFICATION_PUBLIC_IPV4", "")
 	}
-	setup, stopSetup := context.WithTimeout(ctx, 2*time.Second)
-	webhook, webhookErr := notices.ConfigureWithOptions(setup, notices.Options{
+	receiver := notices.Options{
 		Endpoint:     env("PABU_NOTIFICATION_HTTPS_URL", ""),
 		EndpointFile: env("PABU_NOTIFICATION_HTTPS_URL_FILE", ""),
 		Address:      pinnedIP,
@@ -304,10 +295,6 @@ func run(ctx context.Context) (result error) {
 		Preset:       env("PABU_NOTIFICATION_PRESET", ""),
 		AllowDNS:     env("PABU_NOTIFICATION_ALLOW_DNS", "") == "1",
 		EgressProxy:  env("PABU_EGRESS_PROXY", ""),
-	}, db)
-	stopSetup()
-	if webhookErr != nil {
-		return webhookErr
 	}
 	drafts, draftErr := notices.OpenNotificationDrafts(statePath)
 	if draftErr == nil {
@@ -318,21 +305,15 @@ func run(ctx context.Context) (result error) {
 		}()
 	}
 	draining := controller.NewDrainGate()
-	handler, err := controller.WithSettings(root.FS(), controller.Overview{
+	handler, err := controller.NewManaged(ctx, root.FS(), controller.Overview{
 		Version: version, Project: project, BackupDirectory: directory,
 		ProjectLocked: projectLocked, BackupDirectoryLocked: backupDirectoryLocked,
-	}, token, origin, db, controller.InventoryOptions{
-		BackupSchedule:      schedule,
-		NotificationStatus:  webhook.Status,
-		NotificationTest:    webhook.SendTest,
-		NotificationHistory: webhook.RecentAttempts,
-		NotificationEnv:     webhook != nil,
-		NotificationDrafts:  drafts,
-		AutomaticUpdate:     automatic,
-		UpdateSnapshotPath:  env("PABU_UPDATE_SNAPSHOT", ""),
-		ReadOnly:            env("PABU_READ_ONLY", "") == "1",
-		Draining:            draining,
-		TrustedProxies:      trustedProxies,
+	}, token, origin, db, controller.ManagedOptions{Schedule: schedule, Version: env("PABU_AUTO_UPDATE_INSTALLED_VERSION", ""), StatePath: statePath, Receiver: receiver, Inventory: controller.InventoryOptions{
+		NotificationDrafts: drafts,
+		UpdateSnapshotPath: env("PABU_UPDATE_SNAPSHOT", ""),
+		ReadOnly:           env("PABU_READ_ONLY", "") == "1",
+		Draining:           draining,
+		TrustedProxies:     trustedProxies,
 		StageArchive: controller.StageArchiveOptions{
 			ID:                     env("PABU_ARCHIVE_STAGE_ID", ""),
 			StageDirectory:         env("PABU_ARCHIVE_STAGE_DIRECTORY", ""),
@@ -358,10 +339,11 @@ func run(ctx context.Context) (result error) {
 		DNSSecretDirectory:     env("PABU_DNS_SECRET_DIR", "/run/secrets"),
 		EnrollmentsJSON:        env("PABU_SSH_ENROLLMENTS", ""),
 		SSHSecretDirectory:     env("PABU_SSH_SECRET_DIR", ""),
-	})
+	}})
 	if err != nil {
 		return fmt.Errorf("web controller: %w", err)
 	}
+	defer handler.Close()
 	server := &http.Server{
 		Addr:              addr.String(),
 		Handler:           handler,
@@ -375,29 +357,6 @@ func run(ctx context.Context) (result error) {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	var workers sync.WaitGroup
-	workerCtx, cancelWorkers := context.WithCancel(ctx)
-	if schedule != nil {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			schedule.Run(workerCtx)
-		}()
-	}
-	if webhook != nil {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			webhook.Run(workerCtx)
-		}()
-	}
-	if automatic != nil {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			automatic.Run(workerCtx)
-		}()
-	}
 	slog.Info("controller listening", "address", listener.Addr().String(), "origin_configured", origin != "", "version", version)
 	exit := make(chan error, 1)
 	go func() {
@@ -409,18 +368,14 @@ func run(ctx context.Context) (result error) {
 	}()
 	select {
 	case err := <-exit:
-		cancelWorkers()
-		workers.Wait()
 		return fmt.Errorf("serve: %w", err)
 	case <-ctx.Done():
 		// Flip readiness probe and refuse new mutations while draining HTTP handlers
 		// and background workers within the 30s grace window before db.Close() (M-3).
 		draining.Store(true)
-		cancelWorkers()
 		deadline, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		shutdownErr := server.Shutdown(deadline)
 		cancel()
-		workers.Wait()
 		serveErr := <-exit
 		if err := errors.Join(shutdownErr, serveErr); err != nil {
 			return fmt.Errorf("shutdown: %w", err)

@@ -48,6 +48,7 @@ let notificationDraftConflict = false
 let selectivePreviewRequests = []
 let selectivePreviewMode = 'review'
 let overviewMode = 'ok'
+let healthMode = 'ok'
 let unblock
 
 async function capture(page, name) {
@@ -76,8 +77,10 @@ before(async () => {
   }
   server = createServer(async (req, res) => {
     if (req.url === '/api/v1/health' && req.method === 'GET') {
+      if (healthMode === 'failed') return res.writeHead(503).end()
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         ok: true,
+        backupStale: healthMode === 'overdue',
         scheduleEnabled: scheduleMode !== 'off',
         schedulePaused: schedulePause.paused,
         vaultConfigured: true,
@@ -91,8 +94,12 @@ before(async () => {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ authenticated: true }))
       return
     }
+    if (!migrationDraftFixture && req.url === '/api/v1/rehearsal-draft' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ draft: null }))
+      return
+    }
     if (req.url === '/api/v1/staged-archive' && req.method === 'GET') {
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ enabled: false, history: [] }))
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ enabled: false, attempt: null, history: [] }))
       return
     }
     if (req.url === '/api/v1/pangolin-update-check' && req.method === 'POST') {
@@ -341,6 +348,7 @@ async function withPage(run) {
   } finally {
     await context.close()
     overviewMode = 'ok'
+    healthMode = 'ok'
     settingsMode = 'ok'
     overview = { ...originalOverview }
     entries = []
@@ -354,6 +362,31 @@ async function withPage(run) {
     unblock = undefined
   }
 }
+
+test('Overview prioritizes overdue backups and unknown status over incomplete setup', () => withPage(async page => {
+  healthMode = 'overdue'
+  entries = [{ id: 1, at: '2026-12-17T02:15:00Z', action: 'backup_stale' }]
+  await page.setViewport({ width: 1440, height: 930 })
+  await page.goto(origin)
+  const next = '[aria-labelledby="workspace-heading"]'
+  await page.waitForSelector(next + ' a[href="#backups"]', {timeout: 5000})
+  await page.waitForSelector('[aria-labelledby="recent-activity-heading"] li')
+  await page.waitForSelector('[aria-labelledby="setup-heading"] a[href="#hosts/domains"]')
+  await capture(page, 'overdue')
+  healthMode = 'failed'
+  await page.click('section[aria-labelledby="recovery-readiness-heading"] button')
+  await page.waitForSelector(next + ' button')
+  assert.equal(await page.$(next + ' a'), null)
+  healthMode = 'ok'
+  await page.click(next + ' button')
+  await page.waitForSelector(next + ' a[href="#hosts/vps"]')
+  assert.equal(inventoryWrites.length, 0)
+  const edges = await page.$$eval('main section', sections => sections
+    .filter(s => ['workspace-heading', 'recovery-readiness-heading', 'controller-status'].includes(s.getAttribute('aria-labelledby')))
+    .map(s => s.getBoundingClientRect().right))
+  assert.equal(edges.length, 3)
+  assert.equal(new Set(edges).size, 1)
+}))
 
 test('initial loading, successful overview, refresh failure, and retry', () => withPage(async page => {
   overviewMode = 'hold'
@@ -488,8 +521,9 @@ test('settings lock, failed save and retry, reflected overview, and recorded act
   await page.click('[aria-label="Main navigation"] a[href="#overview"]')
   await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('pangolin-restore-lab'))
   await page.click('[aria-label="Main navigation"] a[href="#activity"]')
-  await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('Settings updated'))
-  assert.equal(await page.$eval('time', time => time.getAttribute('datetime')), entries[0].at)
+  const history = '[aria-labelledby="activity-heading"] ol li'
+  await page.waitForFunction(row => document.querySelector(row)?.innerText.includes('Settings updated'), {}, history)
+  assert.equal(await page.$eval(history + ' time', time => time.getAttribute('datetime')), entries[0].at)
   await capture(page, 'activity-light')
   await page.$eval('[aria-label="Main navigation"]', nav => {
     const toggle = [...nav.querySelectorAll('button')].find(button => button.textContent?.includes('Dark mode'))
@@ -529,8 +563,8 @@ test('Activity shows redacted backup outcomes and links to Backups', () => withP
   await page.goto(origin, { waitUntil: 'domcontentloaded' })
   await page.click('[aria-label="Main navigation"] a[href="#activity"]')
   const selector = 'section[aria-labelledby="activity-heading"]'
-  await page.waitForFunction(s => document.querySelector(s)?.textContent?.includes('Scheduled backup not confirmed'), {}, selector)
-  const notices = await page.$$eval(selector + ' li', rows => rows.map(row => ({
+  await page.waitForFunction(s => document.querySelectorAll(s + ' ol li').length === 4, {}, selector)
+  const notices = await page.$$eval(selector + ' ol li', rows => rows.map(row => ({
     label: row.querySelector('p')?.textContent ?? row.textContent,
     detail: row.textContent,
     href: row.querySelector('a')?.getAttribute('href'),
@@ -575,7 +609,7 @@ test('notification setup shows enrollment, and delivery tests require confirmati
     { eventId: 4, action: 'backup_sealed', occurredAt: '2026-12-17T01:00:00Z', attempts: 2, status: 'delivered' },
   ] }
   try {
-    await page.goto(origin + '/#settings')
+    await page.goto(origin + '/#settings/notifications')
     await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('Receiver enrolled'))
     await page.locator('a::-p-text(Open notification delivery in Activity)').click()
     await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('2 attempts'))
@@ -588,6 +622,7 @@ test('notification setup shows enrollment, and delivery tests require confirmati
     await page.locator('button::-p-text(Send test notification)').click()
     await page.locator('[role="alertdialog"] button::-p-text(Send test)').click()
     await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('could not confirm test delivery'))
+    await mainText(page, 'Recorded event delivery')
     assert.equal(notificationTestRequests, 1)
     assert.equal(await page.$eval('html', el => el.scrollWidth > el.clientWidth), false)
   } finally {
@@ -599,7 +634,7 @@ test('notification setup shows enrollment, and delivery tests require confirmati
 test('notification receiver setup only reviews an explicit draft without enabling or sending', () => withPage(async page => {
   notificationSetup = { mode: 'off', reviewAvailable: true }
   try {
-    await page.goto(origin + '/#settings')
+    await page.goto(origin + '/#settings/notifications')
     await page.waitForSelector('form input[name="endpoint"]')
     await page.type('input[name="endpoint"]', 'https://receiver.example/path')
     await page.type('input[name="pinnedIP"]', '1.1.1.1')
@@ -632,7 +667,7 @@ test('encrypted notification drafts require a reviewed receiver and explicit sav
     await page.waitForSelector('[role="alertdialog"]')
   }
   try {
-    await page.goto(origin + '/#settings')
+    await page.goto(origin + '/#settings/notifications')
     assert.equal(await page.$('input[name="notificationSigningSecret"]'), null)
     await type()
     assert.deepEqual(notificationReviews[0], { endpoint: 'https://receiver.example/draft', pinnedIP: '1.1.1.1', preset: 'standard' })
@@ -702,7 +737,7 @@ test('real inventory UI reviews VPS and DNS records before writes, then runs onl
   await inventoryField(page, 'IP address', '10.20.30.40')
   await inventoryField(page, 'SSH username', 'pangolin_ops')
   await inventoryField(page, 'Verified SHA256 host fingerprint', 'SHA256:' + 'A'.repeat(43))
-  await inventoryButton(page, 'Source')
+  await page.locator('::-p-xpath(//form//button[@role="radio" and text()="Source"])').click()
   await inventoryButton(page, 'Review details')
   await mainText(page, 'Review VPS host')
   await page.waitForFunction(() => document.activeElement?.textContent === 'Review VPS host')
@@ -713,7 +748,8 @@ test('real inventory UI reviews VPS and DNS records before writes, then runs onl
   assert.equal(observationRequests.length, 0)
   await page.waitForSelector('button[aria-label="Run SSH preflight for Gateway lab"]:disabled', { visible: true })
   await inventoryButton(page, 'Edit Gateway lab')
-  await inventoryButton(page, 'mounted-gateway')
+  await page.locator('form [role="combobox"]').click()
+  await page.locator('::-p-aria([name="mounted-gateway"][role="option"])').click()
   await inventoryButton(page, 'Review details')
   await inventoryButton(page, 'Save host')
   await mainText(page, 'SSH not checked')
@@ -725,10 +761,11 @@ test('real inventory UI reviews VPS and DNS records before writes, then runs onl
 
   await inventoryButton(page, 'Add domain')
   await inventoryField(page, 'DNS record name', 'GATEWAY.EXAMPLE.TEST.')
-  await inventoryButton(page, 'Cloudflare')
+  await page.locator('::-p-xpath(//form//button[@role="radio" and text()="Cloudflare"])').click()
   await inventoryField(page, 'Cloudflare zone ID', 'a'.repeat(32))
   await inventoryField(page, 'Expected public IP', '203.0.113.15')
-  await inventoryButton(page, 'Gateway lab')
+  await page.locator('form [role="combobox"]').click()
+  await page.locator('::-p-aria([name="Gateway lab"][role="option"])').click()
   await inventoryButton(page, 'Review details')
   assert.equal(inventoryWrites.length, 2)
   await inventoryButton(page, 'Save domain')
@@ -758,9 +795,10 @@ test('real inventory UI reviews VPS and DNS records before writes, then runs onl
 
   await inventoryButton(page, 'Add domain')
   await inventoryField(page, 'DNS record name', 'gateway.example.test')
-  await inventoryButton(page, 'AAAA (IPv6)')
+  await page.locator('::-p-xpath(//form//button[@role="radio" and text()="AAAA (IPv6)"])').click()
   await inventoryField(page, 'Expected public IP', '2001:db8::42')
-  await inventoryButton(page, 'Gateway lab')
+  await page.locator('form [role="combobox"]').click()
+  await page.locator('::-p-aria([name="Gateway lab"][role="option"])').click()
   await inventoryButton(page, 'Review details')
   await inventoryButton(page, 'Save domain')
   await mainText(page, '2001:db8::42')
@@ -775,7 +813,7 @@ test('real inventory UI reviews VPS and DNS records before writes, then runs onl
   assert.equal(inventoryDomains[1].expectedIp, '2001:db8::43')
   assert.equal(await page.$eval('button[aria-label="Remove Gateway lab"]', element => element.disabled), true)
   await inventoryButton(page, 'Remove gateway.example.test AAAA')
-  await mainText(page, 'Remove gateway.example.test AAAA?')
+  await page.waitForFunction(() => document.querySelector('[role="alertdialog"]')?.textContent.includes('Remove gateway.example.test AAAA?'))
   assert.equal(inventoryDomains.length, 2)
   await inventoryButton(page, 'Cancel')
   assert.equal(inventoryDomains.length, 2)
@@ -829,7 +867,7 @@ test('dashboard actions deep-link to the VPS and domain sections on a phone', ()
 }))
 
 test('Pangolin release checker uses operator input and distinguishes fresh, stale, unknown and error', () => withPage(async page => {
-  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+  await page.goto(origin + '/#updates', { waitUntil: 'domcontentloaded' })
   const see = text => page.waitForFunction(value => document.querySelector('main')?.innerText.includes(value), {}, text)
   const check = () => page.locator('::-p-aria([name="Check for update"][role="button"])').click()
   await page.locator('#pangolin-installed-version').fill('latest')
@@ -911,7 +949,7 @@ test('enrolled schedule can be paused or resumed, and refreshes after stale revi
     await resume()
     await see('Next regular slot:')
     assert.deepEqual(schedulePauseRequests[2], { revision: 2, paused: false, origin })
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth), true)
   } finally {
     scheduleMode = 'off'
     schedulePauseRequests = []
@@ -919,7 +957,7 @@ test('enrolled schedule can be paused or resumed, and refreshes after stale revi
 }))
 
 test('automatic release status distinguishes off, enrolled, stale, rate-limited and unavailable', () => withPage(async page => {
-  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+  await page.goto(origin + '/#updates', { waitUntil: 'domcontentloaded' })
   const section = 'section[aria-labelledby="automatic-pangolin-releases"]'
   const see = text => page.waitForFunction((selector, value) => document.querySelector(selector)?.textContent?.includes(value), {}, section, text)
   const refresh = () => page.locator('::-p-aria([name="Refresh release status"][role="button"])').click()
@@ -959,7 +997,7 @@ test('selective update preview submits bounded local JSON only on click and neve
     await writeFile(targetsFile, JSON.stringify({ targets }))
     await writeFile(badInventory, JSON.stringify({ services: [{ ...services[0], containerId: '123456' }] }))
     await writeFile(oversizeFile, 'x'.repeat(8 * 1024 + 1))
-    await page.goto(origin, { waitUntil: 'domcontentloaded' })
+    await page.goto(origin + '/#updates', { waitUntil: 'domcontentloaded' })
     const section = 'section[aria-labelledby="selective-update-preview-heading"]'
     const see = text => page.waitForFunction((selector, value) => document.querySelector(selector)?.textContent?.includes(value), {}, section, text)
     const upload = async (selector, path) => {
@@ -987,13 +1025,13 @@ test('selective update preview submits bounded local JSON only on click and neve
       'Held: current image changed', 'Held: repository changed', 'A verified backup is required.']) await see(label)
     assert.deepEqual(selectivePreviewRequests[0], { body: { inventory: { services }, targets: { targets } }, origin })
     assert.equal(await page.$eval(section, el => [...el.querySelectorAll('button')].some(button => /^(Apply|Install|Update now)/.test(button.textContent ?? ''))), false)
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth), true)
     assert.equal(await page.$eval(section, el => el.textContent.includes('Plan fingerprint')), false)
     selectivePreviewMode = 'fingerprinted'
     await preview()
     await see('Plan fingerprint')
     await see('a'.repeat(64))
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth), true)
     selectivePreviewMode = 'bad-fingerprint'
     await preview()
     await see('Could not verify the dry-run preview.')
@@ -1019,16 +1057,18 @@ test('selective update preview submits bounded local JSON only on click and neve
 test('RecoveryReadiness, Updates, Incident routes and axe-core WCAG AA checks pass at 320px', () => withPage(async page => {
   await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
   await page.setViewport({ width: 320, height: 720, isMobile: true, hasTouch: true })
-  for (const hash of ['', '#backups', '#updates', '#incident', '#hosts', '#activity', '#settings']) {
+  for (const hash of ['', '#backups', '#updates', '#incident', '#hosts', '#activity', '#settings', '#settings/backups', '#settings/updates', '#settings/notifications', '#rehearsal', '#guide']) {
     await page.goto(origin + (hash ? '/' + hash : ''), { waitUntil: 'networkidle0' })
     if (hash === '') {
       await page.waitForFunction(() => document.body.innerText.includes('Recovery readiness'))
     } else if (hash === '#updates') {
       await page.waitForFunction(() => document.body.innerText.includes('Upstream release & selective updates'))
+    } else if (hash === '#rehearsal') {
+      await page.waitForSelector('form[aria-labelledby="rehearsal-selection-title"]', { visible: true })
     } else if (hash === '#incident') {
       await page.waitForFunction(() => document.body.innerText.includes('Incident recovery triage'))
     }
-    const noOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+    const noOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth)
     assert.equal(noOverflow, true, `unexpected horizontal overflow at 320px on ${hash || '#overview'}`)
     const results = await new AxePuppeteer(page).withTags(['wcag2a', 'wcag2aa']).analyze()
     assert.deepEqual(results.violations, [], `axe WCAG AA violations on ${hash || '#overview'}: ${JSON.stringify(results.violations)}`)
@@ -1067,4 +1107,49 @@ test('migration gates are checked explicitly and cleared when the draft revision
     migrationDraftFixture = undefined
     migrationGateRequests = []
   }
+}))
+
+test('Settings prepares a local backup plan and leads to schedule and archive outcomes', () => withPage(async page => {
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await page.goto(origin + '/#settings')
+  await page.waitForSelector('#manage-panel')
+  await page.click('main a[href="#settings/backups"]')
+  await page.waitForSelector('input[name="stage"]')
+  await page.click('main [role="combobox"]')
+  await page.locator('::-p-aria([name="Pangolin SQLite"][role="option"])').click()
+  await page.type('[name="id"]', 'primary-01')
+  await page.type('[name="source"]', '/source')
+  await page.type('[name="stage"]', '/data/stage')
+  await page.type('[name="vault"]', '/data')
+  await page.click('[role="checkbox"]')
+  await page.locator('button::-p-text(Review backup settings)').click()
+  await mainText(page, 'Use separate directories')
+  await page.type('[name="vault"]', '/vault')
+  await page.locator('button::-p-text(Review backup settings)').click()
+  await mainText(page, 'PABU_BACKUP_TIMEZONE=UTC')
+  await mainText(page, 'PABU_ARCHIVE_SQLITE_SOURCE_DIRECTORY=/source')
+  await mainText(page, 'has not reported this stage ID')
+  assert.equal(settingsRequests, 0)
+  assert.deepEqual(inventoryWrites, [])
+  await page.click('main a[href="#backups"]')
+  await page.locator('button::-p-text(Manage schedule)').click()
+  await page.waitForFunction(() => document.activeElement.id === 'backup-schedule-heading')
+  await page.locator('button::-p-text(History & recovery)').click()
+  await page.waitForFunction(() => document.activeElement.id === 'backup-history')
+}))
+
+test('Settings separates planned update enrollment from current status and preview', () => withPage(async page => {
+  automaticReleaseMode = 'off'
+  selectivePreviewRequests = []
+  await page.goto(origin + '/#settings')
+  await page.click('main a[href="#settings/updates"]')
+  await page.locator('input[placeholder="1.28.3"]').fill('1.28.3')
+  await page.locator('button::-p-text(Review update settings)').click()
+  await mainText(page, 'PABU_AUTO_UPDATE_INSTALLED_VERSION=1.28.3')
+  await mainText(page, 'has not reported the requested version')
+  assert.equal(settingsRequests, 0)
+  await page.click('main a[href="#updates"]')
+  await page.locator('button::-p-text(Go to dry run)').click()
+  await page.waitForFunction(() => document.activeElement.id === 'selective-update-preview-heading')
+  assert.equal(selectivePreviewRequests.length, 0)
 }))

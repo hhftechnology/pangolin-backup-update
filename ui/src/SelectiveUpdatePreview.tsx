@@ -4,9 +4,11 @@ import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
+import { Checkbox } from './yads/components/Checkbox'
+import { Field } from './yads/components/Field/Field'
+import { FileInput } from './yads/components/FileInput'
 import { Input } from './yads/components/Input/Input'
 import { Heading, Text } from './yads/components/Text'
-import { focusRing } from './yads/lib/focus'
 
 const inventoryLimit = 16 * 1024
 const targetLimit = 8 * 1024
@@ -272,24 +274,24 @@ export function SelectiveUpdatePreview() {
   }
 
   return <section aria-labelledby="selective-update-preview-heading" className="flex min-w-0 flex-col gap-3">
-    <Heading level={3} size="base" id="selective-update-preview-heading">Selective update dry run</Heading>
+    <Heading level={3} size="base" id="selective-update-preview-heading" tabIndex={-1} className="scroll-mt-4">Selective update dry run</Heading>
     <Text color="subtle">Use a service-inventory report to select services or import an existing target plan. Nothing is sent until you preview. A dry run cannot contact Docker, fetch images, or apply updates.</Text>
     <form onSubmit={submit} className="flex min-w-0 flex-col gap-3">
       <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-        <div className="flex min-w-0 flex-col gap-1">
-          <label htmlFor="preview-inventory-file">Service inventory JSON</label>
-          <Input type="file" id="preview-inventory-file" accept=".json,application/json" aria-describedby="preview-inventory-help"
-            disabled={busy} className="w-full min-w-0 overflow-hidden"
-            onChange={event => { setInventory(event.target.files?.[0]); setPicker(undefined); setChoices(new Map()); clearPreview() }} />
-          <Text id="preview-inventory-help" color="subtle">Use the output of service-inventory. Maximum 16 KiB.</Text>
-        </div>
-        {!picker && <div className="flex min-w-0 flex-col gap-1">
-          <label htmlFor="preview-targets-file">Target plan JSON</label>
-          <Input type="file" id="preview-targets-file" accept=".json,application/json" aria-describedby="preview-targets-help"
-            disabled={busy} className="w-full min-w-0 overflow-hidden"
-            onChange={event => { setTargets(event.target.files?.[0]); setProblem(''); setPreview(undefined) }} />
-          <Text id="preview-targets-help" color="subtle">Use a targets array with container, expectedImageId, and targetImage. Maximum 8 KiB.</Text>
-        </div>}
+        <Field label="Service inventory JSON" className="min-w-0" disabled={busy}
+          description={<span id="preview-inventory-help">Use the output of service-inventory. Maximum 16 KiB.</span>}>
+          <FileInput id="preview-inventory-file" accept=".json,application/json" className="mt-auto min-w-0"
+            disabled={busy} value={inventory ? [inventory] : []}
+            onValueChange={files => { setInventory(files[0]); setPicker(undefined); setChoices(new Map()); clearPreview() }}
+            onFileReject={() => setProblem('Choose a service-inventory JSON report.')} />
+        </Field>
+        {!picker && <Field label="Target plan JSON" className="min-w-0" disabled={busy}
+          description={<span id="preview-targets-help">Use a targets array with container, expectedImageId, and targetImage. Maximum 8 KiB.</span>}>
+          <FileInput id="preview-targets-file" accept=".json,application/json" className="mt-auto min-w-0"
+            disabled={busy} value={targets ? [targets] : []}
+            onValueChange={files => { setTargets(files[0]); clearPreview() }}
+            onFileReject={() => setProblem('Choose a target plan JSON file.')} />
+        </Field>}
       </div>
       <div className="flex flex-wrap gap-2">
         {picker ?
@@ -300,24 +302,21 @@ export function SelectiveUpdatePreview() {
             onClick={() => void selectServices()}>Select services instead</Button>}
       </div>
       {picker && <fieldset className="flex min-w-0 flex-col gap-2" disabled={busy}>
-        <legend>Choose services to review</legend>
+        <legend><Text render={<span />} weight="semibold">Choose services to review</Text></legend>
         <Text color="subtle">Targets must use a stable tag and exact digest from the observed repository. Compatibility is not inferred. Recheck the live source before any change.</Text>
         {picker.map((row, i) => {
           const checked = choices.has(row.container)
           return <Card key={row.container} padding={3} emphasis="subtle" className="min-w-0 gap-2">
-            <label className="flex min-w-0 items-baseline gap-2 wrap-anywhere">
-              <input type="checkbox" className={focusRing.join(' ')} disabled={!row.available} checked={checked}
-                aria-describedby={row.held ? `held-update-service-${i}` : undefined}
-                onChange={event => editChoice(row.container, event.target.checked ? '' : undefined)} />
-              <span>{row.container}</span>
-            </label>
+            <Checkbox className="min-w-0 wrap-anywhere pointer-coarse:min-h-11" label={row.container}
+              disabled={busy || !row.available} checked={checked}
+              aria-describedby={row.held ? `held-update-service-${i}` : undefined}
+              onCheckedChange={next => editChoice(row.container, next ? '' : undefined)} />
             {row.source && <Text className="wrap-anywhere" color="subtle">Observed: {row.source}</Text>}
             {row.held && <Text id={`held-update-service-${i}`} color="subtle">Held: {row.held}</Text>}
-            {checked && <div className="flex min-w-0 flex-col gap-1">
-              <label htmlFor={`selected-update-target-${i}`}>Target image for {row.container}</label>
+            {checked && <Field label={`Target image for ${row.container}`} className="min-w-0 wrap-anywhere" disabled={busy}>
               <Input id={`selected-update-target-${i}`} value={choices.get(row.container) ?? ''} maxLength={240} autoComplete="off"
                 onChange={event => editChoice(row.container, event.target.value)} />
-            </div>}
+            </Field>}
           </Card>
         })}
       </fieldset>}

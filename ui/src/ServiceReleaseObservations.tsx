@@ -78,7 +78,7 @@ export function ServiceReleaseObservations() {
 
   return <section aria-labelledby="service-release-observations" className="flex flex-col gap-2">
     <div className="flex flex-wrap items-center gap-2">
-      <Heading level={3} size="base" id="service-release-observations">Enrolled services</Heading>
+      <Heading level={3} size="base" id="service-release-observations" tabIndex={-1} className="scroll-mt-4">Enrolled services</Heading>
       <Button type="button" appearance="secondary" disabled={observation.state === 'loading'}
         onClick={() => { setObservation({ state: 'loading' }); setGeneration(value => value + 1) }}>Refresh observed services</Button>
     </div>

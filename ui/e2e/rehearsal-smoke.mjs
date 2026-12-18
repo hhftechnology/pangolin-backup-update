@@ -79,27 +79,28 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
     await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
     await page.setViewport({ width: 1440, height: 1100 })
     await page.goto(new URL('/#overview', origin).href)
-    await page.waitForSelector('section[aria-labelledby="workspace-heading"] a[href="#rehearsal"]', { visible: true })
+    const movePlan = '[aria-labelledby="setup-heading"] a[href="#rehearsal"]'
+    await page.waitForSelector(movePlan, { visible: true })
     await capture(page, '01-dashboard-desktop')
     await page.goto(new URL('/#hosts/vps', origin).href)
     await page.waitForFunction(() => document.body.innerText.includes('Rehearsal source'))
     await capture(page, '02-vps-and-dns-setup')
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     await page.goto(new URL('/#overview', origin).href)
-    await page.waitForSelector('section[aria-labelledby="workspace-heading"] a[href="#rehearsal"]', { visible: true })
-    await page.click('section[aria-labelledby="workspace-heading"] a[href="#rehearsal"]')
-    await page.waitForSelector('form select', { visible: true })
-    await page.select('form select:first-of-type', String(src.id))
-    await page.waitForFunction(id => Array.from(document.querySelectorAll('form select')[1]?.options ?? []).some(option => option.value === id), {}, String(dst.id))
-    const selects = await page.$$('form select')
-    await selects[1].select(String(dst.id))
+    await page.waitForSelector(movePlan, { visible: true })
+    await page.click(movePlan)
+    for (const [field, host] of [['Source VPS', src], ['Destination VPS', dst]]) {
+      await page.locator(`::-p-aria([name="${field}"][role="combobox"])`).click()
+      await page.locator(`::-p-aria([name="${host.name} · ${host.ip}"][role="option"])`).click()
+    }
     const target = 'form[aria-labelledby=rehearsal-selection-title] input[inputmode=decimal]'
     await page.locator(target).fill('208.67.222.222')
-    const boxes = await page.$$('form input[type="checkbox"]')
+    const boxes = await page.$$('form[aria-labelledby=rehearsal-selection-title] [role="checkbox"]')
     assert.equal(boxes.length, parityReview ? 3 : 1)
     for (const box of boxes) {
       await box.focus()
       await page.keyboard.press('Space')
+      assert.equal(await box.evaluate(el => el.getAttribute('aria-checked')), 'true')
     }
     await page.waitForSelector('form button[type=submit]:enabled')
     await page.focus('form button[type=submit]')

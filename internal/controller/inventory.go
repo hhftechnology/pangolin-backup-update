@@ -30,6 +30,7 @@ import (
 const maxInventoryBody = 16 << 10
 
 type InventoryOptions struct {
+	managed             *Managed
 	NotificationStatus  func(context.Context) (state.WebhookStatus, error)
 	NotificationTest    func(context.Context) state.WebhookStatus
 	NotificationHistory func(context.Context) ([]state.WebhookAttempt, error)
@@ -156,6 +157,10 @@ func makeInventory(settings *settingsEndpoints, db inventoryStore, opts Inventor
 }
 
 func (e *inventoryEndpoints) routes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/v1/managed-migration/{id}", e.startManagedMigration)
+	mux.HandleFunc("GET /api/v1/managed-migration/{id}", e.managedMigrationStatus)
+	mux.HandleFunc("POST /api/v1/updates/apply", e.applyManagedUpgrade)
+	mux.HandleFunc("GET /api/v1/updates/apply", e.managedUpgradeStatus)
 	mux.HandleFunc("GET /api/v1/backup-schedule", e.schedule.status)
 	mux.HandleFunc("PUT /api/v1/backup-schedule/pause", e.setSchedulePause)
 	mux.HandleFunc("PUT /api/v1/backup-schedule/cadence", e.setScheduleCadence)

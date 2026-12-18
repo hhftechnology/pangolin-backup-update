@@ -80,7 +80,12 @@ func (e *stagedArchiveEndpoints) archivePreflight(ctx context.Context) archivePr
 	if !errors.Is(err, os.ErrNotExist) {
 		return block("destination-unavailable")
 	}
-	if e.config.SQLiteSourceDirectory != "" {
+	if b := e.config.remote; b != nil {
+		h, err := e.settings.inventory.db.Host(ctx, b.Host.ID)
+		if err != nil || h != b.Host {
+			return block("sqlite-unavailable")
+		}
+	} else if e.config.SQLiteSourceDirectory != "" {
 		if err := backup.ReviewPangolinSQLiteSourceWithLimit(e.config.SQLiteSourceDirectory, maxBytes); err != nil {
 			return block("sqlite-unavailable")
 		}

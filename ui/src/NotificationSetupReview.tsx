@@ -8,7 +8,7 @@ import { Button } from './yads/components/Button'
 import { Field } from './yads/components/Field/Field'
 import { Input } from './yads/components/Input/Input'
 import { Text } from './yads/components/Text'
-import { focusRing } from './yads/lib/focus'
+import { Select } from './yads/components/Select'
 
 const presets = {
   standard: 'Standard webhook',
@@ -44,8 +44,15 @@ async function readSetup(signal: AbortSignal): Promise<Setup> {
   }
 }
 
-export function NotificationSetupReview() {
-  const { data, setData, error, loading, refresh } = useResource(readSetup)
+export function useReceiverSetup() {
+  return useResource(readSetup)
+}
+
+export function NotificationSetupReview({ setup, activeRevision }: {
+  setup: ReturnType<typeof useReceiverSetup>
+  activeRevision?: number
+}) {
+  const { data, setData, error, loading, refresh } = setup
   const [endpoint, setEndpoint] = useState('')
   const [pinnedIP, setPinnedIP] = useState('')
   const [preset, setPreset] = useState<Preset>('standard')
@@ -133,7 +140,7 @@ export function NotificationSetupReview() {
   </div>
   const storedDraft = data.savedDraft && (
     <div className="flex flex-wrap items-center gap-2">
-      <Badge>Draft saved · Not enabled</Badge>
+      <Badge>{activeRevision === data.savedDraft.revision ? 'Draft saved · Active' : 'Draft saved · Not enabled'}</Badge>
       <Text size="sm" color="subtle">
         {presets[data.savedDraft.preset]}, pinned {data.savedDraft.addressFamily === 'ipv4' ? 'IPv4' : 'IPv6'}, signing key stored.
       </Text>
@@ -146,7 +153,7 @@ export function NotificationSetupReview() {
 
   return <form onSubmit={event => { void review(event) }} className="flex min-w-0 flex-col gap-3">
     {storedDraft}
-    {saved && <Banner type="success" title="Receiver draft saved">Nothing was enabled or sent.</Banner>}
+    {saved && data.savedDraft?.revision !== activeRevision && <Banner type="success" title="Receiver draft saved">Saving a draft does not change delivery or send a test.</Banner>}
     <Text color="subtle">Check the receiver address and format before enrollment. This review does not verify connectivity, save settings, or send anything.</Text>
     <Field label="HTTPS receiver URL" description="Use the exact receiver hostname and path.">
       <Input type="url" name="endpoint" autoComplete="off" spellCheck={false} required maxLength={2048}
@@ -156,17 +163,14 @@ export function NotificationSetupReview() {
       <Input name="pinnedIP" autoComplete="off" spellCheck={false} required maxLength={45}
         value={pinnedIP} disabled={reviewing || saving} onChange={event => { setPinnedIP(event.currentTarget.value); clearReview() }} />
     </Field>
-    <label className="flex min-w-0 flex-col gap-1">
-      Receiver format
-      <select value={preset} disabled={reviewing || saving} className={'min-h-10 rounded-input border border-input-border bg-input-background px-2 ' + focusRing.join(' ')}
-        onChange={event => {
-          const value = event.currentTarget.value
-          if (Object.hasOwn(presets, value)) setPreset(value as Preset)
-          clearReview()
-        }}>
-        {Object.entries(presets).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select>
-    </label>
+    <Field label="Receiver format" nativeLabel={false}>
+      <Select value={preset} disabled={reviewing || saving} onValueChange={value => {
+        if (typeof value === 'string' && Object.hasOwn(presets, value)) setPreset(value as Preset)
+        clearReview()
+      }}>
+        {Object.entries(presets).map(([value, label]) => <Select.Item key={value} value={value}>{label}</Select.Item>)}
+      </Select>
+    </Field>
     {problem && <Banner type="danger" title={saveBlocked ? 'Draft status needs verification' : 'Could not review receiver'}>{problem}</Banner>}
     {saveBlocked && <div><Button type="button" appearance="secondary" onClick={() => {
       clearReview()

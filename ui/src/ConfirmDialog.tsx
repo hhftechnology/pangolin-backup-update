@@ -1,7 +1,6 @@
-import { AlertDialog } from '@base-ui/react/alert-dialog'
+import { useRef } from 'react'
+import { AlertDialog } from './yads/components/AlertDialog'
 import { Button } from './yads/components/Button'
-import { Heading, Text } from './yads/components/Text'
-import { backdrop, popup, viewport } from './yads/components/Dialog/styles'
 
 export function ConfirmDialog({
   open,
@@ -28,29 +27,29 @@ export function ConfirmDialog({
   onConfirm: () => void
   onOpenChange: (open: boolean) => void
 }) {
+  const cancel = useRef<HTMLButtonElement>(null)
   return (
-    <AlertDialog.Root open={open} onOpenChange={next => { if (!busy) onOpenChange(next) }}>
-      <AlertDialog.Portal>
-        <AlertDialog.Backdrop className={backdrop()} />
-        <AlertDialog.Viewport className={viewport()}>
-          <AlertDialog.Popup className={popup({ className: 'max-w-lg' })}>
-            <AlertDialog.Title render={<Heading level={2} size="lg" />}>{title}</AlertDialog.Title>
-            <AlertDialog.Description render={<Text color="subtle" />}>{description}</AlertDialog.Description>
-            {children}
-            <div className="flex flex-wrap justify-end gap-2 pt-2">
-              <AlertDialog.Close render={<Button type="button" appearance="secondary" disabled={busy}>{cancelLabel}</Button>} />
-              <Button
-                type="button"
-                appearance={destructive ? 'destructive' : 'primary'}
-                disabled={busy || disabled}
-                onClick={onConfirm}
-              >
-                {busy ? 'Working…' : confirmLabel}
-              </Button>
-            </div>
-          </AlertDialog.Popup>
-        </AlertDialog.Viewport>
-      </AlertDialog.Portal>
-    </AlertDialog.Root>
+    <AlertDialog open={open} onOpenChange={next => { if (!busy) onOpenChange(next) }}>
+      <AlertDialog.Popup width={480} initialFocus={cancel}>
+        <AlertDialog.Title>{title}</AlertDialog.Title>
+        <AlertDialog.Body className="flex flex-col gap-3 wrap-anywhere">
+          <AlertDialog.Description>{description}</AlertDialog.Description>
+          {children}
+        </AlertDialog.Body>
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <AlertDialog.Close disabled={busy} render={
+            <Button ref={cancel} type="button" appearance="secondary">{cancelLabel}</Button>
+          } />
+          <Button
+            type="button"
+            appearance={destructive ? 'destructive' : 'primary'}
+            disabled={busy || disabled}
+            onClick={onConfirm}
+          >
+            {busy ? 'Working…' : confirmLabel}
+          </Button>
+        </div>
+      </AlertDialog.Popup>
+    </AlertDialog>
   )
 }

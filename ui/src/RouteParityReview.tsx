@@ -4,7 +4,8 @@ import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
-import { Input } from './yads/components/Input/Input'
+import { Field } from './yads/components/Field'
+import { FileInput } from './yads/components/FileInput'
 import { Heading, Text } from './yads/components/Text'
 
 type MarkerStatus = 'not_checked' | 'not_verified' | 'verified'
@@ -92,7 +93,7 @@ export function RouteParityReview({ draft }: { draft: RehearsalDraft }) {
   const [problem, setProblem] = useState('')
   const [now, setNow] = useState(Date.now)
   const sequence = useRef(0)
-  const fileInput = useRef<HTMLInputElement>(null)
+  const [files, setFiles] = useState<File[]>([])
   useEffect(() => {
     if (!report) return
     const timer = window.setInterval(() => setNow(Date.now()), 15_000)
@@ -122,12 +123,13 @@ export function RouteParityReview({ draft }: { draft: RehearsalDraft }) {
     <Card padding={4} className="gap-3 sm:p-6">
       <Heading id="route-parity-review" level={3} size="lg">Review route parity</Heading>
       <Text color="subtle">Compare a local operator report with this saved draft. The file stays in this browser. It is not signed evidence or approval to move traffic.</Text>
-      <label htmlFor="route-parity-file">Route parity JSON report</label>
-      <Input ref={fileInput} type="file" id="route-parity-file" accept=".json,application/json" className="w-full min-w-0 overflow-hidden"
-        onChange={event => { void select(event.currentTarget.files?.[0]) }} />
+      <Field className="min-w-0" label="Route parity JSON report">
+        <FileInput value={files} id="route-parity-file" accept=".json,application/json" className="min-w-0"
+          onValueChange={selection => { setFiles(selection); void select(selection[0]) }} />
+      </Field>
       {report && <div><Button type="button" appearance="secondary" onClick={() => {
         void select()
-        if (fileInput.current) fileInput.current.value = ''
+        setFiles([])
       }}>Clear report</Button></div>}
       {problem && <Banner type="warning" title={problem} />}
       {report && fit && <div role="status" aria-label="Route parity report review" className="flex min-w-0 flex-col gap-2">

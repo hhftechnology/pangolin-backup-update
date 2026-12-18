@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react'
 import { readNotificationStatus, triggerNotificationTest } from './api'
+import { TaskLinks } from './TaskLinks'
 import { ConfirmDialog } from './ConfirmDialog'
-import { NotificationSetupReview } from './NotificationSetupReview'
+import { saveManaged, useManaged } from './managed'
+import { NotificationSetupReview, useReceiverSetup } from './NotificationSetupReview'
 import { formatDateTime } from './format'
 import { useResource } from './useResource'
 import { Badge } from './yads/components/Badge'
@@ -26,22 +28,100 @@ const attemptLabels = {
 } as const
 
 export function NotificationSettings() {
-  const { data, loading, error } = useResource(readNotificationStatus)
+  const status = useResource(readNotificationStatus)
+  const { data, loading, error } = status
+  const setup = useReceiverSetup()
+  const managed = useManaged()
+  const active = managed.data?.notifications
+  const draft = setup.data?.savedDraft
+  const [action, setAction] = useState<'activate' | 'disable'>()
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState(false)
+  const changing = useRef(false)
 
-  return <Card className="gap-3">
-    <Heading level={3} size="base">Notification setup</Heading>
+  async function applyReceiver() {
+    if (!managed.data || !action || changing.current) return
+    changing.current = true
+    setBusy(true)
+    setProblem(false)
+    try {
+      const draftRevision = action === 'activate' ? draft?.revision : 0
+      const result = await saveManaged('notifications', { revision: managed.data.revision, action, draftRevision })
+      if (result.notifications.enabled !== (action === 'activate') || result.notifications.activeRevision !== draftRevision) {
+        setProblem(true)
+      }
+      if (setup.data?.mode === 'environment') setup.refresh()
+    } catch {
+      setProblem(true)
+      setup.refresh()
+    } finally {
+      changing.current = false
+      setBusy(false)
+      setAction(undefined)
+      managed.refresh()
+      status.refresh()
+    }
+  }
+
+  return <div className="flex flex-col gap-4">
+    <Heading level={2} size="xl">Notification setup</Heading>
+    <TaskLinks label="Notification steps" tasks={[
+      { label: 'Receiver', target: 'receiver-step' },
+      { label: 'Activation', target: 'activation-step' },
+      { label: 'Test & history', target: 'test-step' },
+    ]} />
+    <Card padding={4} className="gap-3 sm:p-6">
+    <Heading id="receiver-step" tabIndex={-1} level={3} size="lg">1. Review the receiver</Heading>
     <div role="status">
       <Badge>{loading ? 'Checking enrollment…' :
         error || !data ? 'Enrollment status unavailable' : data.outcome === 'off' ? 'Not enrolled' : 'Receiver enrolled'}</Badge>
     </div>
-    <Text color="subtle">Activating or changing the active receiver still uses deployment configuration. Saved receiver details and signing keys are not shown.</Text>
-    <NotificationSetupReview />
-    <div><Link href="#activity">Open notification delivery in Activity</Link></div>
-  </Card>
+    <Text color="subtle">Saving a draft leaves the current delivery settings in place. Saved receiver details and signing keys are not shown.</Text>
+    <NotificationSetupReview setup={setup} activeRevision={active?.activeRevision} />
+    </Card>
+    <Card padding={4} className="gap-3 sm:p-6">
+      <Heading id="activation-step" tabIndex={-1} level={3} size="lg">2. Activate or change delivery</Heading>
+      {managed.loading ? <Text role="status">Checking delivery settings...</Text> :
+        managed.error || !active ? <div className="flex flex-wrap items-center gap-2">
+          <Text color="subtle">Delivery controls are unavailable.</Text>
+          <Button type="button" appearance="secondary" onClick={managed.refresh}>Retry delivery controls</Button>
+        </div> : <>
+          <Text>{active.enabled ? active.activeRevision > 0
+            ? `Delivery is enabled for revision ${active.activeRevision}.`
+            : 'Delivery uses the deployment receiver.' : 'Delivery is disabled.'}</Text>
+          <div className="flex flex-wrap gap-2">
+            {draft && draft.revision !== active.activeRevision && setup.data?.mode === 'off' && !setup.error && !setup.loading
+              ? <Button type="button" disabled={busy} onClick={() => setAction('activate')}>Activate revision {draft.revision}</Button>
+              : !draft && <Text color="subtle">Save a receiver draft above to enable a new destination.</Text>}
+            {active.enabled && <Button type="button" appearance="secondary" disabled={busy} onClick={() => setAction('disable')}>Disable delivery</Button>}
+          </div>
+        </>}
+      {problem && <Banner type="danger" title="Could not confirm the change">Check the refreshed receiver and delivery status before trying again.</Banner>}
+      <ConfirmDialog open={Boolean(action)} busy={busy} destructive={action === 'disable'}
+        title={action === 'activate' ? `Activate receiver revision ${draft?.revision}?` : 'Disable notification delivery?'}
+        description={action === 'activate'
+          ? 'New events will go to this receiver. Changing destinations clears queued notifications for the previous receiver. No test will be sent.'
+          : 'This stops delivery and clears queued notifications. The saved draft remains available. Delivery will stay off after restart.'}
+        confirmLabel={action === 'activate' ? 'Activate receiver' : 'Disable delivery'}
+        onOpenChange={open => { if (!open) setAction(undefined) }} onConfirm={() => { void applyReceiver() }} />
+    </Card>
+    <Heading id="test-step" tabIndex={-1} level={3} size="lg">3. Test and verify delivery</Heading>
+    <DeliveryPanel key={active?.enabled ? active.activeRevision : 'off'} status={status} labelEvent={event => event === 'notification_test' ? 'Test notification' : undefined} />
+    <Link href="#activity">Open notification delivery in Activity</Link>
+  </div>
 }
 
-export function NotificationDelivery({ labelEvent }: { labelEvent: (event: string) => string | undefined }) {
-  const { data: delivery, error, loading, refresh } = useResource(readNotificationStatus)
+type DeliveryProps = { labelEvent: (event: string) => string | undefined }
+
+export function NotificationDelivery(props: DeliveryProps) {
+  const status = useResource(readNotificationStatus)
+  return <DeliveryPanel {...props} status={status} />
+}
+
+function DeliveryPanel({ labelEvent, status }: DeliveryProps & {
+  status: ReturnType<typeof useResource<Awaited<ReturnType<typeof readNotificationStatus>>>>
+}) {
+  const { data: delivery, error, loading, refresh } = status
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [testing, setTesting] = useState(false)
   const running = useRef(false)
@@ -73,7 +153,7 @@ export function NotificationDelivery({ labelEvent }: { labelEvent: (event: strin
 
   const eventLabel = delivery?.event ? labelEvent(delivery.event) : undefined
 
-  return <Card className="gap-3">
+  return <Card padding={4} className="gap-3 sm:p-6">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <Heading level={3} id="notification-delivery" size="base">External notifications</Heading>
       <div className="flex flex-wrap items-center gap-2">
@@ -86,7 +166,11 @@ export function NotificationDelivery({ labelEvent }: { labelEvent: (event: strin
         )}
       </div>
     </div>
-    {testMessage && <Banner type={testMessage.type} title={testMessage.text} />}
+    {testMessage && <>
+      <Heading level={4} size="base">Latest test result</Heading>
+      <Banner type={testMessage.type} title={testMessage.text} />
+      <Heading level={4} size="base">Recorded event delivery</Heading>
+    </>}
     <div role="status" aria-labelledby="notification-delivery" className="flex flex-col items-start gap-2">
       {loading && <Text color="subtle">Checking delivery status…</Text>}
       {!loading && error && <Text>Could not read notification delivery status.</Text>}

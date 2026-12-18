@@ -33,7 +33,7 @@ try {
   assert.ok(notice, 'automatic release check did not record a notice')
   const label = notice === 'release_update_available' ? 'Pangolin update available' : 'Automatic Pangolin release check unavailable'
   await page.goto(new URL('/#activity', origin).href)
-  await page.waitForFunction(expected => document.body.innerText.includes(expected) && document.body.innerText.includes('View Overview'), {}, label)
+  await page.waitForFunction(expected => document.body.innerText.includes(expected) && document.body.innerText.includes('View Updates'), {}, label)
   assert.equal(await page.$eval('html', element => element.scrollWidth <= element.clientWidth), true)
   if (process.env.PABU_RELEASE_NOTICE_CAPTURE) await page.screenshot({ path: process.env.PABU_RELEASE_NOTICE_CAPTURE, type: 'webp', quality: 90 })
   console.log('PASS: authenticated Activity displayed exactly one redacted automatic release notice:', notice)

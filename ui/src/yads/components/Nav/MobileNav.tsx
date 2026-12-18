@@ -177,7 +177,7 @@ export function MobileNav({
   // default is the other way round from the rail's, because out here the bar is
   // `fixed` over a page that scrolls under it. Flush and painted in the page's
   // own canvas, nothing would say where it ends.
-  const floating = floatingProp ?? (shell ? shell.mode === 'floating' && shell.frame : true)
+  const floating = floatingProp ?? (shell ? shell.page === 'floating' && shell.frame : true)
   const docked = shell ? !shell.frame : false
   const [uncontrolled, setUncontrolled] = useState(defaultOpen)
   const open = openProp ?? uncontrolled

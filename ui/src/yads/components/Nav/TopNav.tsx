@@ -77,7 +77,7 @@ export function TopNav({
 }: TopNavProps) {
   const shell = useContext(AppShellContext)
   // Same as SideNav: the shell states what the bar sits in, the bar reads it.
-  const floating = floatingProp ?? (shell ? shell.mode === 'floating' && shell.frame : false)
+  const floating = floatingProp ?? (shell ? shell.page === 'floating' && shell.frame : false)
   // Square corners against the window edge. Only the shell can say it.
   const docked = shell ? !shell.frame : false
   const ctx = useMemo<NavContextValue>(

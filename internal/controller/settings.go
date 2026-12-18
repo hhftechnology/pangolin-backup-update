@@ -40,10 +40,11 @@ type SettingsStore interface {
 }
 
 type activityPageStore interface {
-	HistoryPage(context.Context, string, int64, int) ([]state.Entry, int64, error)
+	HistoryPage(context.Context, int64, string, int) ([]state.Entry, bool, error)
 }
 
 type settingsEndpoints struct {
+	managed             *Managed
 	defaults            Overview
 	origin              string
 	canonicalOrigin     string
@@ -83,6 +84,7 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 	}
 	if len(options) == 1 {
 		opt := options[0]
+		settings.managed = opt.managed
 		settings.automatic = opt.AutomaticUpdate
 		settings.notificationStatus = opt.NotificationStatus
 		settings.notificationTest = opt.NotificationTest
@@ -173,7 +175,7 @@ func (e *settingsEndpoints) activity(w http.ResponseWriter, r *http.Request) {
 	}
 	if action != "" || beforeID > 0 || limitRaw != "" {
 		if pager, ok := e.db.(activityPageStore); ok {
-			entries, nextBefore, err := pager.HistoryPage(r.Context(), action, beforeID, limit)
+			entries, hasMore, err := pager.HistoryPage(r.Context(), beforeID, action, limit)
 			if err != nil {
 				problem(w, http.StatusServiceUnavailable, "Could not load activity")
 				return
@@ -181,9 +183,13 @@ func (e *settingsEndpoints) activity(w http.ResponseWriter, r *http.Request) {
 			if entries == nil {
 				entries = []state.Entry{}
 			}
+			var nextBefore int64
+			if hasMore && len(entries) > 0 {
+				nextBefore = entries[len(entries)-1].ID
+			}
 			respondJSON(w, http.StatusOK, struct {
 				Entries    []state.Entry `json:"entries"`
-				NextBefore int64         `json:"nextBefore,omitempty"`
+				NextBefore int64         `json:"nextBefore,omitzero"`
 			}{Entries: entries, NextBefore: nextBefore})
 			return
 		}

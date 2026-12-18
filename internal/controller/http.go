@@ -192,6 +192,10 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 	expected := sha256.Sum256([]byte(token))
 	limiter := newAuthFailureLimiter()
 	mux := http.NewServeMux()
+	if settings.managed != nil {
+		mux.HandleFunc("GET /api/v1/managed", settings.managed.status)
+		mux.HandleFunc("POST /api/v1/managed/{module}", settings.changeWorker)
+	}
 	mux.HandleFunc("GET /api/v1/session", func(w http.ResponseWriter, r *http.Request) {
 		respondJSON(w, http.StatusOK, struct {
 			Authenticated bool   `json:"authenticated"`

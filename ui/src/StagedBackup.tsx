@@ -10,6 +10,7 @@ import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
+import { Skeleton } from './yads/components/Skeleton'
 import { Heading, Text } from './yads/components/Text'
 import {
   acknowledgeStageAttempt, allocateManualStage, archivePreflightReasons, checkStoredCopy,
@@ -19,7 +20,7 @@ import {
 
 function ArchiveDigest({ digest }: { digest: string }) {
   return <div className="min-w-0">
-    <Text color="subtle">Encrypted file SHA-256. Pass this as --expected-sha256 to archive prepare-rescue for a Pangolin bundle, or to archive verify to check only.</Text>
+    <Text color="subtle">Pass this encrypted file fingerprint to <code>archive verify</code> or, for a Pangolin bundle, <code>archive prepare-rescue</code> using <code>--expected-sha256</code>.</Text>
     <div className="flex flex-wrap items-center gap-2 pt-1">
       <code className="block wrap-anywhere">{digest}</code>
       <CopyButton value={digest} label="Copy SHA-256" ariaLabel="Copy encrypted SHA-256" />
@@ -58,13 +59,19 @@ function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checkin
 }) {
   return <section aria-labelledby="backup-history">
     <Card padding={4} className="gap-3 sm:p-6">
-      <Heading id="backup-history" level={3} size="lg">Backup history</Heading>
-      <Text color="subtle">Recent attempts plus any protected or quarantined archives on this controller. Sealed does not mean restore-tested. Protection marks a backup to keep; no files are deleted here.</Text>
+      <Heading id="backup-history" tabIndex={-1} className="scroll-mt-4" level={3} size="lg">Backup history</Heading>
+      <Text color="subtle">Recent attempts and protected or quarantined archives. Sealing does not verify a restore. Protect a backup to keep it.</Text>
       {retentionKeep !== undefined && <Text><strong>Retention preview:</strong> Keep the newest {retentionKeep} sealed backups in this enrollment. Older entries are held unless recovery can be proven. Nothing is deleted.</Text>}
       {!entries.length ? <Text>No archive attempts recorded.</Text> : <ul className="flex flex-col gap-3">
-        {entries.map(entry => <li key={entry.stageId} className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <Text weight="semibold" className="wrap-anywhere">{entry.stageId}.age</Text>
+        {entries.map(entry => <li key={entry.stageId} className="flex min-w-0 flex-col gap-3 border-t border-surface-border pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Text weight="semibold" className="font-mono wrap-anywhere">{entry.stageId}.age</Text>
+            <Badge color={entry.status === 'sealed' ? 'neutral' : 'amber'}>{entry.status === 'sealed' ? 'Sealed at creation' : entry.status === 'reserved' ? 'In progress or interrupted' : 'Not confirmed'}</Badge>
+            {entry.protected && <Badge color="blue">Protected</Badge>}
+            {entry.quarantined && <Badge color="amber">In quarantine</Badge>}
+            {entry.substatus === 'retired' && <Badge>Retired</Badge>}
+          </div>
+          <div className="flex min-w-0 flex-col gap-2">
             <Text color="subtle">Started <time dateTime={entry.startedAt}>{formatDateTime(entry.startedAt)}</time></Text>
             {entry.retention && !entry.quarantined && <Text color="subtle">{entry.recoveryVerifiedAt && entry.retention === 'needs-recovery-proof' ?
               'Kept: automatic cleanup is off' : retentionLabels[entry.retention]}</Text>}
@@ -84,10 +91,6 @@ function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checkin
             </details>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge>{entry.status === 'sealed' ? 'Sealed at creation' : entry.status === 'reserved' ? 'In progress or interrupted' : 'Not confirmed'}</Badge>
-            {entry.protected && <Badge>Protected</Badge>}
-            {entry.quarantined && <Badge>In quarantine</Badge>}
-            {entry.substatus === 'retired' && <Badge>Retired</Badge>}
             {allowQuarantine && entry.quarantined && entry.ciphertextSHA256 && <ArchiveQuarantineAction id={entry.stageId}
               digest={entry.ciphertextSHA256} disabled={disabled} onChange={onEvidence} />}
             {allowQuarantine && entry.quarantined && entry.ciphertextSHA256 && <QuarantineCloseout id={entry.stageId} digest={entry.ciphertextSHA256} disabled={disabled} allowDelete={allowDelete} onDeleted={onEvidence} />}
@@ -143,9 +146,10 @@ const archiveCopy = {
   },
 } as const
 
-export function StagedBackup() {
+export function StagedBackup({ readOnly = false }: { readOnly?: boolean }) {
   const [value, setValue] = useState<StageArchive>()
   const [generation, setGeneration] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
   const [problem, setProblem] = useState('')
   const [review, setReview] = useState(false)
   const [preflight, setPreflight] = useState<ArchivePreflight | 'failed'>()
@@ -162,13 +166,23 @@ export function StagedBackup() {
   useEffect(() => {
     const controller = new AbortController()
     fetchStageArchive('GET', controller.signal).then(
-      next => { if (!controller.signal.aborted) setValue(next) },
-      () => { if (!controller.signal.aborted) setProblem('Could not read the staged archive status.') },
+      next => {
+        if (controller.signal.aborted) return
+        setValue(next)
+        setRefreshing(false)
+      },
+      () => {
+        if (controller.signal.aborted) return
+        setProblem('Could not read the staged archive status.')
+        setRefreshing(false)
+      },
     )
     return () => controller.abort()
   }, [generation])
 
   const attempt = value?.attempt
+  const inProgress = busy || allocating || protecting || Boolean(checking) || refreshing
+  const writeDisabled = readOnly || inProgress || Boolean(problem)
   const isReserved = attempt?.status === 'reserved'
   useEffect(() => {
     if (!isReserved) return
@@ -191,7 +205,7 @@ export function StagedBackup() {
   }
 
   async function openReview() {
-    if (value?.enabled !== true || value.attempt) return
+    if (value?.enabled !== true || value.attempt || refreshing || problem) return
     reviewRequest.current?.abort()
     const controller = new AbortController()
     reviewRequest.current = controller
@@ -208,16 +222,16 @@ export function StagedBackup() {
   }
 
   function refresh() {
-    if (protecting || checking || busy || allocating) return
-    setProblem('')
+    if (inProgress) return
     closeReview()
     setChecked(undefined)
-    setValue(undefined)
+    setRefreshing(true)
+    setProblem('')
     setGeneration(previous => previous + 1)
   }
 
   async function create() {
-    if (busy || protecting || checking || allocating || !review || preflight === 'failed' || preflight?.state !== 'reviewed' ||
+    if (writeDisabled || !review || preflight === 'failed' || preflight?.state !== 'reviewed' ||
       value?.enabled !== true || value.attempt) return
     setBusy(true)
     try {
@@ -233,7 +247,7 @@ export function StagedBackup() {
   }
 
   async function prepareNextManual() {
-    if (busy || allocating || protecting || checking || problem) return
+    if (writeDisabled) return
     setAllocating(true)
     try {
       setValue(await allocateManualStage())
@@ -246,7 +260,7 @@ export function StagedBackup() {
   }
 
   async function acknowledgeCurrent() {
-    if (busy || allocating || protecting || checking || problem || value?.enabled !== true) return
+    if (writeDisabled || value?.enabled !== true) return
     setAllocating(true)
     try {
       setValue(await acknowledgeStageAttempt(value.stageId))
@@ -258,7 +272,7 @@ export function StagedBackup() {
   }
 
   async function toggleProtection(entry: ArchiveHistoryEntry) {
-    if (busy || protecting || checking || problem || !entry.ciphertextSHA256 || entry.status !== 'sealed') return
+    if (writeDisabled || !entry.ciphertextSHA256 || entry.status !== 'sealed') return
     setProtecting(true)
     try {
       setValue(await setArchiveProtection(entry, !entry.protected))
@@ -270,7 +284,7 @@ export function StagedBackup() {
   }
 
   async function checkCopy(entry: ArchiveHistoryEntry) {
-    if (busy || protecting || checking || problem || !value?.enabled) return
+    if (writeDisabled || !value?.enabled) return
     setChecking(entry.stageId)
     setChecked(undefined)
     try {
@@ -283,16 +297,23 @@ export function StagedBackup() {
   }
 
   const copy = archiveCopy[value?.enabled ? value.source : 'staged']
-  return <div className="flex max-w-240 flex-col gap-4">
-    <Card padding={4} className="gap-2 sm:p-6">
-      <Heading level={2} size="xl">{copy.heading}</Heading>
-      <Text color="subtle">{copy.summary}</Text>
-    </Card>
-    <Card padding={4} className="gap-4 sm:p-6">
+  return <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-1">
+      <Heading id="manual-capture" tabIndex={-1} className="scroll-mt-4" level={2} size="xl">{value?.enabled ? copy.heading : 'Manual backups'}</Heading>
+      {value?.enabled && <Text color="subtle">{copy.summary}</Text>}
+    </div>
+    <Card padding={4} className="gap-3 sm:p-6">
+      {refreshing && value && <Text role="status" color="subtle">Refreshing backup status. Showing the previous results.</Text>}
       {problem ? <>
-        <Banner type="danger" title={problem} />
-        <div><Button type="button" onClick={refresh} disabled={protecting || Boolean(checking) || busy || allocating}>Refresh status</Button></div>
-      </> : !value ? <Text role="status">Loading backup status…</Text> : !value.enabled ? <>
+        <Banner type="danger" title={problem}>
+          {value ? 'Showing the last known backup history. Refresh before taking further action.' : 'Refresh to check whether manual backups are available.'}
+        </Banner>
+        <div><Button type="button" onClick={refresh} disabled={inProgress}>Refresh status</Button></div>
+      </> : !value ? <div role="status" className="flex flex-col gap-2">
+        <span className="sr-only">Loading backup status…</span>
+        <Skeleton className="h-5 w-40" />
+        <Skeleton className="h-10 w-full" />
+      </div> : !value.enabled ? <>
         <Heading level={3} size="lg">No stage configured</Heading>
         <Text color="subtle">An administrator must configure a private stage, vault, and public age recipient on this controller.</Text>
       </> : attempt ? <>
@@ -308,14 +329,14 @@ export function StagedBackup() {
             <Text color="subtle" role="status">Capture in progress (started {formatElapsedSince(attempt.startedAt, nowMs)}). Automatically checking every 3 seconds.</Text> :
             <Banner type="warning" title="Do not retry this stage automatically">The operation may still be running, or the result may not have been recorded. Check the private vault before preparing another manual backup.</Banner>}
         <div className="flex flex-wrap gap-2">
-          <Button type="button" appearance="secondary" onClick={refresh} disabled={protecting || Boolean(checking) || busy || allocating}>Refresh status</Button>
+          <Button type="button" appearance="secondary" onClick={refresh} disabled={inProgress}>Refresh status</Button>
           {attempt.status === 'unconfirmed' && !attempt.reviewedAt && (
-            <Button type="button" appearance="secondary" onClick={() => { void acknowledgeCurrent() }} disabled={busy || allocating}>
+            <Button type="button" appearance="secondary" onClick={() => { void acknowledgeCurrent() }} disabled={writeDisabled}>
               {allocating ? 'Recording review…' : 'Mark reviewed'}
             </Button>
           )}
           {value.canAllocateNext && (
-            <Button type="button" onClick={() => { void prepareNextManual() }} disabled={busy || allocating}>
+            <Button type="button" className="h-auto min-h-8 whitespace-normal" onClick={() => { void prepareNextManual() }} disabled={writeDisabled}>
               {allocating ? 'Preparing next slot…' : 'Prepare another manual backup'}
             </Button>
           )}
@@ -349,17 +370,17 @@ export function StagedBackup() {
         <div className="flex flex-wrap gap-2">
           {review ? <>
             {preflight && preflight !== 'failed' && preflight.state === 'reviewed' &&
-              <Button type="button" disabled={busy || protecting || Boolean(checking)} onClick={() => { void create() }}>{busy ? copy.pending : copy.createButton}</Button>}
+              <Button type="button" disabled={writeDisabled} onClick={() => { void create() }}>{busy ? copy.pending : copy.createButton}</Button>}
             {(preflight === 'failed' || (preflight && preflight.state === 'blocked')) &&
               <Button type="button" onClick={() => { void openReview() }}>Check again</Button>}
             <Button type="button" disabled={busy} appearance="secondary" onClick={() => { closeReview(); requestAnimationFrame(() => reviewHeading.current?.focus()) }}>Back</Button>
-          </> : <Button type="button" onClick={() => { void openReview() }}>{copy.reviewButton}</Button>}
+          </> : <Button type="button" disabled={refreshing} onClick={() => { void openReview() }}>{copy.reviewButton}</Button>}
         </div>
       </>}
     </Card>
     {value && <ArchiveHistory
       entries={value.history}
-      disabled={busy || allocating || protecting || Boolean(checking) || problem !== ''}
+      disabled={writeDisabled}
       onToggle={entry => { void toggleProtection(entry) }}
       checked={checked}
       checking={checking}
@@ -369,6 +390,6 @@ export function StagedBackup() {
       allowDelete={value.quarantineDeleteAvailable === true}
       onCheck={value.enabled ? entry => { void checkCopy(entry) } : undefined}
     />}
-    {value?.enabled && value.retentionReviewAvailable && <RetentionReview allowQuarantine={value.retentionQuarantineAvailable === true} onChange={setValue} disabled={busy || allocating || protecting || Boolean(checking) || problem !== ''} />}
+    {value?.enabled && value.retentionReviewAvailable && <RetentionReview allowQuarantine={value.retentionQuarantineAvailable === true} onChange={setValue} disabled={writeDisabled} />}
   </div>
 }

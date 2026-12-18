@@ -19,7 +19,7 @@ try {
   const page = await browser.newPage()
   await page.authenticate({ username: 'operator', password: token })
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
-  await page.goto(origin.href)
+  await page.goto(new URL('/#updates', origin).href)
   await page.waitForFunction(() => document.body.innerText.includes('Waiting for the first host observation'))
   const refresh = () => page.locator('button::-p-text(Refresh observed services)').click()
   const report = {

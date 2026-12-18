@@ -6,8 +6,10 @@ import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
+import { Checkbox } from './yads/components/Checkbox'
+import { Field } from './yads/components/Field/Field'
+import { Skeleton } from './yads/components/Skeleton'
 import { Heading, Text } from './yads/components/Text'
-import { focusRing } from './yads/lib/focus'
 
 type Attempt = { stageId: string; status: 'reserved' | 'unconfirmed' | 'sealed'; startedAt: string }
 type Pause = { revision: number; paused: boolean }
@@ -152,30 +154,28 @@ function EditSchedule({ current, onSaved, onStale }: {
   if (!open) return <div>
     <Button type="button" appearance="secondary" onClick={() => setOpen(true)}>Edit backup cadence</Button>
   </div>
-  return <form onSubmit={event => { void save(event) }} className="flex min-w-0 flex-col items-start gap-3">
-    <div className="flex flex-wrap items-start gap-3">
-      <div className="flex flex-col gap-1">
-        <label htmlFor="backup-cadence-time">Local backup time</label>
+  return <form onSubmit={event => { void save(event) }} className="flex min-w-0 flex-col gap-3">
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label="Local backup time" disabled={pending} className="min-w-0">
         <Input id="backup-cadence-time" type="text" placeholder="HH:MM" maxLength={5} pattern="([01][0-9]|2[0-3]):[0-5][0-9]"
           value={time} onChange={e => setTime(e.currentTarget.value)} required disabled={pending} />
-      </div>
-      <div className="flex min-w-0 flex-col gap-1">
-        <label htmlFor="backup-cadence-zone">Time zone</label>
+      </Field>
+      <Field label="Time zone" disabled={pending} className="min-w-0">
         <Input id="backup-cadence-zone" type="text" value={zone} onChange={e => setZone(e.currentTarget.value)}
           placeholder="Asia/Kolkata" maxLength={64} required disabled={pending} />
-      </div>
+      </Field>
     </div>
-    <fieldset disabled={pending} className="flex flex-wrap gap-x-3 gap-y-1">
-      <legend>Weekdays</legend>
-      {weekdays.map(day => <label key={day} className="inline-flex items-center gap-1">
-        <input type="checkbox" className={focusRing.join(' ')} checked={days.includes(day)} onChange={event => {
-          const checked = event.currentTarget.checked
-          setDays(previous => weekdays.filter(value => value === day ? checked : previous.includes(value)))
-        }} />
-        {day}
-      </label>)}
+    <fieldset disabled={pending} className="min-w-0">
+      <legend><Text render={<span />} weight="semibold">Weekdays</Text></legend>
+      <Text size="sm" color="subtle">Leave all days unchecked to run daily.</Text>
+      <div className="grid gap-x-3 gap-y-2 pt-2 min-[375px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
+        {weekdays.map(day => <Checkbox key={day} className="pointer-coarse:min-h-11" label={day}
+          checked={days.includes(day)} disabled={pending} onCheckedChange={checked => {
+            setDays(previous => weekdays.filter(value => value === day ? checked : previous.includes(value)))
+          }} />)}
+      </div>
     </fieldset>
-    <Text color="subtle">Leave all days unchecked to run daily. Saving only affects future slots and does not resume a paused schedule.</Text>
+    <Text color="subtle">Saving only affects future slots and does not resume a paused schedule.</Text>
     {message && <Text role="alert">{message}</Text>}
     <div className="flex flex-wrap gap-2">
       <Button type="submit" disabled={pending}>{pending ? 'Saving cadence…' : 'Save backup cadence'}</Button>
@@ -186,14 +186,15 @@ function EditSchedule({ current, onSaved, onStale }: {
   </form>
 }
 
-export function BackupSchedule() {
+export function BackupSchedule({ readOnly = false }: { readOnly?: boolean }) {
   const [result, setResult] = useState<Schedule | 'unavailable'>()
   const [request, setRequest] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState('')
   const [now, setNow] = useState(Date.now)
   function refresh() {
-    setResult(undefined)
+    setRefreshing(true)
     setRequest(value => value + 1)
   }
   async function setPaused(control: Pause) {
@@ -225,6 +226,8 @@ export function BackupSchedule() {
       if (!controller.signal.aborted) setResult(schedule)
     }).catch(() => {
       if (!controller.signal.aborted) setResult('unavailable')
+    }).finally(() => {
+      if (!controller.signal.aborted) setRefreshing(false)
     })
     return () => controller.abort()
   }, [request])
@@ -242,17 +245,19 @@ export function BackupSchedule() {
   }, [running])
 
   return <section aria-labelledby="backup-schedule-heading">
-    <Card padding={4} className="max-w-240 gap-3 sm:p-6">
+    <Card padding={4} className="gap-3 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Heading level={2} size="lg" id="backup-schedule-heading">Backup schedule</Heading>
-        <Button type="button" appearance="secondary" disabled={!result || saving} onClick={() => { setFailure(''); refresh() }}>Refresh schedule</Button>
+        <Heading level={2} size="lg" id="backup-schedule-heading" tabIndex={-1} className="scroll-mt-4">Backup schedule</Heading>
+        <Button type="button" appearance="secondary" disabled={!result || saving || refreshing} onClick={() => { setFailure(''); refresh() }}>
+          {refreshing ? 'Refreshing…' : 'Refresh schedule'}
+        </Button>
       </div>
       {failure && <Text role="alert">{failure}</Text>}
-      <div role="status" className="flex flex-col items-start gap-2">
-        {!result ? <Text>Loading backup schedule…</Text> :
+      <div role="status" aria-busy={refreshing} className="flex flex-col items-start gap-2 wrap-anywhere">
+        {!result ? <><span className="sr-only">Loading backup schedule…</span><Skeleton className="h-6 w-48 max-w-full" /></> :
           result === 'unavailable' ? <Text>Could not read the backup schedule.</Text> :
           !result.enabled ? <><Badge>Off</Badge><Text>An administrator can enable scheduled capture on an enrolled controller.</Text></> : <>
-            <Badge>{result.days.length ? `Weekly on ${result.days.join(', ')}` : 'Daily'} at {result.time} {result.timezone}</Badge>
+            <Text weight="semibold">{result.days.length ? `Weekly on ${result.days.join(', ')}` : 'Daily'} at {result.time} {result.timezone}</Text>
             {result.stale && (
               <Banner type="warning" title="Scheduled backups are stale">
                 {result.freshnessHours !== undefined
@@ -299,10 +304,10 @@ export function BackupSchedule() {
             </> : <Text color="subtle">Archives are not automatically moved or deleted.</Text>}
           </>}
       </div>
-      {result && result !== 'unavailable' && result.enabled && result.canEdit && result.pause &&
+      {!readOnly && !refreshing && result && result !== 'unavailable' && result.enabled && result.canEdit && result.pause &&
         <EditSchedule key={result.pause.revision} current={result} onSaved={next => { setFailure(''); setResult(next) }}
           onStale={() => { setFailure('The schedule changed in another session. Review the current setting before editing again.'); refresh() }} />}
-      {result && result !== 'unavailable' && result.enabled && result.canPause && result.pause &&
+      {!readOnly && !refreshing && result && result !== 'unavailable' && result.enabled && result.canPause && result.pause &&
         <div className="flex flex-col items-start gap-2">
           <Button type="button" appearance="secondary" disabled={saving} onClick={() => { if (result.pause) void setPaused(result.pause) }}>
             {saving ? 'Saving…' : result.pause.paused ? 'Resume scheduled backups' : 'Pause scheduled backups'}

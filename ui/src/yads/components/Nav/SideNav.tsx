@@ -178,7 +178,7 @@ export function SideNav({
   // The shell knows what the rail is sitting in and the rail does not, so the
   // default is the ancestor's to state — once, on the shell, rather than again
   // here. An explicit prop still wins.
-  const floating = floatingProp ?? (shell ? shell.mode === 'floating' && shell.frame : false)
+  const floating = floatingProp ?? (shell ? shell.page === 'floating' && shell.frame : false)
   // Square corners against the window edge. Only the shell can say it.
   const docked = shell ? !shell.frame : false
   const [uncontrolled, setUncontrolled] = useState(defaultCollapsed)

@@ -3,7 +3,8 @@ import { isRecord, isValidSha256, requestJson } from './api'
 import { CopyButton } from './CopyButton'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
-import { Input } from './yads/components/Input/Input'
+import { Field } from './yads/components/Field'
+import { FileInput } from './yads/components/FileInput'
 import { Text } from './yads/components/Text'
 import { crowdSecRecoveryProfile, fetchStageArchive, transportRecoveryProfile, type RecoveryProfile, type ArchiveHistoryEntry, type StageArchive } from './stage-archive-api'
 
@@ -151,9 +152,10 @@ export function RecoveryEvidence({ entry, disabled, onVerified, stage }: {
     </div>
     {issued && <Text color="subtle">Expires at <time dateTime={new Date(issued.expiresAt * 1000).toISOString()}>{new Date(issued.expiresAt * 1000).toLocaleTimeString()}</time>.</Text>}
     <form onSubmit={event => { void submit(event) }} className="flex min-w-0 flex-col items-start gap-2">
-      <label htmlFor={inputId}>Signed rehearsal report</label>
-      <Input id={inputId} type="file" accept=".json,application/json" disabled={disabled || busy}
-        onChange={event => setFile(event.currentTarget.files?.[0])} />
+      <Field className="min-w-0" label="Signed rehearsal report">
+        <FileInput id={inputId} accept=".json,application/json" disabled={disabled || busy} value={file ? [file] : []}
+          onValueChange={selection => setFile(selection[0])} />
+      </Field>
       <Button type="submit" appearance="secondary" disabled={disabled || busy || !file}>{stage ? 'Record this job’s rehearsal receipt' : 'Record rehearsal receipt'}</Button>
     </form>
     {problem && <Banner type="danger" title={problem} />}

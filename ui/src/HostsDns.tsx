@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { Download, Plus, RefreshCw } from 'lucide-react'
 import { CopyButton } from './CopyButton'
+import { ConfirmDialog } from './ConfirmDialog'
 import { formatDateTime } from './format'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
@@ -8,7 +9,10 @@ import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
 import { Field } from './yads/components/Field/Field'
 import { Input } from './yads/components/Input/Input'
+import { SegmentedControl } from './yads/components/SegmentedControl'
+import { Select } from './yads/components/Select'
 import { Skeleton } from './yads/components/Skeleton'
+import { Link } from './yads/components/Link'
 import { Heading, Text } from './yads/components/Text'
 import {
   InventoryError, exactDomain, exportInventoryJson, literalAddress, observationRecent, observeDNS, observeHost, observeProvider, readInventory, removeInventory, storeDomain, storeHost,
@@ -31,15 +35,19 @@ function Choices<T extends string>({ label, options, value, onChange, disabled }
   label: string; options: { value: T; label: string }[]; value: T;
   onChange: (value: T) => void; disabled: boolean;
 }) {
-  return <fieldset className="flex min-w-0 flex-col gap-2">
-    <legend><Text render={<span />} weight="semibold">{label}</Text></legend>
-    <div className="flex flex-wrap gap-2 pt-1">
-      {options.map(option => <Button
-        key={option.value} type="button" appearance={option.value === value ? 'primary' : 'secondary'}
-        aria-pressed={option.value === value} disabled={disabled} onClick={() => onChange(option.value)}
-      >{option.label}</Button>)}
-    </div>
-  </fieldset>
+  return <Field label={label} nativeLabel={false}>
+    <SegmentedControl
+      aria-label={label} value={value} disabled={disabled} className="max-w-full self-start"
+      onValueChange={next => {
+        const selected = options.find(option => option.value === next)
+        if (selected) onChange(selected.value)
+      }}
+    >
+      {options.map(option => <SegmentedControl.Item
+        key={option.value} aria-label={option.label} value={option.value} className="max-sm:px-1.5 max-sm:text-sm"
+      >{option.label}</SegmentedControl.Item>)}
+    </SegmentedControl>
+  </Field>
 }
 
 function Summary({ rows }: { rows: readonly (readonly [string, string])[] }) {
@@ -58,8 +66,8 @@ function Wizard({ heading, done, busy, saveLabel, note, onBack, onCancel, onSubm
   const ref = useRef<HTMLHeadingElement>(null)
   const id = useId()
   useEffect(() => { ref.current?.focus() }, [done])
-  return <Card padding={4}>
-    <form className="flex flex-col gap-4" onSubmit={onSubmit} aria-labelledby={id} noValidate>
+  return <Card padding={4} className="gap-3 sm:p-6">
+    <form className="flex max-w-200 flex-col gap-4" onSubmit={onSubmit} aria-labelledby={id} noValidate>
       <div>
         <Heading level={2} size="lg" ref={ref} tabIndex={-1} id={id}>{heading}</Heading>
         <Text color="subtle">Step {done ? '2' : '1'} of 2 · {done ? 'Review and save' : 'Enter details'}</Text>
@@ -148,7 +156,7 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
       ['Host label', review.name], ['Role', roleLabel(review.role)], ['IP address', review.ip], ['SSH port', String(review.sshPort)],
       ['SSH username', review.sshUser], ['Verified host fingerprint', review.hostKeyFingerprint], ['Mounted credential', review.credentialRef || 'Not enrolled'],
     ]}/> : <>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2 sm:items-end">
         <Field label="Host label" error={fieldErrors.name}><Input ref={nameRef} value={name} maxLength={64} disabled={busy} onChange={event => { setName(event.target.value); setFieldErrors(prev => ({ ...prev, name: '' })) }} /></Field>
         <Field label="IP address" description="Literal IPv4 or IPv6. Don’t include a port or brackets." error={fieldErrors.ip}><Input ref={ipRef} value={ip} maxLength={45} autoComplete="off" spellCheck={false} disabled={busy} onChange={event => { setIP(event.target.value); setFieldErrors(prev => ({ ...prev, ip: '' })) }} /></Field>
         <Field label="SSH port" error={fieldErrors.port}><Input ref={portRef} value={port} inputMode="numeric" maxLength={5} disabled={busy} onChange={event => { setPort(event.target.value); setFieldErrors(prev => ({ ...prev, port: '' })) }} /></Field>
@@ -158,9 +166,17 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
       <Field label="Verified SHA256 host fingerprint" description="Verify this on the VPS console or another trusted channel before saving." error={fieldErrors.fingerprint}>
         <Input ref={fingerprintRef} value={fingerprint} maxLength={50} autoComplete="off" spellCheck={false} placeholder="SHA256:…" disabled={busy} onChange={event => { setFingerprint(event.target.value); setFieldErrors(prev => ({ ...prev, fingerprint: '' })) }} />
       </Field>
-      <Choices label="Mounted SSH credential" options={[{ value: '', label: 'Not enrolled' }, ...refs.map(ref => ({ value: ref, label: ref }))]} value={credentialRef} disabled={busy} onChange={value => { setCredentialRef(value); setFieldErrors(prev => ({ ...prev, credentialRef: '' })) }} />
-      {fieldErrors.credentialRef && <Text role="alert" size="sm" color="subtle">{fieldErrors.credentialRef}</Text>}
-      <Text size="sm" color="subtle">Only configured references are shown. A reference is bound to the VPS address, SSH user and verified fingerprint. Never paste a private key here.</Text>
+      <Field label="Mounted SSH credential" nativeLabel={false} error={fieldErrors.credentialRef}
+        description="A reference is bound to the VPS address, SSH user and verified fingerprint. Never paste a private key here.">
+        <Select placeholder="Not enrolled" value={credentialRef} disabled={busy} onValueChange={value => {
+          if (typeof value !== 'string') return
+          setCredentialRef(value)
+          setFieldErrors(prev => ({ ...prev, credentialRef: '' }))
+        }}>
+          <Select.Item value="">Not enrolled</Select.Item>
+          {refs.map(ref => <Select.Item className="wrap-anywhere" key={ref} value={ref}>{ref}</Select.Item>)}
+        </Select>
+      </Field>
       {!refs.length && <Banner type="warning" title="No mounted SSH credentials configured">You can save this profile as not enrolled. Configure a mounted credential before running preflight.</Banner>}
     </>}
   </Wizard>
@@ -238,30 +254,20 @@ function DomainWizard({ initial, hosts, busy, onSave, onCancel }: {
         <Input ref={ipRef} value={expectedIp} maxLength={45} autoComplete="off" spellCheck={false} disabled={busy} onChange={event => { setExpectedIP(event.target.value); setFieldErrors(prev => ({ ...prev, expectedIp: '' })) }} />
       </Field>
       {provider === 'cloudflare' && <Field label="Cloudflare zone ID" description="Use the zone identifier from Cloudflare. Do not enter an API token." error={fieldErrors.zoneId}><Input ref={zoneRef} value={zone} maxLength={32} autoComplete="off" spellCheck={false} disabled={busy} onChange={event => { setZone(event.target.value); setFieldErrors(prev => ({ ...prev, zoneId: '' })) }} /></Field>}
-      <Choices label="Linked VPS host" options={hosts.map(host => ({ value: String(host.id), label: host.name }))} value={hostId} disabled={busy} onChange={value => { setHostID(value); setFieldErrors(prev => ({ ...prev, hostId: '' })) }} />
-      {fieldErrors.hostId && <Text role="alert" size="sm" color="subtle">{fieldErrors.hostId}</Text>}
+      <Field label="Linked VPS host" nativeLabel={false} error={fieldErrors.hostId}>
+        <Select placeholder="Select a VPS host" value={hostId || null} disabled={busy} onValueChange={value => {
+          if (typeof value !== 'string') return
+          setHostID(value)
+          setFieldErrors(prev => ({ ...prev, hostId: '' }))
+        }}>
+          {hosts.map(host => <Select.Item className="wrap-anywhere" key={host.id} value={String(host.id)}>{host.name}</Select.Item>)}
+        </Select>
+      </Field>
     </>}
   </Wizard>
 }
 
-function Removal({ entry, busy, onCancel, onConfirm }: {
-  entry: Extract<Editor, {kind: 'remove'}>; busy: boolean; onCancel: () => void; onConfirm: () => void;
-}) {
-  const heading = useRef<HTMLHeadingElement>(null)
-  useEffect(() => { heading.current?.focus() }, [])
-  return <Card padding={4}>
-    <Heading ref={heading} tabIndex={-1} level={2} size="lg">Remove {entry.label}?</Heading>
-    <Text color="subtle">This removes the saved controller profile only. It won’t change the VPS or any DNS records.</Text>
-    <div className="flex flex-wrap gap-2">
-      <Button type="button" appearance="secondary" disabled={busy} onClick={onCancel}>Cancel</Button>
-      <Button type="button" appearance="destructive" disabled={busy} onClick={onConfirm}>
-        {busy ? 'Removing…' : 'Confirm removal'}
-      </Button>
-    </div>
-  </Card>
-}
-
-export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
+export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'domains'; readOnly?: boolean }) {
   const [data, setData] = useState<Inventory>()
   const [generation, setGeneration] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -355,7 +361,7 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
     })
   }
   async function mutate(change: () => Promise<void>, success: string) {
-    if (inFlight.current || loading || loadError) return
+    if (inFlight.current || loading || loadError || readOnly) return
     inFlight.current = true
     setBusy(true)
     setNotice(undefined)
@@ -379,7 +385,7 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
   }
 
   async function check(resource: 'hosts' | 'domains' | 'provider', id: number) {
-    if (inFlight.current || loading || loadError || editor) return
+    if (inFlight.current || loading || loadError || editor || readOnly) return
     inFlight.current = true
     setChecking({ resource, id })
     setNotice(undefined)
@@ -411,12 +417,12 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
     }
   }
 
-  const locked = Boolean(editor || checking) || busy || loading || Boolean(loadError)
-  return <section className="flex max-w-240 flex-col gap-4" aria-labelledby="inventory-heading">
+  const locked = Boolean(editor || checking) || busy || loading || Boolean(loadError) || readOnly
+  return <section className="flex flex-col gap-4" aria-labelledby="inventory-heading">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <Heading level={2} size="lg" id="inventory-heading" ref={heading} tabIndex={-1}>Host and DNS profiles</Heading>
-        <Text color="subtle">Register source and destination VPSs and the exact hostnames they serve. Saving profiles never connects to hosts or changes DNS.</Text>
+      <div className="flex min-w-0 flex-1 basis-80 flex-col gap-1">
+        <Heading level={2} size="xl" id="inventory-heading" ref={heading} tabIndex={-1}>Host and DNS profiles</Heading>
+        <Text color="subtle">Link each hostname to a VPS. Saving a profile never connects to a host or changes DNS.</Text>
       </div>
       <div className="flex flex-wrap gap-2">
         <Button type="button" startIcon={Download} appearance="secondary" disabled={!data || exporting || busy} onClick={() => { void handleExport() }}>
@@ -427,30 +433,48 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
         </Button>
       </div>
     </div>
+    <div className="flex flex-wrap gap-x-4 gap-y-2">
+      <Link href="#hosts/vps">Manage hosts</Link>
+      <Link href="#hosts/domains">Map DNS records</Link>
+      <Link href="#rehearsal">Continue to VPS migration</Link>
+    </div>
+    <details>
+      <summary className="cursor-pointer font-semibold">Connect credentials and run checks</summary>
+      <Text color="subtle">An administrator mounts private credentials on the controller and configures PABU_SSH_ENROLLMENTS for the exact address, SSH user and verified fingerprint. Edit the host, select the mounted credential and save. Run SSH preflight separately.</Text>
+      <Text color="subtle">For provider checks, configure a read-only reference in PABU_DNS_READ_ENROLLMENTS. Save the mapped record, then check public DNS and the provider separately. Never paste API keys here.</Text>
+    </details>
     <span className="sr-only" role="status">{loading ? 'Loading host and DNS profiles' : ''}</span>
     {loadError && <Banner type="danger" title={loadError}>{data ? 'Showing the last retrieved profiles. Refresh before making changes.' : 'Check the controller connection and retry.'}</Banner>}
-    {notice && <Banner type={notice.type} title={notice.text} onDismiss={() => setNotice(undefined)} />}
+    {notice && editor?.kind !== 'remove' && <Banner type={notice.type} title={notice.text} onDismiss={() => setNotice(undefined)} />}
     {loading && !data && <Card aria-hidden="true"><Skeleton className="h-5 w-40" /><Skeleton className="h-12 w-full" /></Card>}
     {data && <>
       {editor?.kind === 'host' && <HostWizard initial={editor.record} refs={data.credentialRefs} busy={busy} onCancel={close}
         onSave={values => void mutate(() => storeHost(values, editor.record?.id), 'VPS host saved. SSH was not checked.')} />}
       {editor?.kind === 'domain' && <DomainWizard initial={editor.record} hosts={data.hosts} busy={busy} onCancel={close}
         onSave={values => void mutate(() => storeDomain(values, editor.record?.id), 'Domain profile saved. DNS was not checked or changed.')} />}
-      {editor?.kind === 'remove' && <Removal entry={editor} busy={busy} onCancel={close}
-        onConfirm={() => void mutate(() => removeInventory(editor.resource, editor.id, editor.revision), 'Profile removed.')} />}
+      {editor?.kind === 'remove' && <ConfirmDialog open destructive busy={busy} disabled={readOnly}
+        title={`Remove ${editor.label}?`} confirmLabel="Confirm removal"
+        description="This removes the saved controller profile only. It won’t change the VPS or any DNS records."
+        onOpenChange={open => { if (!open) close() }}
+        onConfirm={() => void mutate(() => removeInventory(editor.resource, editor.id, editor.revision), 'Profile removed.')}>
+        {notice && <Banner type={notice.type} title={notice.text} />}
+      </ConfirmDialog>}
       <section className="flex flex-col gap-3" aria-labelledby="registered-vps">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Heading level={3} size="base" id="registered-vps" tabIndex={-1}>VPS hosts</Heading>
-          <Button type="button" startIcon={Plus} appearance="secondary" disabled={locked} onClick={event => open(event, { kind: 'host' })}>Add VPS</Button>
+          <Heading level={3} size="lg" id="registered-vps" tabIndex={-1}>VPS hosts</Heading>
+          <Button type="button" startIcon={Plus} appearance={!data.hosts.length && !editor ? 'primary' : 'secondary'} disabled={locked} onClick={event => open(event, { kind: 'host' })}>Add VPS</Button>
         </div>
-        {!data.hosts.length ? <Card><Heading level={4} size="base">No VPS hosts yet</Heading><Text color="subtle">Add a VPS profile with an independently verified host fingerprint and a mounted SSH credential reference.</Text></Card> :
-          <ul className="flex flex-col gap-2">{data.hosts.map(host => {
+        {!data.hosts.length ? <Card padding={4} className="gap-3 sm:p-6">
+          <Heading level={4} size="base">No VPS hosts yet</Heading>
+          <Text color="subtle">Verify the host fingerprint on the VPS console before adding a profile. You can assign a mounted SSH credential later.</Text>
+        </Card> :
+          <ul className="flex flex-col gap-3">{data.hosts.map(host => {
             const linked = data.domains.filter(domain => domain.hostId === host.id).length
             const preflight = hostResults[host.id]
             const persistedHostObs = latestObservation(data.hostObservations, 'host_preflight', host.id)
             const enrolled = Boolean(host.credentialRef) && data.credentialRefs.includes(host.credentialRef)
             const probing = checking?.resource === 'hosts' && checking.id === host.id
-            return <li key={host.id}><Card padding={4}>
+            return <li key={host.id}><Card padding={4} className="gap-3 sm:p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <Heading level={4} size="base" className="wrap-anywhere">{host.name}</Heading>
                 <Badge>{roleLabel(host.role)}</Badge><Badge>{!enrolled ? 'Not enrolled' : preflight ? observationRecent(preflight.observedAt, now) ? 'SSH observed' : 'SSH check not current' : persistedHostObs?.fresh ? 'SSH check saved' : 'SSH not checked'}</Badge>
@@ -486,11 +510,14 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
       </section>
       <section className="flex flex-col gap-3" aria-labelledby="registered-domains">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Heading level={3} size="base" id="registered-domains" tabIndex={-1}>Domains</Heading>
-          <Button type="button" startIcon={Plus} appearance="secondary" disabled={locked || !data.hosts.length} onClick={event => open(event, { kind: 'domain' })}>Add domain</Button>
+          <Heading level={3} size="lg" id="registered-domains" tabIndex={-1}>Domains</Heading>
+          <Button type="button" startIcon={Plus} appearance={data.hosts.length && !data.domains.length && !editor ? 'primary' : 'secondary'} disabled={locked || !data.hosts.length} onClick={event => open(event, { kind: 'domain' })}>Add domain</Button>
         </div>
-        {!data.domains.length ? <Card><Heading level={4} size="base">No domain profiles yet</Heading><Text color="subtle">{data.hosts.length ? 'Add each exact hostname and choose its provider and VPS.' : 'Add a VPS host first, then link a domain to it.'}</Text></Card> :
-          <ul className="flex flex-col gap-2">{data.domains.map(domain => {
+        {!data.domains.length ? <Card padding={4} className="gap-3 sm:p-6">
+          <Heading level={4} size="base">No domain profiles yet</Heading>
+          <Text color="subtle">{data.hosts.length ? 'Add each exact hostname and choose its provider and VPS.' : 'Add a VPS host first, then link a domain to it.'}</Text>
+        </Card> :
+          <ul className="flex flex-col gap-3">{data.domains.map(domain => {
           const observed = dnsResults[domain.id]
           const persistedDnsObs = latestObservation(data.domainObservations, 'dns_check', domain.id)
           const probing = checking?.resource === 'domains' && checking.id === domain.id
@@ -498,7 +525,7 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
           const providerResult = providerResults[domain.id]
           const name = domain.name + ' ' + domain.recordType
           const wildcard = domain.name.startsWith('*.')
-          return <li key={domain.id}><Card padding={4}>
+          return <li key={domain.id}><Card padding={4} className="gap-3 sm:p-6">
             <div className="flex flex-wrap items-center gap-2"><Heading level={4} size="base" className="wrap-anywhere">{domain.name}</Heading><Badge>{domain.recordType}</Badge><Badge>{providerLabel(domain.provider)}</Badge>{domain.hostIpMismatch && <Badge>IP differs from VPS</Badge>}<Badge>{observed ? !observationRecent(observed.observedAt, now) ? 'DNS check not current' : observed.status === 'match' ? 'Expected answer observed' : 'Needs review' : persistedDnsObs?.fresh ? 'Saved check available' : 'DNS not checked'}</Badge></div>
             <Text color="subtle" className="wrap-anywhere">Linked VPS: {data.hosts.find(host => host.id === domain.hostId)?.name ?? 'Unavailable'} · Expected public IP: {domain.expectedIp}</Text>
             {domain.hostIpMismatch && (

@@ -31,9 +31,16 @@ try {
     })
     assert.equal(malformed.status, 400)
     await page.locator('button::-p-text(Edit backup cadence)').click()
-    await page.locator('#backup-cadence-time').fill('06:42')
-    await page.locator('#backup-cadence-zone').fill('Asia/Kolkata')
-    await page.locator('label::-p-text(Friday)').click()
+    // Replace the controlled input values as a user would. A DOM-only clear
+    // can be undone by React before the next keypress.
+    for (const [selector, value] of [['#backup-cadence-time', '06:42'], ['#backup-cadence-zone', 'Asia/Kolkata']]) {
+      await page.focus(selector)
+      await page.keyboard.down('Control')
+      await page.keyboard.press('a')
+      await page.keyboard.up('Control')
+      await page.keyboard.type(value)
+    }
+    await page.locator('::-p-aria([name="Friday"][role="checkbox"])').click()
     const [response] = await Promise.all([
       page.waitForResponse(reply => reply.url().endsWith('/backup-schedule/cadence') && reply.request().method() === 'PUT'),
       page.locator('button::-p-text(Save backup cadence)').click(),

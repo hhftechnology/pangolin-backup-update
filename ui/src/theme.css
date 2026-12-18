@@ -2,30 +2,3 @@
 
 html { color-scheme: light; }
 html.dark { color-scheme: dark; }
-
-@media (pointer: coarse) {
-  input[type="checkbox"],
-  input[type="radio"] {
-    min-width: 1.5rem;
-    min-height: 1.5rem;
-  }
-}
-
-.skip-link {
-  position: absolute;
-  left: -9999px;
-  top: 0;
-  z-index: 100;
-  padding: 0.75rem 1rem;
-  font-weight: 600;
-}
-
-.skip-link:focus {
-  position: fixed;
-  left: 0.75rem;
-  top: 0.75rem;
-  background: var(--color-surface-background-primary, #ffffff);
-  color: var(--color-content-primary, #111111);
-  border: 2px solid currentColor;
-  border-radius: 0.5rem;
-}

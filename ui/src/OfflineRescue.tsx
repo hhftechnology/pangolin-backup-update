@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { CopyButton } from './CopyButton'
-import { Input } from './yads/components/Input/Input'
+import { Field } from './yads/components/Field'
+import { FileInput } from './yads/components/FileInput'
 import { Text } from './yads/components/Text'
 
 function matchesRescueReport(value: unknown, digest: string, stage: "review" | "prepare"): boolean {
@@ -57,9 +58,10 @@ export function OfflineRescue({ archiveId, digest }: { archiveId: string; digest
       <code className="block whitespace-pre-wrap wrap-anywhere select-text">{command}</code>
       <div><CopyButton value={command} label="Copy dry-run command" ariaLabel={`Copy dry-run command for ${archiveId}`} /></div>
       <Text color="subtle">The dry run checks the encrypted bundle and SQLite using private scratch. It does not prepare the destination or start services.</Text>
-      <label htmlFor={`offline-rescue-report-${archiveId}`}>Check the dry-run JSON report locally (optional)</label>
-      <Input id={`offline-rescue-report-${archiveId}`} type="file" accept=".json,application/json"
-        onChange={event => { void check(event.currentTarget.files?.[0], "review") }} />
+      <Field className="min-w-0" label="Check the dry-run JSON report locally (optional)">
+        <FileInput id={`offline-rescue-report-${archiveId}`} accept=".json,application/json"
+          onValueChange={selection => { void check(selection[0], "review") }} />
+      </Field>
       <Text color="subtle">The browser does not upload this file.</Text>
       {result && <Text role="status">{result}</Text>}
       <details className="min-w-0 max-w-full">
@@ -68,9 +70,10 @@ export function OfflineRescue({ archiveId, digest }: { archiveId: string; digest
           <Text color="subtle">Run this only after choosing a new private directory on the recovery machine. It writes the restored files there and does not start services.</Text>
           <code className="block whitespace-pre-wrap wrap-anywhere select-text">{command.replace(' --dry-run', ' --json')}{' > preparation.json'}</code>
           <div><CopyButton value={`${command.replace(' --dry-run', ' --json')} > preparation.json`} label="Copy prepare command" ariaLabel={`Copy prepare command for ${archiveId}`} /></div>
-          <label htmlFor={`offline-rescue-prepared-${archiveId}`}>Check the preparation JSON locally (optional)</label>
-          <Input id={`offline-rescue-prepared-${archiveId}`} type="file" accept=".json,application/json"
-            onChange={event => { void check(event.currentTarget.files?.[0], "prepare") }} />
+          <Field className="min-w-0" label="Check the preparation JSON locally (optional)">
+            <FileInput id={`offline-rescue-prepared-${archiveId}`} accept=".json,application/json"
+              onValueChange={selection => { void check(selection[0], "prepare") }} />
+          </Field>
           <Text color="subtle">This file stays in the browser. Submit signed recovery evidence separately after a rehearsal.</Text>
           {preparedResult && <Text role="status">{preparedResult}</Text>}
         </div>

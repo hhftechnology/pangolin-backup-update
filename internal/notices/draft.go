@@ -49,7 +49,7 @@ type NotificationDrafts struct {
 }
 
 // OpenNotificationDrafts anchors draft storage at the already private state
-// directory. A key is created only on the first successful save. Copies of
+// directory. A key is created on the first write. Copies of
 // the draft without this local key are not usable; protect both as secrets.
 func OpenNotificationDrafts(statePath string) (*NotificationDrafts, error) {
 	if !draftLockSupported {
@@ -118,35 +118,39 @@ func (s *NotificationDrafts) Save(input DraftInput) (DraftMetadata, error) {
 		clear(key)
 		return DraftMetadata{}, ErrStaleDraft
 	}
-	if len(key) == 0 {
-		key = make([]byte, draftKeySize)
-		if _, err := rand.Read(key); err != nil {
-			return DraftMetadata{}, fmt.Errorf("generate notification draft key: %w", err)
-		}
-		if err := s.writeAtomic(s.stem+".key", key, false); err != nil {
-			clear(key)
-			return DraftMetadata{}, err
-		}
-	}
-	defer clear(key)
 	input.Revision++
-	plain, err := json.Marshal(input)
-	if err != nil {
-		return DraftMetadata{}, fmt.Errorf("encode notification draft: %w", err)
-	}
-	defer clear(plain)
-	aead, err := draftAEAD(key)
-	if err != nil {
-		return DraftMetadata{}, err
-	}
-	if len(plain)+aead.Overhead() > maxDraftSize {
-		return DraftMetadata{}, ErrInvalidDraft
-	}
-	if err := s.writeAtomic(s.stem+".bin", aead.Seal(nil, nil, plain, s.aad), true); err != nil {
+	if err := s.persist(input, key, s.stem+".bin", s.aad); err != nil {
 		return DraftMetadata{}, err
 	}
 	meta.Revision = input.Revision
 	return meta, nil
+}
+
+func (s *NotificationDrafts) persist(input DraftInput, key []byte, name string, aad []byte) error {
+	if len(key) == 0 {
+		key = make([]byte, draftKeySize)
+		if _, err := rand.Read(key); err != nil {
+			return fmt.Errorf("generate notification draft key: %w", err)
+		}
+		if err := s.writeAtomic(s.stem+".key", key, false); err != nil {
+			clear(key)
+			return err
+		}
+	}
+	defer clear(key)
+	plain, err := json.Marshal(input)
+	if err != nil {
+		return fmt.Errorf("encode notification draft: %w", err)
+	}
+	defer clear(plain)
+	aead, err := draftAEAD(key)
+	if err != nil {
+		return err
+	}
+	if len(plain)+aead.Overhead() > maxDraftSize {
+		return ErrInvalidDraft
+	}
+	return s.writeAtomic(name, aead.Seal(nil, nil, plain, aad), true)
 }
 
 func validateDraft(input DraftInput) (DraftMetadata, error) {
@@ -174,7 +178,11 @@ func draftAEAD(key []byte) (cipher.AEAD, error) {
 }
 
 func (s *NotificationDrafts) load() (*DraftInput, []byte, error) {
-	data, err := s.readPrivate(s.stem+".bin", maxDraftSize)
+	return s.loadRecord(s.stem+".bin", s.aad, false)
+}
+
+func (s *NotificationDrafts) loadRecord(name string, aad []byte, allowDisabled bool) (*DraftInput, []byte, error) {
+	data, err := s.readPrivate(name, maxDraftSize)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, err
 	}
@@ -194,14 +202,21 @@ func (s *NotificationDrafts) load() (*DraftInput, []byte, error) {
 		clear(key)
 		return nil, nil, err
 	}
-	plain, err := aead.Open(nil, nil, data, s.aad)
+	plain, err := aead.Open(nil, nil, data, aad)
 	if err != nil {
 		clear(key)
 		return nil, nil, errors.New("notification draft authentication failed")
 	}
 	defer clear(plain)
 	var record DraftInput
-	if json.Unmarshal(plain, &record) != nil || record.Revision <= 0 {
+	if json.Unmarshal(plain, &record) != nil {
+		clear(key)
+		return nil, nil, errors.New("notification draft is not a valid record")
+	}
+	if allowDisabled && record == (DraftInput{}) {
+		return &record, key, nil
+	}
+	if record.Revision <= 0 {
 		clear(key)
 		return nil, nil, errors.New("notification draft is not a valid record")
 	}
@@ -262,6 +277,10 @@ func (s *NotificationDrafts) writeAtomic(name string, data []byte, replace bool)
 	if err != nil {
 		return fmt.Errorf("install notification draft file: %w", err)
 	}
+	return s.syncDirectory()
+}
+
+func (s *NotificationDrafts) syncDirectory() error {
 	dir, err := s.root.Open(".")
 	if err != nil {
 		return fmt.Errorf("open notification draft directory for sync: %w", err)

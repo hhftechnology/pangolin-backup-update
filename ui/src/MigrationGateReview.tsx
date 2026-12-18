@@ -1,8 +1,11 @@
+import { ManagedMigration } from './ManagedMigration'
+import type { RehearsalDraft } from './hosts-dns-api'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, isRecord, isValidSha256, requestJson } from './api'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
+import { Link } from './yads/components/Link'
 import { Card } from './yads/components/Card'
 import { Heading, Text } from './yads/components/Text'
 
@@ -11,7 +14,7 @@ const blockers: Record<string, string> = {
   authoritative_dns_required: 'Verify authoritative DNS and the current A records.',
   destination_service_verification_required: 'Verify the destination services and unchanged hostname before moving traffic.',
   verified_restore_required: 'Attach current, verified isolated recovery evidence.',
-  cutover_not_available: 'This controller cannot apply a cutover.',
+  cutover_not_available: 'The rehearsal itself leaves traffic unchanged.',
   manual_dns_record: 'This DNS provider is check-only. The controller will not change its records.',
   record_already_points_to_candidate: 'At least one selected A record already points to the candidate address.',
   sibling_address_record_not_selected: 'Check other A or AAAA records at the same name. Unselected records will stay unchanged.',
@@ -36,7 +39,8 @@ function readGate(raw: unknown, revision: number): Gate {
     blockers: [...new Set<string>(raw.blockers)] }
 }
 
-export function MigrationGateReview({ revision }: { revision: number }) {
+export function MigrationGateReview({ draft }: { draft: RehearsalDraft }) {
+  const { revision } = draft
   const request = useRef<AbortController | null>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
@@ -65,7 +69,7 @@ export function MigrationGateReview({ revision }: { revision: number }) {
   }
 
   return <Card padding={4} className="gap-3 sm:p-6">
-    <Heading level={3} size="lg">Review migration gates</Heading>
+    <Heading id="migration-outcome" tabIndex={-1} className="scroll-mt-4" level={3} size="lg">Migration outcome</Heading>
     <Text color="subtle">Explicitly check saved revision {revision} and its attached recovery evidence. This review does not deploy, change DNS, or authorize cutover.</Text>
     <div><Button type="button" appearance="secondary" disabled={busy} onClick={() => { void check() }}>
       {busy ? 'Reviewing…' : 'Review saved migration'}
@@ -73,7 +77,14 @@ export function MigrationGateReview({ revision }: { revision: number }) {
     {problem && <Banner type="warning" title={problem} />}
     <div role="status" aria-label="Migration gate result" className="flex min-w-0 flex-col items-start gap-2">
       {gate && <>
+        <Badge color="amber">Rehearsal only · Traffic unchanged</Badge>
         <Badge>{recovery[gate.recovery]}</Badge>
+        <Text>{gate.recovery === 'isolated-only' ? 'Verify destination services and public DNS independently. Keep the original host available.' : 'Rehearse a restore in isolation and attach the current recovery record before reviewing again.'}</Text>
+        <div className="flex flex-wrap gap-3">
+          <Link href="#backups">Review recovery records</Link>
+          <Link href="#hosts/domains">Check current DNS</Link>
+          <Link href="#activity">Review migration history</Link>
+        </div>
         <Text className="wrap-anywhere">Review fingerprint: {gate.planSha256}</Text>
         {gate.archiveSha256 && <Text className="wrap-anywhere">Verified isolated archive: {gate.archiveSha256}</Text>}
         <Heading level={4} size="base">Remaining blockers</Heading>
@@ -82,5 +93,7 @@ export function MigrationGateReview({ revision }: { revision: number }) {
         </ul>
       </>}
     </div>
+    {gate && <ManagedMigration draft={draft} digest={gate.planSha256} />}
   </Card>
 }
+

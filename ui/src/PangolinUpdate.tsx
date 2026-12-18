@@ -6,6 +6,7 @@ import { AutomaticReleaseStatus } from './AutomaticReleaseStatus'
 import { Badge } from './yads/components/Badge'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
+import { Field } from './yads/components/Field'
 import { Input } from './yads/components/Input/Input'
 import { Link } from './yads/components/Link'
 import { Heading, Text } from './yads/components/Text'
@@ -78,19 +79,18 @@ export function PangolinUpdate() {
   const tag = report?.tag
   return <section aria-labelledby="pangolin-update-heading">
     <Card padding={4} className="gap-4 sm:p-6">
-      <Heading level={2} size="lg" id="pangolin-update-heading">Pangolin releases</Heading>
+      <Heading level={2} size="lg" id="pangolin-update-heading" tabIndex={-1} className="scroll-mt-4">Pangolin releases</Heading>
       <Text color="subtle">Enter the version running on your VPS. This read-only check compares it with the official stable release; it doesn’t detect your installed version or install an update.</Text>
       <AutomaticReleaseStatus />
       <form onSubmit={check} className="flex flex-wrap items-end gap-3">
-        <div className="flex flex-col gap-1">
-          <label htmlFor="pangolin-installed-version">Installed version (entered by you)</label>
+        <Field className="max-w-80" label="Installed version (entered by you)">
           <Input id="pangolin-installed-version" placeholder="e.g. 1.28.3" value={installed}
             maxLength={63} autoComplete="off" disabled={busy}
             onChange={event => { setInstalled(event.target.value); setResult(undefined); setProblem('') }} />
-        </div>
+        </Field>
         <Button type="submit" disabled={busy}>{busy ? 'Checking…' : 'Check for update'}</Button>
       </form>
-      <div role="status" aria-label="Pangolin release check result" className="flex flex-col items-start gap-2">
+      <div role="status" aria-label="Pangolin release check result" className="flex flex-col items-start gap-2 empty:hidden">
         {problem && <Text>{problem}</Text>}
         {result?.state === 'unknown' && <Text>Installed version unknown. Enter an exact stable version such as 1.28.3, not a release channel or pre-release tag.</Text>}
         {result?.state === 'error' && <Text>Could not read the official stable release. No comparison was verified.</Text>}

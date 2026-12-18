@@ -4,15 +4,19 @@ import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
+import { Checkbox } from './yads/components/Checkbox'
+import { Field } from './yads/components/Field/Field'
 import { Link } from './yads/components/Link'
 import { Input } from './yads/components/Input/Input'
+import { Select } from './yads/components/Select'
+import { Skeleton } from './yads/components/Skeleton'
 import { Heading, Text } from './yads/components/Text'
 import { RehearsalRecovery } from './RehearsalRecovery'
 import { RehearsalPreflight } from './RehearsalPreflight'
 import { MigrationGateReview } from './MigrationGateReview'
+import { TaskLinks } from './TaskLinks'
 import { MigrationSetup } from './MigrationSetup'
 import { RouteParityReview } from './RouteParityReview'
-import { focusRing } from './yads/lib/focus'
 import { InventoryError, literalAddress, observationRecent, observeDNS, readInventory, readRehearsal, saveRehearsal, type DNSObservation, type Inventory, type RehearsalDraft } from './hosts-dns-api'
 
 const blockerText: Readonly<Record<string, string>> = {
@@ -24,7 +28,6 @@ const blockerText: Readonly<Record<string, string>> = {
   manual_dns_record: 'Porkbun and other providers are check-only. An operator must apply any DNS changes there manually.',
   sibling_address_record_not_selected: 'An AAAA record stays unchanged. IPv6 clients may still reach the old host; review it before cutover.',
 }
-const controlClass = 'min-h-10 w-full min-w-0 rounded-input border border-input-border bg-input-background px-2 ' + focusRing.join(' ')
 
 export function Rehearsal() {
   const [generation, setGeneration] = useState(0)
@@ -143,57 +146,67 @@ export function Rehearsal() {
   if (!targetValid) missingReasons.push('enter a public IPv4 address')
   if (!ids.length) missingReasons.push('check at least one A record')
 
-  return <div className="flex max-w-240 flex-col gap-4">
-    <Card padding={4} className="gap-2 sm:p-6">
-      <Heading level={2} size="xl">Plan a VPS rehearsal (DNS move plan)</Heading>
-      <Text color="subtle">This release can only replace the IPv4 target of an existing A record. Default Pangolin URLs and hostnames stay unchanged; domain migration is not available.</Text>
-      <Text color="subtle">Saving a draft never contacts a VPS or changes DNS.</Text>
-      <div><Link href="#hosts">Manage hosts and domains</Link></div>
+  return <div className="flex flex-col gap-4">
+    <Card padding={4} className="gap-3 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Heading level={2} size="xl">Plan a VPS rehearsal</Heading>
+        <Link href="#hosts">Manage hosts and domains</Link>
+      </div>
+      <Text color="subtle">Preview a new IPv4 address for existing A records. Default Pangolin URLs and hostnames stay unchanged. Saving a draft never contacts a VPS or changes DNS.</Text>
+      <TaskLinks label="Migration steps" tasks={[
+        { label: '1. Set up hosts', href: '#hosts/vps' },
+        { label: '2. Map domains', href: '#hosts/domains' },
+        { label: '3. Plan move', target: 'rehearsal-selection-title', disabled: !inventory || !!loadError },
+        { label: '4. Verify recovery', target: 'rehearsal-checks', disabled: !savedSelectionVisible },
+        { label: '5. Review outcome', target: 'migration-outcome', disabled: !savedSelectionVisible },
+      ]} />
+      <Text role="status" color="subtle">{draft?.stale || conflict ? 'The saved plan is outdated. Review the latest profiles before saving again.'
+        : savedSelectionVisible ? 'Revision ' + draft?.revision + ' saved. Run checks and review the outcome before making any change.'
+        : 'Save a draft to unlock verification and outcome review. No traffic will move.'}</Text>
     </Card>
-    {loadError ? <Card className="gap-3">
+    {loadError ? <Card padding={4} className="gap-3 sm:p-6">
       <Banner type="danger" title="Couldn’t load the rehearsal workspace" />
       <div><Button onClick={reload}>Retry</Button></div>
-    </Card> : !inventory ? <Text role="status">Loading rehearsal workspace…</Text> : <>
+    </Card> : !inventory ? <Card padding={4} className="gap-3 sm:p-6" role="status">
+      <span className="sr-only">Loading rehearsal workspace…</span>
+      <Skeleton className="h-6 w-48 max-w-full" />
+      <Skeleton className="h-10 w-full" />
+    </Card> : <>
       <MigrationSetup key={generation + ':' + source + ':' + destination} source={selectedSource}
         destination={destinationOptions.find(host => host.id === destination)} credentialRefs={inventory.credentialRefs} mapped={records.length} />
-      <Card padding={4} className="sm:p-6">
+      <Card padding={4} className="gap-3 sm:p-6">
         <form className="flex flex-col gap-4" aria-labelledby="rehearsal-selection-title" onSubmit={submit}>
-          <Heading id="rehearsal-selection-title" level={3} size="lg">Choose what to rehearse</Heading>
+          <Heading id="rehearsal-selection-title" tabIndex={-1} className="scroll-mt-4" level={3} size="lg">Choose what to rehearse</Heading>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="flex min-w-0 flex-col gap-1">
-              <Text render={<span />} weight="semibold">Source VPS</Text>
-              <select className={controlClass} value={source} disabled={busy} onChange={event => {
-                setSource(Number(event.target.value)); setDestination(0); setIPv4(''); setIds([])
+            <Field label="Source VPS" nativeLabel={false} className="min-w-0" disabled={busy || !sourceOptions.length}>
+              <Select placeholder="Choose source…" value={source || null} onValueChange={value => {
+                setSource(Number(value)); setDestination(0); setIPv4(''); setIds([])
               }}>
-                <option value={0}>Choose source…</option>
-                {sourceOptions.map(h => <option key={h.id} value={h.id}>{h.name} · {h.ip}</option>)}
-              </select>
-            </label>
-            <label className="flex min-w-0 flex-col gap-1">
-              <Text render={<span />} weight="semibold">Destination VPS</Text>
-              <select className={controlClass} value={destinationOptions.some(h => h.id === destination) ? destination : 0}
-                disabled={busy || !source} onChange={event => { setDestination(Number(event.target.value)); setIPv4('') }}>
-                <option value={0}>Choose destination…</option>
-                {destinationOptions.map(h => <option key={h.id} value={h.id}>{h.name} · {h.ip}</option>)}
-              </select>
-            </label>
+                {sourceOptions.map(h => <Select.Item className="wrap-anywhere" key={h.id} value={h.id}>{h.name} · {h.ip}</Select.Item>)}
+              </Select>
+            </Field>
+            <Field label="Destination VPS" nativeLabel={false} className="min-w-0" disabled={busy || !source || !destinationOptions.length}>
+              <Select placeholder="Choose destination…" value={destinationOptions.some(h => h.id === destination) ? destination : null}
+                onValueChange={value => { setDestination(Number(value)); setIPv4('') }}>
+                {destinationOptions.map(h => <Select.Item className="wrap-anywhere" key={h.id} value={h.id}>{h.name} · {h.ip}</Select.Item>)}
+              </Select>
+            </Field>
           </div>
-          <label className="flex min-w-0 flex-col gap-1">
-            <Text render={<span />} weight="semibold">Destination public IPv4</Text>
+          {(!sourceOptions.length || !destinationOptions.length) && <Text color="subtle">
+            You need a source and a destination with different IP addresses and SSH fingerprints. <Link href="#hosts/vps">Review VPS hosts</Link>
+          </Text>}
+          <Field label="Destination public IPv4" description="Enter the public address that serves Pangolin, not its SSH or Tailnet address.">
             <Input value={ipv4} maxLength={15} inputMode="decimal" spellCheck={false} autoComplete="off" disabled={busy}
               onChange={event => setIPv4(event.target.value)} />
-            <Text render={<span />} color="subtle">Enter the public address that serves Pangolin, not its SSH or Tailnet address.</Text>
-          </label>
+          </Field>
           <fieldset className="min-w-0" disabled={busy}>
             <legend><Text render={<span />} weight="semibold">Existing A records</Text></legend>
-            {!records.length ? <Text color="subtle">{source ? 'No A records are mapped to this source.' : 'Choose a source to see its existing A records.'}</Text> :
+            {!records.length ? <Text color="subtle">{source ? <>No A records are mapped to this source. <Link href="#hosts/domains">Map domains</Link></> : 'Choose a source to see its existing A records.'}</Text> :
               <ul className="grid gap-2 pt-2 sm:grid-cols-2">
                 {records.map(d => <li key={d.id} className="min-w-0">
-                  <label className="flex min-h-10 items-start gap-2 rounded-input border border-input-border p-2">
-                    <input type="checkbox" className={'mt-1 shrink-0 ' + focusRing.join(' ')} checked={ids.includes(d.id)}
-                      onChange={event => { const checked = event.target.checked; setIds(prev => checked ? [...prev, d.id] : prev.filter(id => id !== d.id)) }} />
-                    <Text render={<span />} className="wrap-anywhere">{d.name} · {d.recordType}</Text>
-                  </label>
+                  <Checkbox inContainer className="wrap-anywhere" label={d.name + ' · ' + d.recordType}
+                    disabled={busy} checked={ids.includes(d.id)}
+                    onCheckedChange={checked => setIds(prev => checked ? [...prev, d.id] : prev.filter(id => id !== d.id))} />
                 </li>)}
               </ul>}
           </fieldset>
@@ -239,11 +252,11 @@ export function Rehearsal() {
         </ul>
       </Card>}
       {draft && savedSelectionVisible && <div key={draft.revision} className="flex flex-col gap-4">
+        <Heading id="rehearsal-checks" tabIndex={-1} className="scroll-mt-4" level={3} size="lg">Verify the saved plan</Heading>
         <RehearsalPreflight revision={draft.revision} />
         <RehearsalRecovery draft={draft} onAttached={setDraft} />
         <RouteParityReview draft={draft} />
-        <MigrationGateReview key={draft.revision + ':' + (draft.recoveryReference?.stageReviewSha256 ?? '')}
-          revision={draft.revision} />
+        <MigrationGateReview key={draft.revision + ':' + (draft.recoveryReference?.stageReviewSha256 ?? '')} draft={draft} />
       </div>}
     </>}
   </div>

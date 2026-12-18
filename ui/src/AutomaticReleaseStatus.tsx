@@ -58,15 +58,18 @@ function Timestamp({ value }: { value: string }) {
   return <time dateTime={value}>{new Date(value).toLocaleString()}</time>
 }
 
-export function AutomaticReleaseStatus() {
+export async function readReleaseStatus(signal: AbortSignal) {
+  const response = await fetch('/api/v1/pangolin-update-status', { signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) })
+  if (!response.ok) throw new Error('Could not read release status')
+  return parseStatus(await response.json())
+}
+
+export function AutomaticReleaseStatus({ planned }: { planned?: string }) {
   const [generation, setGeneration] = useState(0)
   const [status, setStatus] = useState<Status | 'unavailable'>()
   useEffect(() => {
     const controller = new AbortController()
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)])
-    fetch('/api/v1/pangolin-update-status', { signal }).then(async response => {
-      if (!response.ok) throw new Error('Could not read release status')
-      const result = parseStatus(await response.json())
+    readReleaseStatus(controller.signal).then(result => {
       if (!controller.signal.aborted) setStatus(result)
     }).catch(() => { if (!controller.signal.aborted) setStatus('unavailable') })
     return () => controller.abort()
@@ -79,6 +82,8 @@ export function AutomaticReleaseStatus() {
         onClick={() => { setStatus(undefined); setGeneration(value => value + 1) }}>Refresh release status</Button>
     </div>
     <div role="status" aria-label="Automatic release status" className="flex flex-col items-start gap-2">
+      {planned && status && status !== 'unavailable' && <Text>{status.enabled && status.installed.replace(/^v/, '') === planned.replace(/^v/, '')
+        ? 'The controller is tracking the requested version.' : 'The controller has not reported the requested version yet.'}</Text>}
       {!status ? <Text>Loading automatic release status…</Text> :
         status === 'unavailable' ? <Text>Could not read automatic release status.</Text> :
         !status.enabled ? <Text color="subtle">Off. An administrator can enroll an installed version for daily checks.</Text> : <>

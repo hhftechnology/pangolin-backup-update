@@ -8,7 +8,6 @@ import { Field } from './yads/components/Field/Field'
 import { Input } from './yads/components/Input/Input'
 import { Heading, Text } from './yads/components/Text'
 import { CopyButton } from './CopyButton'
-import { NotificationSettings } from './NotificationDelivery'
 import { parseOverview, readOverview, saveSettings, SettingsSaveError, type ControllerOverview, type SettingsValues } from './controller'
 
 type Props = {
@@ -25,7 +24,7 @@ export function Settings({ snapshot, onSaved }: Props) {
   const [saveError, setSaveError] = useState('')
   const running = useRef(false)
 
-  const locked = snapshot.projectLocked && snapshot.backupDirectoryLocked
+  const locked = snapshot.readOnly || (snapshot.projectLocked && snapshot.backupDirectoryLocked)
   const project = snapshot.projectLocked ? snapshot.project : (draft.project ?? snapshot.project)
   const backupDirectory = snapshot.backupDirectoryLocked
     ? snapshot.backupDirectory : (draft.backupDirectory ?? snapshot.backupDirectory)
@@ -85,10 +84,10 @@ export function Settings({ snapshot, onSaved }: Props) {
   }
 
   return (
-    <section className="flex max-w-160 flex-col gap-4" aria-labelledby="settings-heading">
-      <div>
-        <Heading id="settings-heading" level={2} size="lg">Controller settings</Heading>
-        <Text color="subtle">Values set through the environment take precedence over saved settings.</Text>
+    <section className="flex flex-col gap-4" aria-labelledby="settings-heading">
+      <div className="flex flex-col gap-1">
+        <Heading id="settings-heading" tabIndex={-1} level={2} size="xl">Controller settings</Heading>
+        <Text color="subtle">Set the Compose project and backup directory metadata. Configure capture storage separately under Backups &amp; schedule. Change locked values on the controller.</Text>
       </div>
       {status === 'saved' && <Banner type="success" title="Settings saved">The controller is using the updated settings.</Banner>}
       {stale && <Banner type="warning" title="Saved settings changed">{saveError || 'Your draft was not saved. Reload the current values before editing again.'}</Banner>}
@@ -100,56 +99,35 @@ export function Settings({ snapshot, onSaved }: Props) {
           Refresh the settings before making more changes.
         </Banner>
       )}
-      <Card padding={4}>
-        <form className="flex flex-col gap-4" onSubmit={save}>
-          <Field label="Compose project" description={snapshot.projectLocked
-            ? <Badge startIcon={LockKeyhole}>Locked by environment</Badge> : 'The Docker Compose project name.'}>
-            <Input
-              autoComplete="off"
-              spellCheck={false}
-              value={project}
-              name="project"
-              disabled={saving || stale || snapshot.projectLocked || status === 'saved-unverified'}
-              onChange={event => update('project', event.target.value)}
-              required
-            />
-          </Field>
-          <Field label="Backup directory (controller metadata)" description={snapshot.backupDirectoryLocked
-            ? <Badge startIcon={LockKeyhole}>Locked by environment</Badge> : 'An absolute path on this controller.'}>
-            <Input
-              autoComplete="off"
-              spellCheck={false}
-              value={backupDirectory}
-              name="backupDirectory"
-              disabled={saving || stale || snapshot.backupDirectoryLocked || status === 'saved-unverified'}
-              onChange={event => update('backupDirectory', event.target.value)}
-              required
-            />
-          </Field>
-          {(snapshot.vaultDirectory || snapshot.stageDirectory || snapshot.secondaryVaultDirectory) && (
-            <div className="flex flex-col gap-2 rounded-lg border border-border bg-surface-subtle p-3">
-              <Text weight="semibold" size="sm">Enrolled backup storage paths (read-only)</Text>
-              {snapshot.vaultDirectory && (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Text size="sm" className="wrap-anywhere">Encrypted vault: <code>{snapshot.vaultDirectory}</code></Text>
-                  <CopyButton value={snapshot.vaultDirectory} label="Copy path" ariaLabel="Copy encrypted vault path" />
-                </div>
-              )}
-              {snapshot.stageDirectory && (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Text size="sm" className="wrap-anywhere">Staging workspace: <code>{snapshot.stageDirectory}</code></Text>
-                  <CopyButton value={snapshot.stageDirectory} label="Copy path" ariaLabel="Copy staging directory path" />
-                </div>
-              )}
-              {snapshot.secondaryVaultDirectory && (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Text size="sm" className="wrap-anywhere">Secondary vault: <code>{snapshot.secondaryVaultDirectory}</code></Text>
-                  <CopyButton value={snapshot.secondaryVaultDirectory} label="Copy path" ariaLabel="Copy secondary vault path" />
-                </div>
-              )}
-            </div>
-          )}
-          <div>
+      <Card padding={4} className="gap-3 sm:p-6">
+        <form className="flex flex-col gap-4" onSubmit={save} aria-labelledby="settings-heading">
+          <div className="grid items-end gap-4 lg:grid-cols-2">
+            <Field label="Compose project" description={snapshot.projectLocked
+              ? <Badge startIcon={LockKeyhole}>Locked by environment</Badge> : 'The Docker Compose project name.'}>
+              <Input
+                autoComplete="off"
+                spellCheck={false}
+                value={project}
+                name="project"
+                disabled={saving || stale || snapshot.readOnly || snapshot.projectLocked || status === 'saved-unverified'}
+                onChange={event => update('project', event.target.value)}
+                required
+              />
+            </Field>
+            <Field label="Backup directory (controller metadata)" description={snapshot.backupDirectoryLocked
+              ? <Badge startIcon={LockKeyhole}>Locked by environment</Badge> : 'An absolute path on this controller.'}>
+              <Input
+                autoComplete="off"
+                spellCheck={false}
+                value={backupDirectory}
+                name="backupDirectory"
+                disabled={saving || stale || snapshot.readOnly || snapshot.backupDirectoryLocked || status === 'saved-unverified'}
+                onChange={event => update('backupDirectory', event.target.value)}
+                required
+              />
+            </Field>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
             {stale ? (
               <Button type="button" disabled={saving} onClick={verify}>Discard draft and reload</Button>
             ) : status === 'saved-unverified' ? (
@@ -159,10 +137,36 @@ export function Settings({ snapshot, onSaved }: Props) {
                 {saving ? 'Saving…' : status === 'failed' ? 'Retry save' : 'Save settings'}
               </Button>
             )}
+            {dirty && !stale && status === 'idle' && <Text role="status" size="sm" color="subtle">Unsaved changes</Text>}
           </div>
         </form>
       </Card>
-      <NotificationSettings />
+      {(snapshot.vaultDirectory || snapshot.stageDirectory || snapshot.secondaryVaultDirectory) && (
+        <Card padding={4} className="gap-3 sm:p-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <Heading level={3} size="lg">Backup storage paths</Heading>
+            <Badge startIcon={LockKeyhole}>Read-only</Badge>
+          </div>
+          {snapshot.vaultDirectory && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Text size="sm" className="wrap-anywhere">Encrypted vault: <code>{snapshot.vaultDirectory}</code></Text>
+              <CopyButton value={snapshot.vaultDirectory} label="Copy path" ariaLabel="Copy encrypted vault path" />
+            </div>
+          )}
+          {snapshot.stageDirectory && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Text size="sm" className="wrap-anywhere">Staging workspace: <code>{snapshot.stageDirectory}</code></Text>
+              <CopyButton value={snapshot.stageDirectory} label="Copy path" ariaLabel="Copy staging directory path" />
+            </div>
+          )}
+          {snapshot.secondaryVaultDirectory && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Text size="sm" className="wrap-anywhere">Secondary vault: <code>{snapshot.secondaryVaultDirectory}</code></Text>
+              <CopyButton value={snapshot.secondaryVaultDirectory} label="Copy path" ariaLabel="Copy secondary vault path" />
+            </div>
+          )}
+        </Card>
+      )}
     </section>
   )
 }

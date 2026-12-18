@@ -272,6 +272,14 @@ func copySQLiteSnapshot(ctx context.Context, source, destination string, maxByte
 	})
 }
 
+// VerifyManagedSQLite validates a completed remote snapshot before encryption.
+func VerifyManagedSQLite(ctx context.Context, path string) error {
+	if err := validateSQLiteSource(path); err != nil {
+		return err
+	}
+	return verifyStandaloneSQLite(ctx, path)
+}
+
 func verifyStandaloneSQLite(ctx context.Context, path string) error {
 	db, err := sql.Open("sqlite", sqliteSnapshotURI(path, "rw"))
 	if err != nil {
