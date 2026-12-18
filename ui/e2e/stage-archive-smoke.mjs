@@ -91,7 +91,7 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
       assert.equal(recovery.offlineRescueAvailable, true)
       assert.equal(recovery.encryptedExportAvailable, undefined, 'offline planning does not require browser exports')
       const detail = `[aria-label="Offline Quick Rescue for ${name}"]`
-      await page.locator(`${detail} summary`).click()
+      await page.locator(`${detail} > summary`).click()
       const rendered = await page.$eval(`${detail} code`, el => el.textContent)
       assert.match(rendered, /archive prepare-rescue --dry-run/)
       assert.ok(rendered.includes(sealed.attempt.ciphertextSHA256) && rendered.includes(`./${name}`))
@@ -115,12 +115,35 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
         await page.waitForFunction(() => document.body.innerText.includes('not a matching Quick Rescue dry-run report'))
         await input.uploadFile(good)
         await page.waitForFunction(() => document.body.innerText.includes('It is unsigned and does not verify a restore'))
+        await page.locator('summary::-p-text(Prepare the offline destination)').click()
+        const prepared = join(temp, 'prepared.json')
+        const destination = join(temp, 'restore')
+        const inputArgs = ['--archive', join(process.env.PABU_TEST_RESCUE_VAULT, name),
+          '--identity-file', process.env.PABU_TEST_RESCUE_IDENTITY,
+          '--expected-sha256', sealed.attempt.ciphertextSHA256, '--destination', destination]
+        const report = execFileSync(process.env.PABU_TEST_RESCUE_BINARY, ['archive', 'prepare-rescue', '--json', ...inputArgs])
+        const outcome = JSON.parse(report)
+        assert.deepEqual(outcome, { ...fields, dryRun: false, destinationAbsent: false, destinationPrepared: true })
+        assert.ok(!report.includes(destination) && !report.includes('config.yml'))
+        assert.ok((await readdir(destination)).includes('config'))
+        assert.throws(() => execFileSync(process.env.PABU_TEST_RESCUE_BINARY,
+          ['archive', 'prepare-rescue', '--json', ...inputArgs], { stdio: ['ignore', 'pipe', 'pipe'] }),
+        err => err.status !== 0 && err.stdout.length === 0, 'occupied destination must not emit success JSON')
+        await writeFile(prepared, report, { mode: 0o600 })
+        const preparationInput = await page.$(`#offline-rescue-prepared-${config.stageId}`)
+        assert.ok(preparationInput)
+        await preparationInput.uploadFile(good)
+        await page.waitForFunction(() => document.body.innerText.includes('not a matching preparation report'))
+        await preparationInput.uploadFile(prepared)
+        await page.waitForFunction(() => document.body.innerText.includes('matching bundle was staged'))
+        assert.ok(!((await (await client('GET')).json()).history.find(entry => entry.stageId === config.stageId)?.recoveryVerifiedAt),
+          'an unsigned staging report must not become recovery evidence')
+        await page.$eval(`#offline-rescue-prepared-${config.stageId}`, el => el.scrollIntoView({ block: 'center' }))
         assert.deepEqual(network, [], 'report validation must not make requests')
         if (process.env.PABU_TEST_OFFLINE_CAPTURE) {
-          await page.$eval(detail, el => el.scrollIntoView({ block: 'center' }))
           await page.screenshot({ path: process.env.PABU_TEST_OFFLINE_CAPTURE, type: 'webp', quality: 90 })
         }
-        console.log('PASS: real offline report matches its backup; mismatched report held without network traffic')
+        console.log('PASS: real offline preview and prepared reports remain distinct and local')
       } finally {
         await rm(temp, { recursive: true, force: true })
       }

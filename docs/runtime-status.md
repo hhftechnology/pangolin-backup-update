@@ -124,6 +124,10 @@ and removes it on ordinary exit. Use an encrypted or memory-backed scratch locat
 and inspect it if the process is forcibly interrupted. The result does not reserve
 the destination, test free space there, or prove that services will start. A separate
 run without `--dry-run` rechecks and prepares the destination; it does not start services.
+Use `--json` for that separate run to emit a local preparation report after
+success. Backups can compare it with the same encrypted fingerprint without
+uploading it. A dry-run report cannot be used as a preparation report, and
+neither unsigned report changes recovery evidence or approves cutover.
 
 ### Rehearse a Pangolin SQLite update on an isolated Docker host
 
