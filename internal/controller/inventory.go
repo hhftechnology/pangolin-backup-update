@@ -154,6 +154,7 @@ func (e *inventoryEndpoints) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/recovery-receipt", e.archive.acceptRecoveryReceipt)
 	mux.HandleFunc("GET /api/v1/rehearsal-draft", e.readRehearsal)
 	mux.HandleFunc("PUT /api/v1/rehearsal-draft", e.saveRehearsal)
+	mux.HandleFunc("POST /api/v1/rehearsal-draft/preflight", e.checkRehearsalHosts)
 	mux.HandleFunc("GET /api/v1/hosts", e.hosts)
 	mux.HandleFunc("POST /api/v1/hosts", e.putHost)
 	mux.HandleFunc("PUT /api/v1/hosts/{id}", e.putHost)

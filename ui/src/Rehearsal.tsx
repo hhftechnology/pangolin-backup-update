@@ -6,6 +6,7 @@ import { Card } from './yads/components/Card'
 import { Link } from './yads/components/Link'
 import { Input } from './yads/components/Input/Input'
 import { Heading, Text } from './yads/components/Text'
+import { RehearsalPreflight } from './RehearsalPreflight'
 import { RouteParityReview } from './RouteParityReview'
 import { focusRing } from './yads/lib/focus'
 import { InventoryError, literalAddress, observationRecent, observeDNS, readInventory, readRehearsal, saveRehearsal, type DNSObservation, type Inventory, type RehearsalDraft } from './hosts-dns-api'
@@ -220,7 +221,10 @@ export function Rehearsal() {
           {draft.blockers.map(code => <li key={code}>{Object.hasOwn(blockerText, code) ? blockerText[code] : 'This controller reported an additional unverified check.'}</li>)}
         </ul>
       </Card>}
-      {draft && savedSelectionVisible && <RouteParityReview key={draft.revision} draft={draft} />}
+      {draft && savedSelectionVisible && <div key={draft.revision} className="flex flex-col gap-4">
+        <RehearsalPreflight revision={draft.revision} />
+        <RouteParityReview draft={draft} />
+      </div>}
     </>}
   </div>
 }

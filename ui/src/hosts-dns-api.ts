@@ -59,7 +59,7 @@ function isDomain(value: unknown): value is Domain {
 
 async function api(
   resource: 'hosts' | 'domains' | 'rehearsal-draft', method: 'GET' | 'POST' | 'PUT' | 'DELETE',
-  id?: number, body?: HostValues | DomainValues | RehearsalSelection, signal?: AbortSignal, operation?: 'check' | 'preflight' | 'provider-check',
+  id?: number, body?: HostValues | DomainValues | RehearsalSelection | { revision: number }, signal?: AbortSignal, operation?: 'check' | 'preflight' | 'provider-check',
 ): Promise<Response> {
   const timeout = AbortSignal.timeout(operation === 'preflight' ? 16000 : 8000)
   const response = await fetch('/api/v1/' + resource + (id === undefined ? '' : '/' + id) + (operation ? '/' + operation : ''), {
@@ -129,6 +129,10 @@ export async function observeDNS(id: number): Promise<DNSObservation> {
 export async function observeHost(id: number): Promise<HostPreflight> {
   const response = await api('hosts', 'POST', id, undefined, undefined, 'preflight')
   const data: unknown = await response.json()
+  return parseHostPreflight(data)
+}
+
+function parseHostPreflight(data: unknown): HostPreflight {
   if (!record(data) || data.version !== 1 || typeof data.project !== 'string' || !timestamp(data.observedAt) ||
       typeof data.freeBytes !== 'number' || !Number.isSafeInteger(data.freeBytes) || data.freeBytes < 0 ||
       !Array.isArray(data.ports) || !data.ports.every((port: unknown) => record(port) &&
@@ -188,4 +192,12 @@ export async function saveRehearsal(selection: RehearsalSelection): Promise<Rehe
   const data: unknown = await (await api('rehearsal-draft', 'PUT', undefined, selection)).json()
   if (!record(data) || !isRehearsalDraft(data.draft)) throw new Error('Invalid rehearsal draft')
   return data.draft
+}
+
+
+export async function observeRehearsalHosts(revision: number, signal: AbortSignal) {
+  const response = await api('rehearsal-draft', 'POST', undefined, { revision }, signal, 'preflight')
+  const data: unknown = await response.json()
+  if (!record(data) || data.revision !== revision) throw new Error('The controller returned a different draft revision.')
+  return { source: parseHostPreflight(data.source), destination: parseHostPreflight(data.destination) }
 }

@@ -387,3 +387,15 @@ review fingerprint. Upload only the signed report for that job. A generic
 receipt remains valid for the generic backup workflow, but it cannot
 satisfy a job-specific challenge. Neither an isolated receipt nor a staged
 copy confirms live-deployment health or permits DNS cutover.
+
+
+### Rehearsal host preflight
+
+The saved Rehearsal draft can request paired read-only SSH observations from the
+enrolled source and destination. The request selects only a draft revision, not
+addresses or commands. Both pinned identities must be reached, the Compose
+project must still match, and a stale draft or change during the checks prevents
+a paired result. No partial report is returned after a failure. The browser
+expires observations after five minutes. Free space and occupied ports are
+observations only: listener ownership, restored application and route parity,
+DNS readiness, and cutover authorization still require separate checks.

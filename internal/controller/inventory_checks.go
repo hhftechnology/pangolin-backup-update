@@ -12,6 +12,7 @@ import (
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/dnsobserve"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
 const sshKeyLimit = 16 << 10
@@ -108,12 +109,6 @@ func (e *inventoryEndpoints) checkHost(w http.ResponseWriter, r *http.Request) {
 		inventoryProblem(w, err)
 		return
 	}
-	ip, err := netip.ParseAddr(h.IP)
-	enrolled, found := e.enrollments[h.CredentialRef]
-	if err != nil || !allowedSSHAddress(ip) || !found || !enrolled.matches(h, ip) {
-		problem(w, http.StatusConflict, "This host needs a mounted key and a matching operator SSH enrollment before preflight")
-		return
-	}
 	select {
 	case e.sshSlot <- struct{}{}:
 		defer func() { <-e.sshSlot }()
@@ -127,10 +122,43 @@ func (e *inventoryEndpoints) checkHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project := e.settings.effective(settings).Project
+	report, ok := e.probeEnrolledHost(w, r, h, project)
+	if !ok {
+		return
+	}
+	current, err := e.db.Host(r.Context(), id)
+	if err != nil {
+		inventoryProblem(w, err)
+		return
+	}
+	currentSettings, err := e.settings.db.Get(r.Context())
+	if err != nil {
+		problem(w, http.StatusServiceUnavailable, "Could not verify the configured Compose project")
+		return
+	}
+	if current != h || e.settings.effective(currentSettings).Project != project {
+		problem(w, http.StatusConflict, "Host or Compose project changed during preflight; run it again")
+		return
+	}
+	respondJSON(w, http.StatusOK, report)
+}
+
+type hostObservation struct {
+	hostssh.Report
+	ObservedAt time.Time `json:"observedAt"`
+}
+
+func (e *inventoryEndpoints) probeEnrolledHost(w http.ResponseWriter, r *http.Request, h state.Host, project string) (hostObservation, bool) {
+	ip, err := netip.ParseAddr(h.IP)
+	enrolled, found := e.enrollments[h.CredentialRef]
+	if err != nil || !allowedSSHAddress(ip) || !found || !enrolled.matches(h, ip) {
+		problem(w, http.StatusConflict, "This host needs a mounted key and a matching operator SSH enrollment before preflight")
+		return hostObservation{}, false
+	}
 	key, err := readPreflightKey(e.secretDirectory, h.CredentialRef)
 	if err != nil {
 		problem(w, http.StatusServiceUnavailable, "Could not read the mounted SSH key for this enrollment")
-		return
+		return hostObservation{}, false
 	}
 	defer clear(key)
 	report, err := e.preflight(r.Context(), hostssh.Config{
@@ -148,30 +176,13 @@ func (e *inventoryEndpoints) checkHost(w http.ResponseWriter, r *http.Request) {
 		default:
 			problem(w, http.StatusBadGateway, "SSH preflight could not get a valid report from the enrolled helper")
 		}
-		return
-	}
-	current, err := e.db.Host(r.Context(), id)
-	if err != nil {
-		inventoryProblem(w, err)
-		return
-	}
-	currentSettings, err := e.settings.db.Get(r.Context())
-	if err != nil {
-		problem(w, http.StatusServiceUnavailable, "Could not verify the configured Compose project")
-		return
-	}
-	if current != h || e.settings.effective(currentSettings).Project != project {
-		problem(w, http.StatusConflict, "Host or Compose project changed during preflight; run it again")
-		return
+		return hostObservation{}, false
 	}
 	if report.Project != project {
 		problem(w, http.StatusConflict, "The enrolled helper reports a different Compose project")
-		return
+		return hostObservation{}, false
 	}
-	respondJSON(w, http.StatusOK, struct {
-		hostssh.Report
-		ObservedAt time.Time `json:"observedAt"`
-	}{Report: report, ObservedAt: time.Now().UTC()})
+	return hostObservation{Report: report, ObservedAt: time.Now().UTC()}, true
 }
 
 // The operator must keep the mounted secrets directory immutable by the
