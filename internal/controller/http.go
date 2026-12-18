@@ -236,6 +236,8 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 		}{status, attempts})
 	})
 	mux.HandleFunc("POST /api/v1/notification-test", settings.testNotification)
+	mux.HandleFunc("GET /api/v1/notification-setup", settings.notificationSetup)
+	mux.HandleFunc("POST /api/v1/notification-setup/review", settings.reviewNotificationSetup)
 	releaseChecker := newUpdateCheck(settings.acceptsMutation)
 	if settings.automatic != nil {
 		settings.automatic.shared = releaseChecker

@@ -32,6 +32,7 @@ type InventoryOptions struct {
 	NotificationStatus  func(context.Context) (state.WebhookStatus, error)
 	NotificationTest    func(context.Context) state.WebhookStatus
 	NotificationHistory func(context.Context) ([]state.WebhookAttempt, error)
+	NotificationEnv     bool
 	StageArchive        StageArchiveOptions
 	BackupSchedule      *BackupSchedule
 	AutomaticUpdate     *AutomaticUpdate

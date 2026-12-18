@@ -317,6 +317,7 @@ func run(ctx context.Context) (result error) {
 		NotificationStatus:  webhook.Status,
 		NotificationTest:    webhook.SendTest,
 		NotificationHistory: webhook.RecentAttempts,
+		NotificationEnv:     webhook != nil,
 		AutomaticUpdate:     automatic,
 		UpdateSnapshotPath:  env("PABU_UPDATE_SNAPSHOT", ""),
 		ReadOnly:            env("PABU_READ_ONLY", "") == "1",

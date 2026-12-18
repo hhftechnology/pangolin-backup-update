@@ -53,6 +53,7 @@ type settingsEndpoints struct {
 	notificationStatus  func(context.Context) (state.WebhookStatus, error)
 	notificationTest    func(context.Context) state.WebhookStatus
 	notificationHistory func(context.Context) ([]state.WebhookAttempt, error)
+	notificationEnv     bool
 	readOnly            bool
 	draining            *atomic.Bool
 	trustedProxies      []netip.Prefix
@@ -84,6 +85,7 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 		settings.notificationStatus = opt.NotificationStatus
 		settings.notificationTest = opt.NotificationTest
 		settings.notificationHistory = opt.NotificationHistory
+		settings.notificationEnv = opt.NotificationEnv
 		settings.updateSnapshot = opt.UpdateSnapshotPath
 		settings.readOnly = opt.ReadOnly
 		settings.draining = opt.Draining

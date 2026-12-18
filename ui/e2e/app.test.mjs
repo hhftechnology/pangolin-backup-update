@@ -41,6 +41,8 @@ let schedulePauseRequests = []
 let automaticReleaseMode = 'off'
 let notificationStatus = { outcome: 'off' }
 let notificationTestRequests = 0
+let notificationSetup = { mode: 'off', reviewAvailable: false }
+let notificationReviews = []
 let selectivePreviewRequests = []
 let selectivePreviewMode = 'review'
 let overviewMode = 'ok'
@@ -196,6 +198,20 @@ before(async () => {
     }
     if (req.url === '/api/v1/notification-status' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(notificationStatus))
+      return
+    }
+    if (req.url === '/api/v1/notification-setup' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(notificationSetup))
+      return
+    }
+    if (req.url === '/api/v1/notification-setup/review' && req.method === 'POST') {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const draft = JSON.parse(Buffer.concat(chunks).toString())
+      notificationReviews.push(draft)
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        state: 'reviewed', pinnedIPFamily: 'ipv4', preset: draft.preset,
+      }))
       return
     }
     if (req.url === '/api/v1/notification-test' && req.method === 'POST') {
@@ -561,6 +577,28 @@ test('notification setup shows enrollment, and delivery tests require confirmati
   } finally {
     notificationStatus = { outcome: 'off' }
     notificationTestRequests = 0
+  }
+}))
+
+test('notification receiver setup only reviews an explicit draft without enabling or sending', () => withPage(async page => {
+  notificationSetup = { mode: 'off', reviewAvailable: true }
+  try {
+    await page.goto(origin + '/#settings')
+    await page.waitForSelector('form input[name="endpoint"]')
+    await page.type('input[name="endpoint"]', 'https://receiver.example/path')
+    await page.type('input[name="pinnedIP"]', '1.1.1.1')
+    assert.deepEqual(notificationReviews, [])
+    await page.locator('button::-p-text(Review receiver)').click()
+    await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('Nothing was saved or sent'))
+    assert.deepEqual(notificationReviews, [{ endpoint: 'https://receiver.example/path', pinnedIP: '1.1.1.1', preset: 'standard' }])
+    assert.equal(notificationTestRequests, 0)
+    notificationSetup = { mode: 'environment', reviewAvailable: false }
+    await page.reload()
+    await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('Locked by deployment configuration'))
+    assert.equal(await page.$('input[name="endpoint"]'), null)
+  } finally {
+    notificationSetup = { mode: 'off', reviewAvailable: false }
+    notificationReviews = []
   }
 }))
 

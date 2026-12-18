@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { readNotificationStatus, triggerNotificationTest } from './api'
 import { ConfirmDialog } from './ConfirmDialog'
+import { NotificationSetupReview } from './NotificationSetupReview'
 import { formatDateTime } from './format'
 import { useResource } from './useResource'
 import { Badge } from './yads/components/Badge'
@@ -33,7 +34,8 @@ export function NotificationSettings() {
       <Badge>{loading ? 'Checking enrollment…' :
         error || !data ? 'Enrollment status unavailable' : data.outcome === 'off' ? 'Not enrolled' : 'Receiver enrolled'}</Badge>
     </div>
-    <Text color="subtle">This controller still enrolls or changes its receiver through deployment configuration. This screen does not modify enrollment or reveal receiver details or signing keys.</Text>
+    <Text color="subtle">Saving or changing enrollment still uses deployment configuration. Saved receiver details and signing keys are not shown.</Text>
+    <NotificationSetupReview />
     <div><Link href="#activity">Open notification delivery in Activity</Link></div>
   </Card>
 }

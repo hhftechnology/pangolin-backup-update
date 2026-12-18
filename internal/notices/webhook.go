@@ -211,13 +211,9 @@ func ConfigureWithOptions(ctx context.Context, opts Options, store Store) (*Webh
 	if err != nil {
 		return nil, err
 	}
-	preset := strings.ToLower(strings.TrimSpace(opts.Preset))
-	switch preset {
-	case "", "standard":
-		preset = "standard"
-	case "slack", "discord", "ntfy", "healthchecks":
-	default:
-		return nil, errors.New("PABU_NOTIFICATION_PRESET must be standard, slack, discord, ntfy, or healthchecks")
+	preset, err := normalizePreset(opts.Preset)
+	if err != nil {
+		return nil, err
 	}
 	secret := strings.TrimSpace(opts.Secret)
 	if opts.SecretFile != "" {
