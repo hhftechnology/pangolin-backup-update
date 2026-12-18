@@ -284,8 +284,8 @@ export async function fetchArchivePreflight(abort: AbortSignal): Promise<Archive
 
 export type DownloadProgress = { receivedBytes: number; totalBytes: number }
 
-// The response is ciphertext only; streams via ReadableStream with a per-chunk
-// idle timeout so slow WAN links are never aborted by a flat transfer timer (H-2).
+// The controller can verify a large encrypted file before sending headers.
+// Once the response starts, only idle time (not total transfer time) is limited.
 export async function downloadEncryptedBackup(
   entry: ArchiveHistoryEntry,
   signal: AbortSignal,
@@ -294,80 +294,77 @@ export async function downloadEncryptedBackup(
   if (!entry.encryptedExportAvailable || !entry.ciphertextSHA256 || !globalThis.crypto?.subtle) {
     throw new Error('Use the private HTTPS controller to download an available encrypted backup.')
   }
-  const headersTimeout = AbortSignal.any([signal, AbortSignal.timeout(20_000)])
-  const response = await fetch(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/export`, {
-    method: 'POST',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
-    mode: 'same-origin',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/octet-stream' },
-    body: JSON.stringify({ ciphertextSHA256: entry.ciphertextSHA256 }),
-    signal: headersTimeout,
-  })
-  const maxBytes = 2056 * 1024 * 1024
-  const length = Number(response.headers.get('Content-Length'))
-  if (!response.ok || response.headers.get('Content-Type') !== 'application/octet-stream' ||
-    !Number.isSafeInteger(length) || length < 1 || length > maxBytes) {
-    if (!response.ok) {
-      const problem = await parseProblem(response, 'The controller could not verify the encrypted copy. Refresh backup history and try again.')
-      if (response.body) await response.body.cancel().catch(() => undefined)
-      throw problem
-    }
-    if (response.body) await response.body.cancel().catch(() => undefined)
-    throw new Error('The controller could not verify the encrypted copy. Refresh backup history and try again.')
+
+  const fallback = 'The controller could not verify the encrypted copy. Refresh backup history and try again.'
+  const headers = new AbortController()
+  // Allow the controller's bounded preverification of its largest supported file.
+  const headersTimer = setTimeout(() => headers.abort(new Error('Timed out waiting for the controller to verify the encrypted copy.')), 300_000)
+  let response: Response
+  try {
+    response = await fetch(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/export`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+      mode: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/octet-stream' },
+      body: JSON.stringify({ ciphertextSHA256: entry.ciphertextSHA256 }),
+      signal: AbortSignal.any([signal, headers.signal]),
+    })
+    if (!response.ok) throw await parseProblem(response, fallback)
+  } finally {
+    clearTimeout(headersTimer)
   }
 
-  let data: Uint8Array
-  if (response.body) {
-    const reader = response.body.getReader()
-    const chunks: Uint8Array[] = []
-    let received = 0
+  const maxBytes = 2056 * 1024 * 1024
+  const length = Number(response.headers.get('Content-Length'))
+  if (!response.body || response.headers.get('Content-Type') !== 'application/octet-stream' ||
+    !Number.isSafeInteger(length) || length < 1 || length > maxBytes) {
+    void response.body?.cancel().catch(() => undefined)
+    throw new Error(fallback)
+  }
+
+  // Web Crypto digests a complete buffer, so this still needs space for the
+  // validated response size plus the download Blob. It is not file streaming.
+  const reader = response.body.getReader()
+  let buffer: ArrayBuffer
+  let received = 0
+  let finished = false
+  try {
+    if (signal.aborted) throw new ApiError('Encrypted backup download cancelled.', 0)
+    buffer = new ArrayBuffer(length)
+    const data = new Uint8Array(buffer)
     onProgress?.({ receivedBytes: 0, totalBytes: length })
     while (true) {
-      if (signal.aborted) {
-        await reader.cancel().catch(() => undefined)
-        throw new ApiError('Encrypted backup download cancelled.', 0)
-      }
-      let idleTimer: number | undefined
-      const chunkPromise = reader.read()
-      const idlePromise = new Promise<never>((_, reject) => {
-        idleTimer = window.setTimeout(() => reject(new Error('Download stalled without incoming data for 15 seconds.')), 15_000)
+      let idleTimer: ReturnType<typeof setTimeout> | undefined
+      const idle = new Promise<never>((_, reject) => {
+        idleTimer = setTimeout(() => reject(new Error('Download stalled without incoming data for 15 seconds.')), 15_000)
       })
       let step: ReadableStreamReadResult<Uint8Array>
       try {
-        step = await Promise.race([chunkPromise, idlePromise])
+        step = await Promise.race([reader.read(), idle])
       } finally {
-        if (idleTimer !== undefined) window.clearTimeout(idleTimer)
+        clearTimeout(idleTimer)
       }
+      if (signal.aborted) throw new ApiError('Encrypted backup download cancelled.', 0)
       if (step.done) break
+      if (step.value.byteLength > length - received) throw new Error('The controller sent more bytes than declared.')
+      data.set(step.value, received)
       received += step.value.byteLength
-      if (received > length) {
-        await reader.cancel().catch(() => undefined)
-        throw new Error('The controller sent more bytes than declared.')
-      }
-      chunks.push(step.value)
       onProgress?.({ receivedBytes: received, totalBytes: length })
     }
-    if (received !== length || signal.aborted) throw new Error('The encrypted copy did not finish downloading.')
-    data = new Uint8Array(received)
-    let offset = 0
-    for (const part of chunks) {
-      data.set(part, offset)
-      offset += part.byteLength
-    }
-  } else {
-    const buf = await response.arrayBuffer()
-    if (buf.byteLength !== length || signal.aborted) throw new Error('The encrypted copy did not finish downloading.')
-    data = new Uint8Array(buf)
+    if (received !== length) throw new Error('The encrypted copy did not finish downloading.')
+    finished = true
+  } finally {
+    if (!finished) void reader.cancel().catch(() => undefined)
+    reader.releaseLock()
   }
 
-  const copyBuffer = new ArrayBuffer(data.byteLength)
-  new Uint8Array(copyBuffer).set(data)
-  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', copyBuffer)),
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer)),
     byte => byte.toString(16).padStart(2, '0')).join('')
-  if (digest !== entry.ciphertextSHA256 || signal.aborted) throw new Error('The encrypted copy did not match the recorded fingerprint.')
-  const url = URL.createObjectURL(new Blob([copyBuffer], { type: 'application/octet-stream' }))
+  if (signal.aborted) throw new ApiError('Encrypted backup download cancelled.', 0)
+  if (digest !== entry.ciphertextSHA256) throw new Error('The encrypted copy did not match the recorded fingerprint.')
+  const url = URL.createObjectURL(new Blob([buffer], { type: 'application/octet-stream' }))
   const link = document.createElement('a')
   link.href = url
   link.download = `${entry.stageId}.age`

@@ -76,15 +76,35 @@ func (e *stagedArchiveEndpoints) exportEncrypted(w http.ResponseWriter, r *http.
 		return
 	}
 	select {
+	case e.exportSlot <- struct{}{}:
+		defer func() { <-e.exportSlot }()
+	default:
+		problem(w, http.StatusConflict, "Another encrypted backup download is already running")
+		return
+	}
+
+	select {
 	case e.slot <- struct{}{}:
-		defer func() { <-e.slot }()
 	default:
 		problem(w, http.StatusConflict, "A backup or vault operation is already running")
 		return
 	}
+	vaultLocked := true
+	defer func() {
+		if vaultLocked {
+			<-e.slot
+		}
+	}()
 	verifyTimeout := 12 * time.Second
 	if extra := time.Duration(e.maxCiphertextBytes()/(32<<20)) * 4 * time.Second; extra > verifyTimeout {
 		verifyTimeout = extra
+	}
+	// Extend the default server write deadline before touching the vault.
+	// net/http cannot extend it once it has expired.
+	rc := http.NewResponseController(w)
+	if err := rc.SetWriteDeadline(time.Now().Add(verifyTimeout + 5*time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		problem(w, http.StatusServiceUnavailable, "Could not set the encrypted backup verification deadline")
+		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), verifyTimeout)
 	defer cancel()
@@ -112,6 +132,9 @@ func (e *stagedArchiveEndpoints) exportEncrypted(w http.ResponseWriter, r *http.
 	}
 	name := id + ".age"
 	stream, size, status, err := openVerifiedVaultStream(ctx, e.config.VaultDirectory, name, input.CiphertextSHA256, e.maxCiphertextBytes())
+	if stream != nil {
+		defer func() { _ = stream.Close() }()
+	}
 	if err != nil || ctx.Err() != nil {
 		problem(w, http.StatusServiceUnavailable, "Could not verify the encrypted file")
 		return
@@ -120,9 +143,12 @@ func (e *stagedArchiveEndpoints) exportEncrypted(w http.ResponseWriter, r *http.
 		problem(w, http.StatusConflict, "The encrypted file no longer matches its recorded fingerprint or is missing")
 		return
 	}
-	defer func() { _ = stream.Close() }()
+	cancel()
+	// The open descriptor pins the verified copy. A slow client should
+	// not prevent a scheduled backup or hold the vault slot while reading.
+	<-e.slot
+	vaultLocked = false
 
-	rc := http.NewResponseController(w)
 	if err := rc.SetWriteDeadline(time.Now().Add(exportWriteTimeout(size))); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		problem(w, http.StatusServiceUnavailable, "Could not extend download deadline")
 		return

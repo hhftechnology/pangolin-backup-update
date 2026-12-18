@@ -26,11 +26,13 @@ export function EncryptedBackupDownload({ entry, disabled }: { entry: ArchiveHis
     } catch (error) {
       if (!controller.signal.aborted) setStatus(error instanceof Error ? error.message : 'Could not verify the encrypted download.')
     } finally {
-      if (!controller.signal.aborted) {
-        setBusy(false)
-        setProgress(undefined)
+      if (request.current === controller) {
+        request.current = undefined
+        if (!controller.signal.aborted) {
+          setBusy(false)
+          setProgress(undefined)
+        }
       }
-      request.current = undefined
     }
   }
 

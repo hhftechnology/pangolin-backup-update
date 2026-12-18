@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -86,6 +87,37 @@ func TestEncryptedArchiveExportRequiresCurrentEnrollmentAndExactBytes(t *testing
 		t.Fatalf("wrong attachment: %+v", got)
 	}
 
+	// Check deadline ordering on the handler itself, rather than relying on
+	// ResponseRecorder (which does not implement SetWriteDeadline).
+	var writeDeadlines []time.Time
+	streamWriter := &exportDeadlineRecorder{ResponseRecorder: httptest.NewRecorder(), deadlines: &writeDeadlines}
+	streamWriter.onWrite = func() {
+		if len(writeDeadlines) != 2 {
+			t.Fatalf("expected separate preflight and streaming deadlines, got %v", writeDeadlines)
+		}
+		select {
+		case endpoints.archive.slot <- struct{}{}:
+			<-endpoints.archive.slot
+		default:
+			t.Fatal("a verified download still blocks backup and vault operations")
+		}
+		if got := call(h, route, digest, inventoryOrigin, true); got.code != http.StatusConflict {
+			t.Fatalf("parallel download was not bounded: %+v", got)
+		}
+	}
+	start := time.Now()
+	r := httptest.NewRequest(http.MethodPost, inventoryOrigin+"/api/v1"+route,
+		strings.NewReader(`{"ciphertextSHA256":"`+digest+`"}`))
+	r.Header.Set("Origin", inventoryOrigin)
+	r.Header.Set("Content-Type", "application/json")
+	r.SetBasicAuth("operator", inventoryToken)
+	h.ServeHTTP(streamWriter, r)
+	if streamWriter.Code != http.StatusOK || streamWriter.Body.String() != blob ||
+		len(writeDeadlines) != 2 || !writeDeadlines[0].After(start.Add(15*time.Second)) ||
+		!writeDeadlines[1].After(start.Add(time.Minute)) {
+		t.Fatalf("unexpected export deadlines or response: %v, status %d", writeDeadlines, streamWriter.Code)
+	}
+
 	archive := filepath.Join(vault, "fixture.age")
 	if err := os.WriteFile(archive, []byte("different encrypted bytes"), 0600); err != nil {
 		t.Fatal(err)
@@ -124,4 +156,20 @@ type httpResult struct {
 	code   int
 	header http.Header
 	body   string
+}
+
+type exportDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadlines *[]time.Time
+	onWrite   func()
+}
+
+func (r *exportDeadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	*r.deadlines = append(*r.deadlines, deadline)
+	return nil
+}
+
+func (r *exportDeadlineRecorder) Write(p []byte) (int, error) {
+	r.onWrite()
+	return r.ResponseRecorder.Write(p)
 }

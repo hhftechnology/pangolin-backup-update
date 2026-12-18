@@ -70,6 +70,7 @@ type stagedArchiveEndpoints struct {
 	settings       *settingsEndpoints
 	db             stageArchiveStore
 	slot           chan struct{}
+	exportSlot     chan struct{}
 	scope          string
 	retiredScopes  []string
 	keep           int
@@ -101,6 +102,7 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 		settings:       settings,
 		db:             archiveDB,
 		slot:           make(chan struct{}, 1),
+		exportSlot:     make(chan struct{}, 1),
 		maxBytes:       maxStagedArchiveBytes,
 		captureTimeout: defaultCaptureTimeout,
 	}
