@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/hhftechnology/pangolin-backup-update/internal/notices"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
 )
@@ -54,6 +55,7 @@ type settingsEndpoints struct {
 	notificationTest    func(context.Context) state.WebhookStatus
 	notificationHistory func(context.Context) ([]state.WebhookAttempt, error)
 	notificationEnv     bool
+	notificationDrafts  *notices.NotificationDrafts
 	readOnly            bool
 	draining            *atomic.Bool
 	trustedProxies      []netip.Prefix
@@ -86,6 +88,7 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 		settings.notificationTest = opt.NotificationTest
 		settings.notificationHistory = opt.NotificationHistory
 		settings.notificationEnv = opt.NotificationEnv
+		settings.notificationDrafts = opt.NotificationDrafts
 		settings.updateSnapshot = opt.UpdateSnapshotPath
 		settings.readOnly = opt.ReadOnly
 		settings.draining = opt.Draining

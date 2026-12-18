@@ -22,6 +22,7 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/dnsobserve"
 	"github.com/hhftechnology/pangolin-backup-update/internal/dnsprovider"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
+	"github.com/hhftechnology/pangolin-backup-update/internal/notices"
 	"github.com/hhftechnology/pangolin-backup-update/internal/provideraccess"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
@@ -33,6 +34,7 @@ type InventoryOptions struct {
 	NotificationTest    func(context.Context) state.WebhookStatus
 	NotificationHistory func(context.Context) ([]state.WebhookAttempt, error)
 	NotificationEnv     bool
+	NotificationDrafts  *notices.NotificationDrafts
 	StageArchive        StageArchiveOptions
 	BackupSchedule      *BackupSchedule
 	AutomaticUpdate     *AutomaticUpdate

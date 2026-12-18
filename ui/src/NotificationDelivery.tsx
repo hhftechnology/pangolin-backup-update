@@ -34,7 +34,7 @@ export function NotificationSettings() {
       <Badge>{loading ? 'Checking enrollment…' :
         error || !data ? 'Enrollment status unavailable' : data.outcome === 'off' ? 'Not enrolled' : 'Receiver enrolled'}</Badge>
     </div>
-    <Text color="subtle">Saving or changing enrollment still uses deployment configuration. Saved receiver details and signing keys are not shown.</Text>
+    <Text color="subtle">Activating or changing the active receiver still uses deployment configuration. Saved receiver details and signing keys are not shown.</Text>
     <NotificationSetupReview />
     <div><Link href="#activity">Open notification delivery in Activity</Link></div>
   </Card>

@@ -229,7 +229,8 @@ func run(ctx context.Context) (result error) {
 			result = errors.Join(result, errors.New("could not close UI directory"))
 		}
 	}()
-	db, err := state.Open(env("PABU_STATE_PATH", "/data/controller.sqlite"))
+	statePath := env("PABU_STATE_PATH", "/data/controller.sqlite")
+	db, err := state.Open(statePath)
 	if err != nil {
 		return fmt.Errorf("open controller state: %w", err)
 	}
@@ -308,6 +309,14 @@ func run(ctx context.Context) (result error) {
 	if webhookErr != nil {
 		return webhookErr
 	}
+	drafts, draftErr := notices.OpenNotificationDrafts(statePath)
+	if draftErr == nil {
+		defer func() {
+			if err := drafts.Close(); err != nil {
+				slog.Warn("could not close notification draft storage")
+			}
+		}()
+	}
 	draining := controller.NewDrainGate()
 	handler, err := controller.WithSettings(root.FS(), controller.Overview{
 		Version: version, Project: project, BackupDirectory: directory,
@@ -318,6 +327,7 @@ func run(ctx context.Context) (result error) {
 		NotificationTest:    webhook.SendTest,
 		NotificationHistory: webhook.RecentAttempts,
 		NotificationEnv:     webhook != nil,
+		NotificationDrafts:  drafts,
 		AutomaticUpdate:     automatic,
 		UpdateSnapshotPath:  env("PABU_UPDATE_SNAPSHOT", ""),
 		ReadOnly:            env("PABU_READ_ONLY", "") == "1",

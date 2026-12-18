@@ -43,6 +43,8 @@ let notificationStatus = { outcome: 'off' }
 let notificationTestRequests = 0
 let notificationSetup = { mode: 'off', reviewAvailable: false }
 let notificationReviews = []
+let notificationDraftSaves = []
+let notificationDraftConflict = false
 let selectivePreviewRequests = []
 let selectivePreviewMode = 'review'
 let overviewMode = 'ok'
@@ -212,6 +214,20 @@ before(async () => {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         state: 'reviewed', pinnedIPFamily: 'ipv4', preset: draft.preset,
       }))
+      return
+    }
+    if (req.url === '/api/v1/notification-setup/draft' && req.method === 'PUT') {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const draft = JSON.parse(Buffer.concat(chunks).toString())
+      notificationDraftSaves.push(draft)
+      if (notificationDraftConflict) {
+        res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Draft changed' }))
+        return
+      }
+      const savedDraft = { revision: draft.revision + 1, addressFamily: 'ipv4', preset: draft.preset, signed: true }
+      notificationSetup = { ...notificationSetup, savedDraft }
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(savedDraft))
       return
     }
     if (req.url === '/api/v1/notification-test' && req.method === 'POST') {
@@ -599,6 +615,53 @@ test('notification receiver setup only reviews an explicit draft without enablin
   } finally {
     notificationSetup = { mode: 'off', reviewAvailable: false }
     notificationReviews = []
+  }
+}))
+
+test('encrypted notification drafts require a reviewed receiver and explicit save, not activation', () => withPage(async page => {
+  await page.setViewport({ width: 390, height: 780, isMobile: true, hasTouch: true })
+  notificationSetup = { mode: 'off', reviewAvailable: true, draftAvailable: true }
+  const type = async () => {
+    await page.waitForSelector('input[name="endpoint"]')
+    await page.type('input[name="endpoint"]', 'https://receiver.example/draft')
+    await page.type('input[name="pinnedIP"]', '1.1.1.1')
+    await page.locator('button::-p-text(Review receiver)').click()
+    await page.waitForSelector('input[type="password"][name="notificationSigningSecret"]')
+    await page.type('input[name="notificationSigningSecret"]', 'fixture-signing-key-123')
+    await page.locator('button::-p-text(Save receiver draft)').click()
+    await page.waitForSelector('[role="alertdialog"]')
+  }
+  try {
+    await page.goto(origin + '/#settings')
+    assert.equal(await page.$('input[name="notificationSigningSecret"]'), null)
+    await type()
+    assert.deepEqual(notificationReviews[0], { endpoint: 'https://receiver.example/draft', pinnedIP: '1.1.1.1', preset: 'standard' })
+    assert.deepEqual(notificationDraftSaves, [])
+    await page.locator('[role="alertdialog"] button::-p-text(Save draft)').click()
+    await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('Receiver draft saved'))
+    assert.equal(notificationDraftSaves[0].revision, 0)
+    assert.equal(notificationDraftSaves[0].signingSecret, 'fixture-signing-key-123')
+    assert.equal(await page.$eval('input[name="endpoint"]', e => e.value), '')
+    assert.equal(await page.$('input[name="notificationSigningSecret"]'), null)
+    assert.equal(notificationTestRequests, 0)
+    assert.equal(await page.$eval('html', el => el.scrollWidth > el.clientWidth), false)
+
+    await page.setViewport({ width: 320, height: 780, isMobile: true, hasTouch: true })
+    await page.reload()
+    await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('Draft saved · Not enabled'))
+    assert.equal(await page.$eval('input[name="endpoint"]', e => e.value), '')
+    notificationDraftConflict = true
+    await type()
+    await page.locator('[role="alertdialog"] button::-p-text(Save draft)').click()
+    await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('The stored draft or enrollment changed'))
+    assert.equal(notificationDraftSaves[1].revision, 1)
+    assert.equal(await page.$('input[name="notificationSigningSecret"]'), null)
+    assert.equal(await page.$eval('html', el => el.scrollWidth > el.clientWidth), false)
+  } finally {
+    notificationSetup = { mode: 'off', reviewAvailable: false }
+    notificationReviews = []
+    notificationDraftSaves = []
+    notificationDraftConflict = false
   }
 }))
 

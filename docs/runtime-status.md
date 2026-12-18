@@ -221,6 +221,24 @@ retried; check the controller log and Activity history. A backlog can age out
 of bounded Activity history. A new receiver or re-enrollment after disable
 starts at the then-current Activity tail. Use one controller per state database.
 
+#### Notification setup drafts
+
+The private controller Settings can save a draft for a direct HTTPS receiver
+with its pinned public IP and a write-only signing secret. Saving a draft
+does not enable delivery or send a test. An existing environment-managed
+receiver remains locked. The browser only gets the draft revision, preset,
+address family and presence of a signing secret; editing requires entering
+the receiver URL, IP and signing secret again.
+
+On Linux, the controller saves the draft using authenticated encryption in
+its local mode-0700 state directory. The mode-0600 key is created on first save.
+The key and encrypted draft are separate files alongside, not inside,
+SQLite. A missing or wrong key prevents reading or replacing the saved
+draft; preserve both files for recovery and protect access to the entire
+directory. Encryption does not protect against a reader who can also read
+the key. Use local durable storage with working file locks. This draft flow
+does not yet provide activation or removal.
+
 ### Show enrolled services in Overview
 
 Enable host observations separately from the manual and Pangolin-only

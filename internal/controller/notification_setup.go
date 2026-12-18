@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -43,10 +44,21 @@ func (e *settingsEndpoints) notificationSetup(w http.ResponseWriter, r *http.Req
 	if e.notificationEnv {
 		mode = "environment"
 	}
+	private := e.privateNotificationReview(r)
+	canReview := private && mode == "off" && !e.readOnly && !e.isDraining()
+	var saved *notices.DraftMetadata
+	var draftAvailable bool
+	if private && e.notificationDrafts != nil {
+		var err error
+		saved, err = e.notificationDrafts.Metadata()
+		draftAvailable = err == nil && canReview
+	}
 	respondJSON(w, http.StatusOK, struct {
-		Mode            string `json:"mode"`
-		ReviewAvailable bool   `json:"reviewAvailable"`
-	}{Mode: mode, ReviewAvailable: mode == "off" && !e.readOnly && !e.isDraining() && e.privateNotificationReview(r)})
+		Mode            string                 `json:"mode"`
+		ReviewAvailable bool                   `json:"reviewAvailable"`
+		DraftAvailable  bool                   `json:"draftAvailable"`
+		SavedDraft      *notices.DraftMetadata `json:"savedDraft,omitempty"`
+	}{Mode: mode, ReviewAvailable: canReview, DraftAvailable: draftAvailable, SavedDraft: saved})
 }
 
 func (e *settingsEndpoints) reviewNotificationSetup(w http.ResponseWriter, r *http.Request) {
@@ -54,8 +66,7 @@ func (e *settingsEndpoints) reviewNotificationSetup(w http.ResponseWriter, r *ht
 		problem(w, http.StatusConflict, "Notification enrollment is managed by the controller environment")
 		return
 	}
-	origins := r.Header.Values("Origin")
-	if !e.privateNotificationReview(r) || len(origins) != 1 || origins[0] != effectiveRequestOrigin(r, e.trustedProxies) {
+	if !e.acceptsPrivateNotificationSetup(r) {
 		problem(w, http.StatusForbidden, "Review notification settings from the private controller origin")
 		return
 	}
@@ -73,4 +84,52 @@ func (e *settingsEndpoints) reviewNotificationSetup(w http.ResponseWriter, r *ht
 		return
 	}
 	respondJSON(w, http.StatusOK, review)
+}
+
+func (e *settingsEndpoints) acceptsPrivateNotificationSetup(r *http.Request) bool {
+	origins := r.Header.Values("Origin")
+	return e.privateNotificationReview(r) && len(origins) == 1 && origins[0] == effectiveRequestOrigin(r, e.trustedProxies)
+}
+
+func (e *settingsEndpoints) saveNotificationDraft(w http.ResponseWriter, r *http.Request) {
+	if !e.acceptsPrivateNotificationSetup(r) {
+		problem(w, http.StatusForbidden, "Save notification settings from the private controller origin")
+		return
+	}
+	if e.notificationEnv {
+		problem(w, http.StatusConflict, "Notification enrollment is managed by the controller environment")
+		return
+	}
+	if e.notificationDrafts == nil {
+		problem(w, http.StatusServiceUnavailable, "Private notification draft storage is not available")
+		return
+	}
+	var candidate struct {
+		Revision      *int64 `json:"revision"`
+		Endpoint      string `json:"endpoint"`
+		PinnedIP      string `json:"pinnedIP"`
+		Preset        string `json:"preset"`
+		SigningSecret string `json:"signingSecret"`
+	}
+	if !decodeInventory(w, r, &candidate) {
+		return
+	}
+	if candidate.Revision == nil {
+		problem(w, http.StatusBadRequest, "Expected a notification draft revision")
+		return
+	}
+	saved, err := e.notificationDrafts.Save(notices.DraftInput{
+		Revision: *candidate.Revision, Endpoint: candidate.Endpoint, PinnedIP: candidate.PinnedIP,
+		Preset: candidate.Preset, SigningSecret: candidate.SigningSecret,
+	})
+	switch {
+	case errors.Is(err, notices.ErrInvalidDraft):
+		problem(w, http.StatusBadRequest, "Use an approved exact HTTPS receiver, pinned public IP, and 16–1024 printable non-space signing characters")
+	case errors.Is(err, notices.ErrStaleDraft), errors.Is(err, notices.ErrDraftBusy):
+		problem(w, http.StatusConflict, "Notification draft changed or is being saved; reload before saving")
+	case err != nil:
+		problem(w, http.StatusServiceUnavailable, "Could not save the encrypted notification draft")
+	default:
+		respondJSON(w, http.StatusOK, saved)
+	}
 }
