@@ -275,3 +275,47 @@ an exact digest observed locally for the same official repository. A
 plain tag, unavailable metadata, or a changed container is not a matched
 pin. The collector makes no image pulls, does not run a command inside
 the service, and does not certify the running binary or approve updates.
+
+### Stage an approved recovery copy on an enrolled Linux workstation
+
+`stage-enrolled-rescue` is an operator command, not a managed-host deployment.
+Give the workstation three existing, separate 0700 directories for ciphertext,
+new restore copies and job journals. Keep the 0600 recovery identity and the
+0600 enrollment on that workstation, off the controller. For example:
+
+```json
+{
+  "destinationId": "rescue-workstation",
+  "profile": "without-crowdsec",
+  "vault": "/private/recovery/vault",
+  "restoreRoot": "/private/recovery/copies",
+  "journalRoot": "/private/recovery/jobs",
+  "identityFile": "/private/recovery/recovery.identity"
+}
+```
+
+The profile records intent (`with-crowdsec` or `without-crowdsec`). Staging
+validates the bundle and Pangolin SQLite; it does not verify CrowdSec,
+execute archived Compose, start services or touch DNS.
+
+```sh
+pangolin-backup stage-enrolled-rescue --enrollment ./enrollment.json \
+  --job recovery-001 --backup my-backup --sha256 "$BACKUP_SHA256" --preview
+pangolin-backup stage-enrolled-rescue --enrollment ./enrollment.json \
+  --job recovery-001 --backup my-backup --sha256 "$BACKUP_SHA256" --approve "$REVIEW_SHA256"
+pangolin-backup stage-enrolled-rescue --enrollment ./enrollment.json \
+  --job recovery-001 --backup my-backup --sha256 "$BACKUP_SHA256" --status --approve "$REVIEW_SHA256"
+```
+
+`my-backup.age` must already be in the enrolled vault and inaccessible to
+other users. The preview reads only ciphertext (up to 512 MiB) and checks
+that the job and destination do not exist; it does not read the recovery key
+or reserve anything. Approval binds the exact job, copy, destination and
+local enrollment, but is not a remote authentication credential. Run it only
+from the trusted workstation. Changes to the reviewed inputs require a new
+review. Preparation caps plaintext at 128 MiB and 1,000 manifest entries.
+On success, the job-named directory under the restore root contains the
+verified standalone SQLite bundle. The separate private journal records
+the completed result; a missing or unconfirmed result is not evidence of
+success. An admitted job ID is never replayed. Leave its journal intact
+and inspect the destination after interruption before reviewing a new job.
