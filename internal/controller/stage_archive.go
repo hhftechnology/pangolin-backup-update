@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
+	"github.com/hhftechnology/pangolin-backup-update/internal/rescuestage"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
@@ -23,6 +24,7 @@ type StageArchiveOptions struct {
 	RecoveryVerifier, RetentionQuarantine         string
 	AllowEncryptedExport                          string
 	RecoveryProfile                               string
+	RescueMailbox                                 string
 }
 
 type stageArchiveStore interface {
@@ -82,6 +84,9 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 	}
 	if opts.AllowEncryptedExport != "" && (opts.AllowEncryptedExport != "1" || runtime.GOOS != "linux" || scope == "") {
 		return nil, errors.New("encrypted export requires Linux and an explicit compatible source/vault enrollment")
+	}
+	if opts.RescueMailbox != "" && (runtime.GOOS != "linux" || !rescuestage.ValidMailbox(opts.RescueMailbox) || scope == "" || opts.StackStageDirectory == "") {
+		return nil, errors.New("the rescue staging worker requires Linux, a private mailbox directory and a scoped recovery bundle")
 	}
 	e.config, e.scope, e.keep = opts, scope, keep
 	return e, nil
@@ -162,6 +167,7 @@ func (e *stagedArchiveEndpoints) respond(w http.ResponseWriter, ctx context.Cont
 			enrolled := e.enrolledSealedEntry(*entry)
 			entry.EncryptedExportAvailable = enrolled && e.config.AllowEncryptedExport == "1"
 			entry.OfflineRescueAvailable = enrolled && e.config.StackStageDirectory != ""
+			entry.RescueStageAvailable = entry.OfflineRescueAvailable && e.config.RescueMailbox != ""
 		}
 	}
 	if e.config.ID != "" {

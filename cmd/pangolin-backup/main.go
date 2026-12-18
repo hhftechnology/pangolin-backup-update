@@ -161,6 +161,7 @@ func run(ctx context.Context) (result error) {
 			RetentionScopeID:      env("PABU_ARCHIVE_RETENTION_SCOPE", ""), RetentionKeep: env("PABU_ARCHIVE_KEEP_RECENT", ""),
 			RecoveryVerifier:     env("PABU_ARCHIVE_RECOVERY_VERIFIER", ""),
 			RecoveryProfile:      env("PABU_ARCHIVE_RECOVERY_PROFILE", ""),
+			RescueMailbox:        env("PABU_ARCHIVE_RESCUE_MAILBOX", ""),
 			RetentionQuarantine:  env("PABU_ARCHIVE_RETENTION_QUARANTINE", ""),
 			AllowEncryptedExport: env("PABU_ARCHIVE_ALLOW_ENCRYPTED_EXPORT", ""),
 			VaultDirectory:       env("PABU_ARCHIVE_VAULT_DIRECTORY", ""), Recipient: env("PABU_ARCHIVE_PUBLIC_RECIPIENT", ""),

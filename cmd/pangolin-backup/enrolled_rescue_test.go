@@ -2,18 +2,22 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
+	"github.com/hhftechnology/pangolin-backup-update/internal/rescuestage"
 )
 
 func TestEnrolledRescueStage(t *testing.T) {
@@ -159,5 +163,66 @@ func TestEnrolledRescueStage(t *testing.T) {
 	}
 	write(e.IdentityFile, []byte(id.String()+"\n"))
 	wantFailure(failed.JobID, archiveID, digest, "--approve", failed.ReviewSHA256)
+
+	testPrivateRescueWorker(t, enrollment, archiveID, digest)
+}
+
+func testPrivateRescueWorker(t *testing.T, enrollment, archive, digest string) {
+	t.Helper()
+	short, err := os.MkdirTemp("", "pabu-worker-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(short); err != nil {
+			t.Error(err)
+		}
+	})
+	mailbox := short
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	done := make(chan error, 1)
+	go func() { done <- serveEnrolledRescue(ctx, []string{"--mailbox", mailbox, "--enrollment", enrollment}) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("staging worker did not stop")
+		}
+	})
+	request := rescuestage.Request{Action: rescuestage.Preview, JobID: "mailbox-tested", BackupID: archive,
+		CiphertextSHA256: digest, Profile: "without-crowdsec"}
+	var reply rescuestage.Reply
+	for range 80 {
+		reply, err = rescuestage.Call(ctx, mailbox, request)
+		if err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err != nil || reply.Review == nil || !reply.Review.Matches(request) {
+		t.Fatalf("worker did not review exact scope: %v", err)
+	}
+	request.Action, request.ReviewSHA256 = rescuestage.Approve, reply.Review.ReviewSHA256
+	wrong := request
+	wrong.Profile = "with-crowdsec"
+	if _, err := rescuestage.Call(ctx, mailbox, wrong); !errors.Is(err, rescuestage.ErrHeld) {
+		t.Fatalf("worker accepted a different profile: %v", err)
+	}
+	prepared, err := rescuestage.Call(ctx, mailbox, request)
+	if err != nil || prepared.Outcome == nil || prepared.Outcome.State != "prepared" {
+		t.Fatalf("worker did not prepare reviewed copy: %v", err)
+	}
+	if _, err := rescuestage.Call(ctx, mailbox, request); !errors.Is(err, rescuestage.ErrHeld) {
+		t.Fatalf("worker replayed approval: %v", err)
+	}
+	request.Action = rescuestage.Status
+	historical, err := rescuestage.Call(ctx, mailbox, request)
+	if err != nil || historical.Outcome == nil || *historical.Outcome != *prepared.Outcome {
+		t.Fatalf("worker did not return durable result: %v", err)
+	}
 
 }

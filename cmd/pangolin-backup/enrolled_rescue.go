@@ -80,7 +80,11 @@ func relativePath(base, target string) string {
 	return rel
 }
 
-func runEnrolledRescue(ctx context.Context, args []string, out io.Writer) (resultErr error) {
+func runEnrolledRescue(ctx context.Context, args []string, out io.Writer) error {
+	return runEnrolledRescueForProfile(ctx, args, out, "")
+}
+
+func runEnrolledRescueForProfile(ctx context.Context, args []string, out io.Writer, profile string) (resultErr error) {
 	if runtime.GOOS != "linux" {
 		return errors.ErrUnsupported
 	}
@@ -100,6 +104,9 @@ func runEnrolledRescue(ctx context.Context, args []string, out io.Writer) (resul
 	e, err := readRescueEnrollment(*path)
 	if err != nil {
 		return err
+	}
+	if profile != "" && e.Profile != profile {
+		return errors.New("staging worker profile does not match the reviewed controller enrollment")
 	}
 	r := rescueStageReview{JobID: *job, BackupID: *archive, CiphertextSHA256: *digest, DestinationID: e.DestinationID, Profile: e.Profile}
 	bound, err := json.Marshal(struct {

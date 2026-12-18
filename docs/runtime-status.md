@@ -319,3 +319,32 @@ verified standalone SQLite bundle. The separate private journal records
 the completed result; a missing or unconfirmed result is not evidence of
 success. An admitted job ID is never replayed. Leave its journal intact
 and inspect the destination after interruption before reviewing a new job.
+
+### Connect Backups to the local staging worker
+
+On the Linux recovery workstation, create a dedicated, empty 0700 mailbox
+directory, separate from the vault, restore root and journal. Run one worker:
+
+```sh
+pangolin-backup serve-enrolled-rescue --enrollment ./enrollment.json \
+  --mailbox /private/recovery/mailbox
+```
+
+Set `PABU_ARCHIVE_RESCUE_MAILBOX` to that directory as seen by the controller.
+It is off by default and requires a scoped Pangolin recovery bundle. Share
+only this private mailbox with the worker's numeric UID. Do not share its
+identity, enrollment file, restore root or job journal with the controller.
+Access to the mailbox is authority to request restricted staging. It is
+not a general-purpose upload directory. The worker exposes no network
+listener and rejects requests older than its current process. It checks
+that its intended profile matches the current controller enrollment.
+
+For a sealed backup in the current vault, open **Stage a recovery copy** in
+Backups. Review the worker destination, then explicitly approve. The
+worker checks the encrypted fingerprint and writes only a new private copy.
+Reloading the same tab preserves the job reference for **Check staging
+status**; the private result survives a worker restart. After losing a
+response, check that job rather than resubmitting approval. This stages
+files only, not a running service, signed evidence or DNS cutover. The
+worker removes expired temporary mailbox tickets after 15 minutes; that
+does not modify the vault, restored files or job journal.

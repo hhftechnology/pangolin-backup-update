@@ -85,6 +85,52 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
     const sealed = await (await client('GET')).json()
     assert.match(sealed.attempt.ciphertextSHA256, /^[0-9a-f]{64}$/)
     await page.waitForFunction(digest => document.body.innerText.includes(digest), {}, sealed.attempt.ciphertextSHA256)
+    if (process.env.PABU_TEST_RESCUE_WORKER === '1') {
+      const entry = sealed.history.find(item => item.stageId === config.stageId)
+      assert.equal(entry.rescueStageAvailable, true)
+      const post = (body, headers = { authorization: auth, origin: origin.origin }) =>
+        fetch(new URL(`/api/v1/staged-archives/${config.stageId}/rescue-stage`, origin), {
+          method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(8000),
+          headers: { ...headers, 'content-type': 'application/json' },
+        })
+      const request = { action: 'preview', jobId: 'worker-e2e-denied', ciphertextSHA256: entry.ciphertextSHA256 }
+      assert.equal((await post(request, { origin: origin.origin })).status, 401)
+      assert.equal((await post(request, { authorization: auth, origin: 'https://other.invalid' })).status, 403)
+      assert.equal((await post({ ...request, ciphertextSHA256: '0'.repeat(64) })).status, 409)
+      assert.equal((await post({ ...request, destination: '/not-an-enrolled-destination' })).status, 400)
+      const endpoint = '/rescue-stage'
+      await page.locator('summary::-p-text(Stage a recovery copy)').click()
+      const [preview] = await Promise.all([
+        page.waitForResponse(response => response.url().endsWith(endpoint)),
+        page.locator('button::-p-text(Review recovery staging)').click(),
+      ])
+      assert.equal(preview.status(), 200)
+      const review = await preview.json()
+      assert.equal(review.ciphertextSHA256, entry.ciphertextSHA256)
+      assert.equal(review.destinationId, 'local-enrolled-recovery')
+      assert.equal((await post({ action: 'approve', jobId: review.jobId, ciphertextSHA256: review.ciphertextSHA256,
+        reviewSha256: '0'.repeat(64) })).status, 409)
+      const [approval] = await Promise.all([
+        page.waitForResponse(response => response.url().endsWith(endpoint)),
+        page.locator('button::-p-text(Approve and stage this backup)').click(),
+      ])
+      assert.equal(approval.status(), 200)
+      const staged = await approval.json()
+      assert.equal(staged.state, 'prepared')
+      assert.deepEqual(staged.review, review)
+      await page.reload()
+      await page.locator('summary::-p-text(Stage a recovery copy)').click()
+      await page.locator('button::-p-text(Check staging status)').click()
+      await page.waitForFunction(() => document.body.innerText.includes('Recovery copy staged. Services have not been started or verified.'))
+      assert.equal((await post({ action: 'approve', jobId: review.jobId, ciphertextSHA256: review.ciphertextSHA256,
+        reviewSha256: review.reviewSha256 })).status, 409)
+      if (process.env.PABU_TEST_WORKER_CAPTURE) {
+        await page.evaluate(() => [...document.querySelectorAll('summary')].find(el =>
+          el.textContent?.includes('Stage a recovery copy'))?.scrollIntoView({ block: 'center' }))
+        await page.screenshot({ path: process.env.PABU_TEST_WORKER_CAPTURE, type: 'webp', quality: 90 })
+      }
+      console.log('PASS: browser review, authorized staging and reconnect used the real private worker; replay refused')
+    }
     if (process.env.PABU_TEST_OFFLINE_RESCUE === '1') {
       const name = `${config.stageId}.age`
       const recovery = sealed.history.find(entry => entry.stageId === config.stageId)
