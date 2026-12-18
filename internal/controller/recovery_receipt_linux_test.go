@@ -9,12 +9,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"filippo.io/age"
 	"github.com/hhftechnology/pangolin-backup-update/internal/rescueproof"
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
 func TestRecoveryReceiptRequiresCurrentChallengeAndMatchingVaultCopy(t *testing.T) {
@@ -135,5 +137,90 @@ func checkRecoveryEnrollment(t *testing.T, profile string) {
 	assertStatus(t, request(route+"recovery-receipt", receipt), http.StatusConflict)
 	if got, err := os.ReadFile(file); err != nil || string(got) != string(archive) {
 		t.Fatalf("accepting a receipt touched the vault: %v", err)
+	}
+}
+
+// Exercises the signed receipt store through the authenticated migration API.
+// The stored receipt fixture is signed by the provisioned test key.
+func TestMigrationRecoveryReferenceBindsExactDraftAndCiphertext(t *testing.T) {
+	pub, signer, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ageKey, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := StageArchiveOptions{
+		ID: "migration-backup", Recipient: ageKey.Recipient().String(), StageDirectory: t.TempDir(),
+		VaultDirectory: t.TempDir(), StackStageDirectory: t.TempDir(), SQLiteSourceDirectory: t.TempDir(),
+		RetentionScopeID: "migration", RecoveryVerifier: hex.EncodeToString(pub), RecoveryProfile: rescueproof.ProfileWithoutCrowdSec,
+	}
+	for _, dir := range []string{opts.StageDirectory, opts.VaultDirectory, opts.StackStageDirectory, opts.SQLiteSourceDirectory} {
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, e := inventoryFixture(t, InventoryOptions{StageArchive: opts})
+	req := func(method, path string, body any) *httptest.ResponseRecorder {
+		return inventoryRequest(t, h, method, path, body, inventoryOrigin, true)
+	}
+	src := assertDecoded[state.Host](t, req("POST", "/hosts", fixtureHost()), 201)
+	input := fixtureHost()
+	input.Name, input.Role, input.IP, input.HostKeyFingerprint = "Other host", "destination", "9.9.9.9", "SHA256:BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	dst := assertDecoded[state.Host](t, req("POST", "/hosts", input), 201)
+	rec := assertDecoded[state.Domain](t, req("POST", "/domains", fixtureDomain(src.ID)), 201)
+	revision := int64(0)
+	draftPayload := rehearsalPayload{ExpectedRevision: &revision, SourceID: src.ID, DestinationID: dst.ID, DomainIDs: []int64{rec.ID}, DestinationIPv4: "8.8.4.4"}
+	assertStatus(t, req("PUT", "/rehearsal-draft", draftPayload), 200)
+	data := []byte("stable fixture encrypted-file bytes")
+	digest := sha256.Sum256(data)
+	now := time.Now()
+	challenge := rescueproof.Challenge{Nonce: strings.Repeat("a", 64), Scope: e.archive.scope, ArchiveSHA256: hex.EncodeToString(digest[:]),
+		IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Minute).Unix(), Profile: opts.RecoveryProfile, StageJobID: "job-1", StageReviewSHA256: strings.Repeat("f", 64)}
+	if err := e.archive.db.ReserveScopedStageArchive(t.Context(), opts.ID, now, e.archive.scope); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.archive.db.FinishStageArchive(t.Context(), opts.ID, challenge.ArchiveSHA256, now); err != nil {
+		t.Fatal(err)
+	}
+	store := e.archive.verifier.db
+	fingerprint := e.archive.verifier.fingerprint
+	if err := store.IssueRecoveryChallenge(t.Context(), opts.ID, fingerprint, challenge, now); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := rescueproof.Sign(challenge, signer, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordRecoveryReceipt(t.Context(), opts.ID, fingerprint, receipt, now); err != nil {
+		t.Fatal(err)
+	}
+	body := rehearsalRecoverySelection{Revision: 1, BackupID: opts.ID, Digest: challenge.ArchiveSHA256, JobID: challenge.StageJobID, Review: challenge.StageReviewSHA256, CompletedAt: receipt.CompletedAt}
+	const path = "/rehearsal-draft/recovery-reference"
+	assertStatus(t, inventoryRequest(t, h, "POST", path, body, inventoryOrigin, false), 401)
+	assertStatus(t, inventoryRequest(t, h, "POST", path, body, "https://untrusted.example.test", true), 403)
+	assertStatus(t, req("POST", path, body), 409) // No confirmed vault bytes.
+	file := filepath.Join(opts.VaultDirectory, opts.ID+".age")
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	wrong := body
+	wrong.JobID = "other-job"
+	assertStatus(t, req("POST", path, wrong), 409)
+	assertStatus(t, req("POST", path, body), 204)
+	assertStatus(t, req("POST", path, body), 204)
+	saved := assertDecoded[rehearsalResponse](t, req("GET", "/rehearsal-draft", nil), 200).Draft
+	ref := saved.RecoveryReference
+	if ref == nil || ref.StageJobID != body.JobID || ref.CiphertextSHA256 != body.Digest ||
+		ref.StageReviewSHA256 != body.Review || ref.CompletedAt != receipt.CompletedAt ||
+		!slices.Contains(saved.Blockers, "cutover_not_available") || !slices.Contains(saved.Blockers, "verified_restore_required") {
+		t.Fatalf("reference or held gates did not persist: %+v", saved)
+	}
+	revision = 1
+	assertStatus(t, req("PUT", "/rehearsal-draft", draftPayload), 200)
+	assertStatus(t, req("POST", path, body), 409)
+	if d := assertDecoded[rehearsalResponse](t, req("GET", "/rehearsal-draft", nil), 200).Draft; d.Revision != 2 || d.RecoveryReference != nil {
+		t.Fatalf("a new revision inherited a historical reference: %+v", d)
 	}
 }

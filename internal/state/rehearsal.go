@@ -51,11 +51,12 @@ type RehearsalRecord struct {
 }
 
 type RehearsalSnapshot struct {
-	Selection   RehearsalSelection `json:"selection"`
-	Source      RehearsalPeer      `json:"source"`
-	Destination RehearsalPeer      `json:"destination"`
-	Records     []RehearsalRecord  `json:"records"`
-	Blockers    []string           `json:"blockers"`
+	Selection         RehearsalSelection          `json:"selection"`
+	Source            RehearsalPeer               `json:"source"`
+	Destination       RehearsalPeer               `json:"destination"`
+	Records           []RehearsalRecord           `json:"records"`
+	Blockers          []string                    `json:"blockers"`
+	RecoveryReference *RehearsalRecoveryReference `json:"recoveryReference,omitempty"`
 }
 
 type RehearsalDraft struct {
@@ -203,9 +204,13 @@ func (s *Store) Rehearsal(ctx context.Context) (result *RehearsalDraft, resultEr
 		return nil, fmt.Errorf("begin rehearsal draft read: %w", err)
 	}
 	defer finishTx(tx, &resultErr)
+	return readRehearsal(ctx, tx)
+}
+
+func readRehearsal(ctx context.Context, tx *sql.Tx) (*RehearsalDraft, error) {
 	var draft RehearsalDraft
 	var inventoryIdentity, payload []byte
-	err = tx.QueryRowContext(ctx, "SELECT revision, snapshot, identity, saved_at FROM rehearsal_draft WHERE id = 1").
+	err := tx.QueryRowContext(ctx, "SELECT revision, snapshot, identity, saved_at FROM rehearsal_draft WHERE id = 1").
 		Scan(&draft.Revision, &payload, &inventoryIdentity, &draft.SavedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

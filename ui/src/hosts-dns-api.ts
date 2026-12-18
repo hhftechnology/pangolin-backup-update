@@ -59,9 +59,9 @@ function isDomain(value: unknown): value is Domain {
 
 async function api(
   resource: 'hosts' | 'domains' | 'rehearsal-draft', method: 'GET' | 'POST' | 'PUT' | 'DELETE',
-  id?: number, body?: HostValues | DomainValues | RehearsalSelection | { revision: number }, signal?: AbortSignal, operation?: 'check' | 'preflight' | 'provider-check',
+  id?: number, body?: HostValues | DomainValues | RehearsalSelection | { revision: number } | (Omit<RehearsalRecoveryReference, 'profile'> & { revision: number }), signal?: AbortSignal, operation?: 'check' | 'preflight' | 'provider-check' | 'recovery-reference',
 ): Promise<Response> {
-  const timeout = AbortSignal.timeout(operation === 'preflight' ? 16000 : 8000)
+  const timeout = AbortSignal.timeout(operation === 'preflight' || operation === 'recovery-reference' ? 16000 : 8000)
   const response = await fetch('/api/v1/' + resource + (id === undefined ? '' : '/' + id) + (operation ? '/' + operation : ''), {
     method, credentials: 'same-origin', cache: 'no-store',
     headers: body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
@@ -156,7 +156,20 @@ export async function observeProvider(id: number): Promise<ProviderObservation> 
 type RehearsalPeer = { id: number; name: string; ip: string }
 type RehearsalRecord = { id: number; name: string; recordType: RecordType; provider: Provider; sourceIp: string; destinationIp?: string }
 export type RehearsalSelection = { expectedRevision: number; sourceId: number; destinationId: number; domainIds: number[]; destinationIpv4: string }
+export type RehearsalRecoveryReference = {
+  backupId: string; ciphertextSha256: string; stageJobId: string; stageReviewSha256: string; profile: string; completedAt: number
+}
+function isRehearsalRecoveryReference(value: unknown): value is RehearsalRecoveryReference {
+  const id = /^[a-z0-9][a-z0-9_-]{0,62}$/
+  const digest = /^[0-9a-f]{64}$/
+  return record(value) && typeof value.backupId === 'string' && id.test(value.backupId) &&
+    typeof value.stageJobId === 'string' && id.test(value.stageJobId) &&
+    typeof value.ciphertextSha256 === 'string' && digest.test(value.ciphertextSha256) &&
+    typeof value.stageReviewSha256 === 'string' && digest.test(value.stageReviewSha256) &&
+    typeof value.profile === 'string' && value.profile.length <= 80 && positiveId(value.completedAt) && value.completedAt < 8.64e12
+}
 export type RehearsalDraft = {
+  recoveryReference?: RehearsalRecoveryReference
   revision: number; savedAt: string; stale: boolean; source: RehearsalPeer; destination: RehearsalPeer
   selection: Omit<RehearsalSelection, 'expectedRevision' | 'destinationIpv4'> & { destinationIpv4?: string }; records: RehearsalRecord[]; blockers: string[]
 }
@@ -175,6 +188,7 @@ function rehearsalRecord(v: unknown): v is RehearsalRecord {
 function isRehearsalDraft(v: unknown): v is RehearsalDraft {
   return record(v) && positiveId(v.revision) && typeof v.savedAt === 'string' && typeof v.stale === 'boolean' &&
     rehearsalPeer(v.source) && rehearsalPeer(v.destination) &&
+    (v.recoveryReference === undefined || isRehearsalRecoveryReference(v.recoveryReference)) &&
     record(v.selection) && positiveId(v.selection.sourceId) && positiveId(v.selection.destinationId) &&
     (v.selection.destinationIpv4 === undefined || typeof v.selection.destinationIpv4 === 'string') &&
     Array.isArray(v.selection.domainIds) && v.selection.domainIds.length <= 256 && v.selection.domainIds.every(positiveId) &&
@@ -194,10 +208,15 @@ export async function saveRehearsal(selection: RehearsalSelection): Promise<Rehe
   return data.draft
 }
 
-
 export async function observeRehearsalHosts(revision: number, signal: AbortSignal) {
   const response = await api('rehearsal-draft', 'POST', undefined, { revision }, signal, 'preflight')
   const data: unknown = await response.json()
   if (!record(data) || data.revision !== revision) throw new Error('The controller returned a different draft revision.')
   return { source: parseHostPreflight(data.source), destination: parseHostPreflight(data.destination) }
+}
+
+
+export async function attachRehearsalRecovery(revision: number, reference: RehearsalRecoveryReference, signal: AbortSignal) {
+  const { backupId, ciphertextSha256, stageJobId, stageReviewSha256, completedAt } = reference
+  await api('rehearsal-draft', 'POST', undefined, { revision, backupId, ciphertextSha256, stageJobId, stageReviewSha256, completedAt }, signal, 'recovery-reference')
 }

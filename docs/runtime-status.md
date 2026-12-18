@@ -399,3 +399,9 @@ a paired result. No partial report is returned after a failure. The browser
 expires observations after five minutes. Free space and occupied ports are
 observations only: listener ownership, restored application and route parity,
 DNS readiness, and cutover authorization still require separate checks.
+
+A draft can also retain one explicitly selected signed, isolated recovery
+reference per revision. The controller checks the exact staging job, review,
+receipt and encrypted copy in the current vault before binding it. A new
+revision does not inherit that reference. This is historical evidence, not
+a retention hold, source identity, VPS verification or authorization.

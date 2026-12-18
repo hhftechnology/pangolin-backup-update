@@ -6,6 +6,7 @@ import { Card } from './yads/components/Card'
 import { Link } from './yads/components/Link'
 import { Input } from './yads/components/Input/Input'
 import { Heading, Text } from './yads/components/Text'
+import { RehearsalRecovery } from './RehearsalRecovery'
 import { RehearsalPreflight } from './RehearsalPreflight'
 import { RouteParityReview } from './RouteParityReview'
 import { focusRing } from './yads/lib/focus'
@@ -223,6 +224,7 @@ export function Rehearsal() {
       </Card>}
       {draft && savedSelectionVisible && <div key={draft.revision} className="flex flex-col gap-4">
         <RehearsalPreflight revision={draft.revision} />
+        <RehearsalRecovery draft={draft} onAttached={setDraft} />
         <RouteParityReview draft={draft} />
       </div>}
     </>}

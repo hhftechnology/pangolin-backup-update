@@ -182,6 +182,47 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
             await page.screenshot({ path: process.env.PABU_TEST_JOB_RECEIPT_CAPTURE, type: 'webp', quality: 90 })
           }
           console.log('PASS: the real UI/controller recorded the scoped signed test receipt and refused generic or swapped proof')
+          if (process.env.PABU_TEST_MIGRATION_REFERENCE === '1') {
+            const inventory = async (path, method, input, expected = 200) => {
+              const response = await fetch(new URL('/api/v1/' + path, origin), {
+                method, signal: AbortSignal.timeout(10000), body: input === undefined ? undefined : JSON.stringify(input),
+                headers: { authorization: auth, origin: origin.origin, 'content-type': 'application/json' },
+              })
+              assert.equal(response.status, expected)
+              return response.json()
+            }
+            const host = n => ({ name: n === 1 ? 'Isolated source' : 'Isolated destination', role: n === 1 ? 'source' : 'destination',
+              ip: n === 1 ? '8.8.8.8' : '9.9.9.9', sshPort: 22, sshUser: 'pabu', credentialRef: '',
+              hostKeyFingerprint: 'SHA256:' + Buffer.alloc(32, n).toString('base64').replace(/=+$/, '') })
+            const source = await inventory('hosts', 'POST', host(1), 201)
+            const destination = await inventory('hosts', 'POST', host(2), 201)
+            const record = await inventory('domains', 'POST', { name: 'isolated-migration.example.test', provider: 'manual',
+              zoneId: '', hostId: source.id, recordType: 'A', expectedIp: '8.8.8.8' }, 201)
+            await inventory('rehearsal-draft', 'PUT', { expectedRevision: 0, sourceId: source.id, destinationId: destination.id,
+              domainIds: [record.id], destinationIpv4: '8.8.4.4' })
+            await page.goto(new URL('/#rehearsal', origin).href)
+            await page.locator('button::-p-text(Find a signed staging job)').click()
+            const [journal] = await Promise.all([
+              page.waitForResponse(response => response.url().endsWith('/recovery-reference') && response.request().method() === 'POST'),
+              page.locator('button::-p-text(Attach this recovery reference)').click(),
+            ])
+            assert.equal(journal.status(), 204)
+            await page.reload()
+            await page.waitForFunction(() => document.body.innerText.includes('Saved with this revision as a historical reference'))
+            const { draft } = await inventory('rehearsal-draft', 'GET')
+            assert.equal(draft.recoveryReference.stageJobId, review.jobId)
+            assert.equal(draft.recoveryReference.stageReviewSha256, review.reviewSha256)
+            assert.equal(draft.recoveryReference.ciphertextSha256, review.ciphertextSHA256)
+            assert.ok(draft.blockers.includes('cutover_not_available'))
+            assert.ok(draft.blockers.includes('verified_restore_required'))
+            if (process.env.PABU_TEST_MIGRATION_CAPTURE) {
+              await page.evaluate(() => [...document.querySelectorAll('h3')].find(el =>
+                el.textContent === 'Isolated recovery reference')?.scrollIntoView({ block: 'start' }))
+              await page.screenshot({ path: process.env.PABU_TEST_MIGRATION_CAPTURE, type: 'webp', quality: 90 })
+            }
+            console.log('PASS: migration draft retained the exact signed isolated job after reload and kept cutover blocked')
+          }
+
         } finally {
           await cdp.detach()
           await rm(temp, { recursive: true, force: true })
