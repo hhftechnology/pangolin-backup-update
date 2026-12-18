@@ -221,7 +221,19 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 				return
 			}
 		}
-		respondJSON(w, http.StatusOK, status)
+		var attempts []state.WebhookAttempt
+		if settings.notificationHistory != nil {
+			var err error
+			attempts, err = settings.notificationHistory(r.Context())
+			if err != nil {
+				problem(w, http.StatusServiceUnavailable, "Could not read notification delivery history")
+				return
+			}
+		}
+		respondJSON(w, http.StatusOK, struct {
+			state.WebhookStatus
+			RecentAttempts []state.WebhookAttempt `json:"recentAttempts,omitempty"`
+		}{status, attempts})
 	})
 	mux.HandleFunc("POST /api/v1/notification-test", settings.testNotification)
 	releaseChecker := newUpdateCheck(settings.acceptsMutation)

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 const webhookSchema = `
@@ -250,4 +251,44 @@ func (s *Store) ReadWebhookStatus(ctx context.Context, receiver string) (Webhook
 	}
 	status.Event, status.EventAt = event.String, at.String
 	return status, nil
+}
+
+// WebhookAttempt is a redacted delivery record for the current enrollment.
+type WebhookAttempt struct {
+	EventID       int64  `json:"eventId"`
+	Action        string `json:"action"`
+	OccurredAt    string `json:"occurredAt"`
+	Attempts      int    `json:"attempts"`
+	Status        string `json:"status"`
+	NextAttemptAt string `json:"nextAttemptAt,omitempty"`
+}
+
+func (s *Store) ReadWebhookAttempts(ctx context.Context, receiver string) (_ []WebhookAttempt, resultErr error) {
+	rows, err := s.db.QueryContext(ctx, `
+	 SELECT o.audit_id, o.action, o.occurred_at, o.attempts, o.status, o.next_attempt_at
+	 FROM webhook_outbox o
+	 JOIN webhook_cursor w ON w.id=1 AND o.receiver=w.receiver
+	 WHERE w.receiver=?
+	 ORDER BY o.audit_id DESC LIMIT 10
+	`, receiver)
+	if err != nil {
+		return nil, fmt.Errorf("read notification attempts: %w", err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, rows.Close()) }()
+	items := make([]WebhookAttempt, 0, 10)
+	for rows.Next() {
+		var item WebhookAttempt
+		var next int64
+		if err := rows.Scan(&item.EventID, &item.Action, &item.OccurredAt, &item.Attempts, &item.Status, &next); err != nil {
+			return nil, fmt.Errorf("read notification attempt: %w", err)
+		}
+		if item.Status == "pending" && next > 0 {
+			item.NextAttemptAt = time.Unix(next, 0).UTC().Format(time.RFC3339)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read notification attempts: %w", err)
+	}
+	return items, nil
 }

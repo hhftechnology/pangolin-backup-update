@@ -43,18 +43,19 @@ type activityPageStore interface {
 }
 
 type settingsEndpoints struct {
-	defaults           Overview
-	origin             string
-	canonicalOrigin    string
-	db                 SettingsStore
-	inventory          *inventoryEndpoints
-	automatic          *AutomaticUpdate
-	updateSnapshot     string
-	notificationStatus func(context.Context) (state.WebhookStatus, error)
-	notificationTest   func(context.Context) state.WebhookStatus
-	readOnly           bool
-	draining           *atomic.Bool
-	trustedProxies     []netip.Prefix
+	defaults            Overview
+	origin              string
+	canonicalOrigin     string
+	db                  SettingsStore
+	inventory           *inventoryEndpoints
+	automatic           *AutomaticUpdate
+	updateSnapshot      string
+	notificationStatus  func(context.Context) (state.WebhookStatus, error)
+	notificationTest    func(context.Context) state.WebhookStatus
+	notificationHistory func(context.Context) ([]state.WebhookAttempt, error)
+	readOnly            bool
+	draining            *atomic.Bool
+	trustedProxies      []netip.Prefix
 }
 
 // DrainGate lets main.go switch the controller into 503-for-mutations and
@@ -82,6 +83,7 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 		settings.automatic = opt.AutomaticUpdate
 		settings.notificationStatus = opt.NotificationStatus
 		settings.notificationTest = opt.NotificationTest
+		settings.notificationHistory = opt.NotificationHistory
 		settings.updateSnapshot = opt.UpdateSnapshotPath
 		settings.readOnly = opt.ReadOnly
 		settings.draining = opt.Draining

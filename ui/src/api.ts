@@ -177,12 +177,60 @@ export async function readHealth(signal?: AbortSignal): Promise<HealthSummary> {
   }
 }
 
-export async function triggerNotificationTest(): Promise<{ outcome: string; event?: string; eventAt?: string }> {
-  const raw = await requestJson('/api/v1/notification-test', { method: 'POST', fallbackError: 'Notification test failed.' })
-  if (!isRecord(raw) || typeof raw.outcome !== 'string') throw new Error('Invalid notification test result')
+export type NotificationAttempt = {
+  eventId: number
+  action: string
+  occurredAt: string
+  attempts: number
+  status: 'pending' | 'inflight' | 'delivered' | 'failed'
+  nextAttemptAt?: string
+}
+
+function parseNotificationAttempt(value: unknown): NotificationAttempt | undefined {
+  if (!isRecord(value) ||
+    typeof value.eventId !== 'number' || !Number.isSafeInteger(value.eventId) || value.eventId <= 0 ||
+    typeof value.action !== 'string' || !/^[a-z_]{1,64}$/.test(value.action) ||
+    !isValidDateStamp(value.occurredAt) ||
+    typeof value.attempts !== 'number' || !Number.isSafeInteger(value.attempts) || value.attempts < 0 ||
+    (value.status !== 'pending' && value.status !== 'inflight' && value.status !== 'delivered' && value.status !== 'failed')) return undefined
+  return {
+    eventId: value.eventId, action: value.action, occurredAt: value.occurredAt, attempts: value.attempts, status: value.status,
+    nextAttemptAt: isValidDateStamp(value.nextAttemptAt) ? value.nextAttemptAt : undefined,
+  }
+}
+
+export type NotificationStatus = {
+  outcome: 'off' | 'none' | 'unconfirmed' | 'delivered'
+  event?: string
+  eventAt?: string
+  pending?: number
+  recentAttempts?: NotificationAttempt[]
+}
+
+export async function readNotificationStatus(signal?: AbortSignal): Promise<NotificationStatus> {
+  const raw = await requestJson('/api/v1/notification-status', {
+    signal, fallbackError: 'Could not read notification delivery status.',
+  })
+  if (!isRecord(raw) ||
+    (raw.outcome !== 'off' && raw.outcome !== 'none' && raw.outcome !== 'unconfirmed' && raw.outcome !== 'delivered')) {
+    throw new Error('Invalid notification delivery status')
+  }
   return {
     outcome: raw.outcome,
-    event: typeof raw.event === 'string' ? raw.event : undefined,
-    eventAt: typeof raw.eventAt === 'string' ? raw.eventAt : undefined,
+    recentAttempts: Array.isArray(raw.recentAttempts) ? raw.recentAttempts.slice(0, 10)
+      .map(parseNotificationAttempt).filter((entry): entry is NotificationAttempt => entry !== undefined) : undefined,
+    event: typeof raw.event === 'string' && /^[a-z_]{1,64}$/.test(raw.event) ? raw.event : undefined,
+    eventAt: isValidDateStamp(raw.eventAt) ? raw.eventAt : undefined,
+    pending: typeof raw.pending === 'number' && Number.isSafeInteger(raw.pending) && raw.pending >= 0
+      ? raw.pending : undefined,
   }
+}
+
+export async function triggerNotificationTest(): Promise<'off' | 'unconfirmed' | 'delivered'> {
+  const raw = await requestJson('/api/v1/notification-test', { method: 'POST', fallbackError: 'Notification test failed.' })
+  if (!isRecord(raw) ||
+    (raw.outcome !== 'off' && raw.outcome !== 'unconfirmed' && raw.outcome !== 'delivered')) {
+    throw new Error('Could not confirm whether the test reached the receiver.')
+  }
+  return raw.outcome
 }

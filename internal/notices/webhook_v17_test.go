@@ -60,6 +60,9 @@ func TestWebhookHMACSigningAndPresets(t *testing.T) {
 		t.Fatalf("expected 5 webhook deliveries, got %d", len(bodies))
 	}
 	for i, hdr := range headers {
+		if strings.Contains(string(bodies[i]), "scope:manual") || strings.Contains(string(bodies[i]), "\"subject\"") {
+			t.Fatalf("delivery %d disclosed a local audit subject", i)
+		}
 		ts := hdr.Get("X-PABU-Timestamp")
 		sig := hdr.Get("X-PABU-Signature")
 		if ts != "1766000000" {
@@ -143,10 +146,34 @@ func TestWebhookOutboxRetryAndConfirm(t *testing.T) {
 		t.Fatalf("expected queued retry pending after 502, got %+v %v", st, err)
 	}
 
+	attempts, err := w.RecentAttempts(ctx)
+	if err != nil || len(attempts) != 1 || attempts[0].Status != "pending" || attempts[0].Attempts != 1 ||
+		attempts[0].NextAttemptAt == "" || attempts[0].Action != "backup_sealed" {
+		t.Fatalf("retry was not exposed correctly: %+v (%v)", attempts, err)
+	}
+	eventID := attempts[0].EventID
+	if err := db.RetryWebhookOutbox(ctx, w.receiver, eventID, time.Now().Add(-time.Second).Unix(), 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.take(ctx); err != nil {
+		t.Fatal(err)
+	}
+	attempts, err = w.RecentAttempts(ctx)
+	if err != nil || len(attempts) != 1 || attempts[0].EventID != eventID || attempts[0].Status != "delivered" ||
+		attempts[0].Attempts != 2 || attempts[0].NextAttemptAt != "" {
+		t.Fatalf("confirmed retry was not exposed correctly: %+v (%v)", attempts, err)
+	}
+
 	// SendTest returns delivered immediately once receiver recovers.
 	res := w.SendTest(ctx)
 	if res.Outcome != "delivered" || res.Event != "webhook_test" {
 		t.Fatalf("unexpected SendTest outcome: %+v", res)
+	}
+	if err := db.EnrollWebhook(ctx, "replacement-receiver"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.RecentAttempts(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("previous enrollment saw delivery history: %+v (%v)", got, err)
 	}
 }
 

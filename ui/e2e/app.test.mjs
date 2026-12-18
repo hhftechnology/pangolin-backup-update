@@ -38,6 +38,7 @@ let schedulePause = { paused: false, revision: 0 }
 let schedulePauseRequests = []
 let automaticReleaseMode = 'off'
 let notificationStatus = { outcome: 'off' }
+let notificationTestRequests = 0
 let selectivePreviewRequests = []
 let selectivePreviewMode = 'review'
 let overviewMode = 'ok'
@@ -193,6 +194,11 @@ before(async () => {
     }
     if (req.url === '/api/v1/notification-status' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(notificationStatus))
+      return
+    }
+    if (req.url === '/api/v1/notification-test' && req.method === 'POST') {
+      notificationTestRequests++
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ outcome: 'unconfirmed' }))
       return
     }
     if (req.url?.startsWith('/api/v1/activity') && req.method === 'GET') {
@@ -507,6 +513,34 @@ test('Activity distinguishes private notification outcomes without showing recei
     await see('Acknowledgment does not confirm downstream delivery or processing.')
   } finally {
     notificationStatus = { outcome: 'off' }
+  }
+}))
+
+test('notification setup shows enrollment, and delivery tests require confirmation on a dark phone', () => withPage(async page => {
+  await page.setViewport({ width: 320, height: 760, isMobile: true, hasTouch: true })
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }])
+  notificationStatus = { outcome: 'delivered', recentAttempts: [
+    { eventId: 4, action: 'backup_sealed', occurredAt: '2026-12-17T01:00:00Z', attempts: 2, status: 'delivered' },
+  ] }
+  try {
+    await page.goto(origin + '/#settings')
+    await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('Receiver enrolled'))
+    await page.locator('a::-p-text(Open notification delivery in Activity)').click()
+    await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('2 attempts'))
+    await page.locator('button::-p-text(Send test notification)').click()
+    await page.waitForSelector('[role="alertdialog"]')
+    assert.equal(notificationTestRequests, 0)
+    await page.locator('[role="alertdialog"] button::-p-text(Cancel)').click()
+    await page.waitForSelector('[role="alertdialog"]', { hidden: true })
+    assert.equal(notificationTestRequests, 0)
+    await page.locator('button::-p-text(Send test notification)').click()
+    await page.locator('[role="alertdialog"] button::-p-text(Send test)').click()
+    await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('could not confirm test delivery'))
+    assert.equal(notificationTestRequests, 1)
+    assert.equal(await page.$eval('html', el => el.scrollWidth > el.clientWidth), false)
+  } finally {
+    notificationStatus = { outcome: 'off' }
+    notificationTestRequests = 0
   }
 }))
 

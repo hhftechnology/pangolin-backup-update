@@ -41,6 +41,12 @@ type OutboxStore interface {
 	RetryWebhookOutbox(context.Context, string, int64, int64, int) error
 }
 
+type attemptStore interface {
+	ReadWebhookAttempts(context.Context, string) ([]state.WebhookAttempt, error)
+}
+
+var _ attemptStore = (*state.Store)(nil)
+
 type Options struct {
 	Endpoint     string
 	EndpointFile string
@@ -270,6 +276,18 @@ func (w *Webhook) Status(ctx context.Context) (state.WebhookStatus, error) {
 	return w.store.ReadWebhookStatus(ctx, w.receiver)
 }
 
+// RecentAttempts exposes the current receiver's redacted, bounded history.
+func (w *Webhook) RecentAttempts(ctx context.Context) ([]state.WebhookAttempt, error) {
+	if w == nil {
+		return nil, nil
+	}
+	store, ok := w.store.(attemptStore)
+	if !ok {
+		return nil, nil
+	}
+	return store.ReadWebhookAttempts(ctx, w.receiver)
+}
+
 func pinnedClient(host, address string, roots *tls.Config) *http.Client {
 	if roots == nil {
 		roots = &tls.Config{MinVersion: tls.VersionTLS12}
@@ -396,10 +414,9 @@ func (w *Webhook) take(ctx context.Context) error {
 }
 
 func (w *Webhook) encodePayload(entry state.Entry) ([]byte, error) {
+	// Audit subjects are local operator context, not notification payloads.
+	entry.Subject = ""
 	summary := fmt.Sprintf("Pangolin Backup event: %s (%s)", entry.Action, entry.At)
-	if entry.Subject != "" {
-		summary = fmt.Sprintf("Pangolin Backup event: %s [%s] (%s)", entry.Action, entry.Subject, entry.At)
-	}
 	switch w.preset {
 	case "slack":
 		return json.Marshal(struct {

@@ -8,6 +8,7 @@ import { Field } from './yads/components/Field/Field'
 import { Input } from './yads/components/Input/Input'
 import { Heading, Text } from './yads/components/Text'
 import { CopyButton } from './CopyButton'
+import { NotificationSettings } from './NotificationDelivery'
 import { parseOverview, readOverview, saveSettings, SettingsSaveError, type ControllerOverview, type SettingsValues } from './controller'
 
 type Props = {
@@ -161,6 +162,7 @@ export function Settings({ snapshot, onSaved }: Props) {
           </div>
         </form>
       </Card>
+      <NotificationSettings />
     </section>
   )
 }

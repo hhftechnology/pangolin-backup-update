@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
-import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Link } from './yads/components/Link'
 import { Button } from './yads/components/Button'
@@ -8,7 +7,7 @@ import { Card } from './yads/components/Card'
 import { Skeleton } from './yads/components/Skeleton'
 import { Heading, Text } from './yads/components/Text'
 import { focusRing } from './yads/lib/focus'
-import { isRecord, triggerNotificationTest } from './api'
+import { NotificationDelivery } from './NotificationDelivery'
 import { formatDateTime } from './format'
 import { readActivityPage, type ActivityEntry } from './controller'
 
@@ -52,103 +51,6 @@ const labels: Record<string, string> = {
 }
 
 const selectClass = 'min-h-10 rounded-input border border-input-border bg-input-background px-2 ' + focusRing.join(' ')
-
-const deliveryLabels = {
-  off: 'Off',
-  none: 'No deliveries attempted',
-  unconfirmed: 'Delivery not confirmed',
-  delivered: 'Receiver acknowledged delivery',
-} as const
-
-type Delivery = {
-  outcome: keyof typeof deliveryLabels
-  event?: string
-  eventAt?: string
-  pending?: number
-}
-
-async function readDelivery(signal: AbortSignal): Promise<Delivery> {
-  const response = await fetch('/api/v1/notification-status', {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]), credentials: 'same-origin',
-    cache: 'no-store', headers: { Accept: 'application/json' },
-  })
-  const data: unknown = response.ok ? await response.json() : null
-  if (!isRecord(data) || typeof data.outcome !== 'string' || !Object.hasOwn(deliveryLabels, data.outcome)) {
-    throw new Error('Invalid notification status')
-  }
-  const outcome = data.outcome as keyof typeof deliveryLabels
-  const pending = typeof data.pending === 'number' && Number.isSafeInteger(data.pending) && data.pending >= 0 ? data.pending : undefined
-  if (outcome === 'off' || outcome === 'none') return pending !== undefined ? { outcome, pending } : { outcome }
-  if (typeof data.event === 'string' && Object.hasOwn(labels, data.event) &&
-    typeof data.eventAt === 'string' && data.eventAt.length <= 40 && Number.isFinite(Date.parse(data.eventAt))) {
-    return { outcome, event: data.event, eventAt: data.eventAt, ...(pending !== undefined ? { pending } : {}) }
-  }
-  return pending !== undefined ? { outcome, pending } : { outcome }
-}
-
-function NotificationDelivery({ generation, onSent }: { generation: number; onSent: () => void }) {
-  const [delivery, setDelivery] = useState<Delivery | 'unavailable'>()
-  const [testing, setTesting] = useState(false)
-  const [testMessage, setTestMessage] = useState<{ type: 'success' | 'danger'; text: string }>()
-  useEffect(() => {
-    const controller = new AbortController()
-    readDelivery(controller.signal).then(
-      next => { if (!controller.signal.aborted) setDelivery(next) },
-      () => { if (!controller.signal.aborted) setDelivery('unavailable') },
-    )
-    return () => controller.abort()
-  }, [generation])
-
-  async function sendTest() {
-    if (testing) return
-    setTesting(true)
-    setTestMessage(undefined)
-    try {
-      await triggerNotificationTest()
-      setTestMessage({ type: 'success', text: 'Test notification queued or sent. Refreshing status…' })
-      onSent()
-    } catch (err) {
-      setTestMessage({ type: 'danger', text: err instanceof Error ? err.message : 'Test notification failed.' })
-    } finally {
-      setTesting(false)
-    }
-  }
-
-  return <Card className="gap-2">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <Heading level={3} id="notification-delivery" size="base">External notifications</Heading>
-      {delivery && delivery !== 'unavailable' && delivery.outcome !== 'off' && (
-        <Button type="button" appearance="secondary" disabled={testing} onClick={() => { void sendTest() }}>
-          {testing ? 'Sending test…' : 'Send test notification'}
-        </Button>
-      )}
-    </div>
-    {testMessage && <Banner type={testMessage.type} title={testMessage.text} />}
-    <div role="status" aria-labelledby="notification-delivery" className="flex flex-col items-start gap-2">
-      {!delivery ? <Text color="subtle">Checking delivery status…</Text> :
-        delivery === 'unavailable' ? <Text>Could not read notification delivery status.</Text> : <>
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge>{deliveryLabels[delivery.outcome]}</Badge>
-            {delivery.pending !== undefined && delivery.pending > 0 && (
-              <Badge>{delivery.pending} queued for retry</Badge>
-            )}
-          </div>
-          {delivery.outcome === 'off' && <Text color="subtle">Activity stays on this controller.</Text>}
-          {delivery.outcome === 'none' && <Text color="subtle">Only new supported events are sent after enrollment.</Text>}
-          {delivery.event && delivery.eventAt && <Text color="subtle">
-            Last attempted event: {labels[delivery.event] ?? delivery.event}. The event was recorded{' '}
-            <time dateTime={delivery.eventAt}>{formatDateTime(delivery.eventAt)}</time>.
-          </Text>}
-          {delivery.outcome === 'unconfirmed' && <Text color="subtle">
-            {delivery.pending && delivery.pending > 0
-              ? `This attempt may not have reached the receiver. ${delivery.pending} queued delivery attempt(s) remain in retry backoff.`
-              : 'This attempt may not have reached the receiver. It is not retried automatically.'}
-          </Text>}
-          {delivery.outcome === 'delivered' && <Text color="subtle">Acknowledgment does not confirm downstream delivery or processing.</Text>}
-        </>}
-    </div>
-  </Card>
-}
 
 export function Activity() {
   const [generation, setGeneration] = useState(0)
@@ -226,7 +128,7 @@ export function Activity() {
           </Button>
         </div>
       </div>
-      <NotificationDelivery generation={generation} onSent={retry} />
+      <NotificationDelivery key={generation} labelEvent={event => Object.hasOwn(labels, event) ? labels[event] : undefined} />
       <span className="sr-only" role="status">{loading ? 'Loading controller activity' : ''}</span>
       {error && (
         <Banner type="danger" title="Couldn’t load activity">

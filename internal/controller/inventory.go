@@ -29,15 +29,16 @@ import (
 const maxInventoryBody = 16 << 10
 
 type InventoryOptions struct {
-	NotificationStatus func(context.Context) (state.WebhookStatus, error)
-	NotificationTest   func(context.Context) state.WebhookStatus
-	StageArchive       StageArchiveOptions
-	BackupSchedule     *BackupSchedule
-	AutomaticUpdate    *AutomaticUpdate
-	UpdateSnapshotPath string
-	ReadOnly           bool
-	Draining           *atomic.Bool
-	TrustedProxies     []netip.Prefix
+	NotificationStatus  func(context.Context) (state.WebhookStatus, error)
+	NotificationTest    func(context.Context) state.WebhookStatus
+	NotificationHistory func(context.Context) ([]state.WebhookAttempt, error)
+	StageArchive        StageArchiveOptions
+	BackupSchedule      *BackupSchedule
+	AutomaticUpdate     *AutomaticUpdate
+	UpdateSnapshotPath  string
+	ReadOnly            bool
+	Draining            *atomic.Bool
+	TrustedProxies      []netip.Prefix
 	// EnrollmentsJSON maps key names to operator-provisioned SSH peer identities.
 	// This environment-provided mapping cannot be extended through the UI.
 	EnrollmentsJSON        string
