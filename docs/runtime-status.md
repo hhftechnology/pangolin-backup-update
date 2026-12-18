@@ -199,13 +199,21 @@ image, and does not mount the Docker socket into the controller.
 ### Optional outbound Activity webhook
 
 External delivery is off by default. To authorize future backup and release
-notices to an approved receiver, set both `PABU_NOTIFICATION_HTTPS_URL` (an
-exact HTTPS hostname/path on port 443) and `PABU_NOTIFICATION_PUBLIC_IPV4`
-(the receiver’s pinned public IPv4 literal). Reserve this path for this
-controller; the receiver must have a certificate for the configured hostname.
-No credentials, query strings, redirects, proxies, DNS resolution, or private
-destinations are supported. Only the Activity event ID, timestamp and action
-are sent. No historical notices or test messages are sent at enrollment.
+notices to an approved receiver, set `PABU_NOTIFICATION_HTTPS_URL` (an exact
+HTTPS hostname/path on port 443) or `PABU_NOTIFICATION_HTTPS_URL_FILE`.
+Use a pinned public IPv4 or IPv6 address with `PABU_NOTIFICATION_PINNED_IP`
+(preferred), or explicitly enable `PABU_NOTIFICATION_ALLOW_DNS=1` to validate
+resolved addresses at delivery time. Reserve this path for this controller;
+the receiver must have a certificate for the configured hostname.
+
+Notification delivery requires direct HTTPS. If a receiver is configured,
+setting `PABU_EGRESS_PROXY` stops controller startup instead of silently
+routing outside the receiver rules. Ambient HTTP(S) proxy variables are not
+used for webhook delivery. Credentials in URLs, query strings, redirects, and
+private destination addresses are not supported. Optional receiver and signing
+secret files must be regular, non-symlink files with mode 0600 or 0400, held in
+a directory the operator controls. No historical notices or test messages are
+sent at enrollment.
 
 Delivery is best effort, at most one durably reserved attempt per notice, up to
 one per minute. An interrupted or uncertain attempt is deliberately not

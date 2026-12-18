@@ -135,3 +135,77 @@ func TestWebhookStatusUsesRealLocalTLSAcknowledgement(t *testing.T) {
 		t.Fatalf("replayed notice after unconfirmed or successful attempt: %d attempts", calls.Load())
 	}
 }
+
+func TestReadSecretFileBoundsAndMode(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name, data string
+		mode       os.FileMode
+		want       string
+	}{
+		{name: "private", data: " token ", mode: 0600, want: "token"},
+		{name: "private-read-only", data: "token\n", mode: 0400, want: "token"},
+		{name: "too-large", data: "123456789", mode: 0600},
+		{name: "empty", mode: 0600},
+		{name: "readable-by-group", data: "token", mode: 0640},
+		{name: "executable", data: "token", mode: 0700},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(dir, tc.name)
+			if err := os.WriteFile(file, []byte(tc.data), tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			got, err := ReadSecretFile(file, 8)
+			if tc.want == "" {
+				if err == nil || got != "" {
+					t.Fatal("unsafe secret file accepted")
+				}
+			} else if err != nil || got != tc.want {
+				t.Fatalf("private secret file was not read: %v", err)
+			}
+		})
+	}
+}
+
+func TestNotificationProxyRejectedBeforeEnrollment(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := state.Open(filepath.Join(dir, "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	for _, tc := range []struct {
+		name, address string
+		allowDNS      bool
+	}{
+		{name: "pinned", address: "1.1.1.1"},
+		{name: "validated-dns", allowDNS: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := Options{
+				Endpoint: "https://public.example/hook", Address: tc.address, AllowDNS: tc.allowDNS,
+				EgressProxy: "https://proxy.example:8443",
+			}
+			if w, err := ConfigureWithOptions(t.Context(), opts, db); w != nil || err == nil || !strings.Contains(err.Error(), "direct HTTPS") {
+				t.Fatalf("proxy setup was not rejected during configuration: %v", err)
+			}
+			opts.EgressProxy = ""
+			w, err := ConfigureWithOptions(t.Context(), opts, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			transport, ok := w.client.Transport.(*http.Transport)
+			if !ok || transport.Proxy != nil {
+				t.Fatal("direct notification configuration installed a proxy")
+			}
+		})
+	}
+}

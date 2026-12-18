@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -48,7 +49,7 @@ type Options struct {
 	SecretFile   string
 	Preset       string // standard|slack|discord|ntfy|healthchecks
 	AllowDNS     bool   // Resolve host at send time rejecting non-public IPs when Address==""
-	EgressProxy  string // Optional explicit HTTPS/HTTP proxy URL (R-11)
+	EgressProxy  string // Rejected: webhook connections must be direct.
 }
 
 type Webhook struct {
@@ -131,7 +132,7 @@ func ReadSecretFile(path string, maxBytes int64) (string, error) {
 		return "", errors.New("secret file path must be an absolute clean path")
 	}
 	info, err := os.Lstat(clean)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() <= 0 || info.Size() > maxBytes {
+	if err != nil || !validSecretFile(info, maxBytes) {
 		return "", errors.New("secret file must be a bounded regular 0600/0400 file")
 	}
 	f, err := os.Open(clean)
@@ -140,14 +141,30 @@ func ReadSecretFile(path string, maxBytes int64) (string, error) {
 	}
 	defer func() { _ = f.Close() }()
 	opened, err := f.Stat()
-	if err != nil || !os.SameFile(info, opened) {
+	if err != nil || !os.SameFile(info, opened) || !validSecretFile(opened, maxBytes) || info.Size() != opened.Size() {
 		return "", errors.New("secret file changed during open")
 	}
-	raw, err := os.ReadFile(clean)
+	// Read only from the verified file, even if the path is replaced.
+	raw, err := io.ReadAll(io.LimitReader(f, opened.Size()))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("read verified secret file: %w", err)
+	}
+	// A short read or more bytes than the checked size indicate a changing file.
+	var extra [1]byte
+	_, tailErr := io.ReadFull(f, extra[:])
+	if int64(len(raw)) != opened.Size() || tailErr != io.EOF {
+		return "", errors.New("secret file size changed during read")
+	}
+	after, err := f.Stat()
+	if err != nil || after.Size() != opened.Size() || after.Mode() != opened.Mode() || !after.ModTime().Equal(opened.ModTime()) {
+		return "", errors.New("secret file changed during read")
 	}
 	return strings.TrimSpace(string(raw)), nil
+}
+
+func validSecretFile(info os.FileInfo, maxBytes int64) bool {
+	return info.Mode().IsRegular() && (info.Mode().Perm() == 0600 || info.Mode().Perm() == 0400) &&
+		info.Size() > 0 && info.Size() <= maxBytes
 }
 
 func controlChar(s string) bool {
@@ -181,6 +198,9 @@ func ConfigureWithOptions(ctx context.Context, opts Options, store Store) (*Webh
 	if endpoint == "" && opts.Address == "" {
 		return nil, store.EnrollWebhook(ctx, "")
 	}
+	if strings.TrimSpace(opts.EgressProxy) != "" {
+		return nil, errors.New("PABU_EGRESS_PROXY is not supported for notifications; a direct HTTPS connection is required")
+	}
 	host, err := endpointHost(endpoint)
 	if err != nil {
 		return nil, err
@@ -206,13 +226,6 @@ func ConfigureWithOptions(ctx context.Context, opts Options, store Store) (*Webh
 			return nil, errors.New("PABU_NOTIFICATION_SECRET_FILE must contain at least 16 bytes")
 		}
 	}
-	var proxyURL *url.URL
-	if strings.TrimSpace(opts.EgressProxy) != "" {
-		proxyURL, err = url.Parse(strings.TrimSpace(opts.EgressProxy))
-		if err != nil || (proxyURL.Scheme != "http" && proxyURL.Scheme != "https") || proxyURL.Hostname() == "" {
-			return nil, errors.New("PABU_EGRESS_PROXY must be a valid HTTP or HTTPS proxy URL")
-		}
-	}
 	var client *http.Client
 	receiverSeed := endpoint
 	if opts.Address != "" {
@@ -225,13 +238,13 @@ func ConfigureWithOptions(ctx context.Context, opts Options, store Store) (*Webh
 			ip = ipAddr
 		}
 		receiverSeed += "\x00" + ip.String()
-		client = pinnedClientWithProxy(host, net.JoinHostPort(ip.String(), "443"), nil, proxyURL)
+		client = pinnedClient(host, net.JoinHostPort(ip.String(), "443"), nil)
 	} else {
 		if !opts.AllowDNS {
 			return nil, errors.New("notification receiver requires a pinned public IP (PABU_NOTIFICATION_PINNED_IP) unless PABU_NOTIFICATION_ALLOW_DNS=1")
 		}
 		receiverSeed += "\x00dns"
-		client = dnsValidatedClient(host, nil, proxyURL)
+		client = dnsValidatedClient(host, nil)
 	}
 	sha := sha256.Sum256([]byte(receiverSeed))
 	w := &Webhook{
@@ -258,10 +271,6 @@ func (w *Webhook) Status(ctx context.Context) (state.WebhookStatus, error) {
 }
 
 func pinnedClient(host, address string, roots *tls.Config) *http.Client {
-	return pinnedClientWithProxy(host, address, roots, nil)
-}
-
-func pinnedClientWithProxy(host, address string, roots *tls.Config, proxyURL *url.URL) *http.Client {
 	if roots == nil {
 		roots = &tls.Config{MinVersion: tls.VersionTLS12}
 	} else {
@@ -289,13 +298,10 @@ func pinnedClientWithProxy(host, address string, roots *tls.Config, proxyURL *ur
 			return dialer.DialContext(ctx, netFamily, address)
 		},
 	}
-	if proxyURL != nil {
-		transport.Proxy = http.ProxyURL(proxyURL)
-	}
 	return &http.Client{Transport: transport, Timeout: 7 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
-func dnsValidatedClient(host string, roots *tls.Config, proxyURL *url.URL) *http.Client {
+func dnsValidatedClient(host string, roots *tls.Config) *http.Client {
 	if roots == nil {
 		roots = &tls.Config{MinVersion: tls.VersionTLS12}
 	} else {
@@ -325,9 +331,6 @@ func dnsValidatedClient(host string, roots *tls.Config, proxyURL *url.URL) *http
 			}
 			return nil, errors.New("notification receiver DNS resolved only non-public addresses")
 		},
-	}
-	if proxyURL != nil {
-		transport.Proxy = http.ProxyURL(proxyURL)
 	}
 	return &http.Client{Transport: transport, Timeout: 7 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
