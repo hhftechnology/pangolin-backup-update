@@ -37,6 +37,7 @@ const button = tv({
     'inline-flex shrink-0 items-center justify-center',
     'rounded-button border font-sans font-semibold whitespace-nowrap',
     'cursor-pointer transition-colors',
+    'pointer-coarse:min-h-11 pointer-coarse:min-w-11',
     // Focus is the library's shared ring — see src/lib/focus.ts. It paints
     // entirely outside the button, so a focused button is exactly the size of
     // an unfocused one and the grid does not re-flow as you tab through it.

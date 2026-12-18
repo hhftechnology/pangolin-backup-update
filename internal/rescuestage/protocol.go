@@ -13,6 +13,18 @@ const (
 	Approve    = "approve"
 	Status     = "status"
 	MaxMessage = 4096
+
+	ReasonExpiredTicket       = "expired_ticket"
+	ReasonClockSkew           = "clock_skew"
+	ReasonTimedOut            = "timed_out"
+	ReasonProfileMismatch     = "profile_mismatch"
+	ReasonJobOccupied         = "job_occupied"
+	ReasonReviewMismatch      = "review_mismatch"
+	ReasonOutcomeMissing      = "outcome_missing"
+	ReasonCiphertextMismatch  = "ciphertext_mismatch"
+	ReasonIdentityUnavailable = "identity_unavailable"
+	ReasonExecutionFailed     = "execution_failed"
+	ReasonMalformedOutput     = "malformed_output"
 )
 
 var idPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
@@ -36,7 +48,13 @@ type Review struct {
 type Outcome struct {
 	Review Review    `json:"review"`
 	State  string    `json:"state"`
+	Reason string    `json:"reason,omitempty"`
 	At     time.Time `json:"at"`
+}
+
+type Heartbeat struct {
+	UpdatedAt time.Time `json:"updatedAt"`
+	Profile   string    `json:"profile,omitempty"`
 }
 
 func ValidProfile(s string) bool { return s == "with-crowdsec" || s == "without-crowdsec" }
@@ -70,6 +88,32 @@ func (v Review) Matches(r Request) bool {
 
 var ErrHeld = errors.New("worker held staging request")
 var ErrUnavailable = errors.New("staging worker unavailable")
+
+// HeldError carries an operator-safe typed reason code while matching errors.Is(err, ErrHeld) (M-10).
+type HeldError struct {
+	Reason string
+}
+
+func (e HeldError) Error() string {
+	if e.Reason == "" {
+		return ErrHeld.Error()
+	}
+	return ErrHeld.Error() + ": " + e.Reason
+}
+
+func (e HeldError) Unwrap() error { return ErrHeld }
+
+func HoldReasonFromError(err error) string {
+	var held HeldError
+	if errors.As(err, &held) {
+		return held.Reason
+	}
+	return ""
+}
+
+var validReasonPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+
+func ValidReason(s string) bool { return s == "" || validReasonPattern.MatchString(s) }
 
 type Reply struct {
 	Review  *Review

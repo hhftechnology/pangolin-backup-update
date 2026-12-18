@@ -12,9 +12,9 @@ import (
 	"filippo.io/age"
 )
 
-// An age ML-KEM-768 + X25519 key is shorter than this. The bound also covers any trailing
-// newline from a mounted key file, without scanning unbounded input.
-const maxAgeKeyInput = 4096
+// An age ML-KEM-768 + X25519 key list (1 to 3 comma-separated recipients) is shorter than this.
+const maxAgeKeyInput = 8192
+const maxAgeRecipients = 3
 
 var (
 	errAgeRecipient = errors.New("invalid age ML-KEM-768 + X25519 backup recipient")
@@ -23,17 +23,18 @@ var (
 )
 
 // CreateEncrypted writes a backup directly into a binary age envelope for one
-// hybrid ML-KEM-768 + X25519 recipient. It never writes a plaintext intermediate archive.
+// to three hybrid ML-KEM-768 + X25519 recipients (comma-separated, B-16).
+// It never writes a plaintext intermediate archive.
 // Like Create, an error means all bytes already written to dst must be discarded.
 func CreateEncrypted(dst io.Writer, stagedDir string, limits Limits, recipient string) (Manifest, error) {
 	if err := limits.validate(); err != nil {
 		return Manifest{}, err
 	}
-	key, err := hybridRecipient(recipient)
+	keys, err := hybridRecipients(recipient)
 	if err != nil {
 		return Manifest{}, err
 	}
-	w, err := age.Encrypt(dst, key)
+	w, err := age.Encrypt(dst, keys...)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("start encrypted backup: %w", err)
 	}
@@ -47,21 +48,39 @@ func CreateEncrypted(dst io.Writer, stagedDir string, limits Limits, recipient s
 	return m, nil
 }
 
-// ValidateRecipient checks a public hybrid recipient without retaining key material.
+// ValidateRecipient checks 1 to 3 comma-separated public hybrid recipients without retaining key material.
 func ValidateRecipient(recipient string) error {
-	_, err := hybridRecipient(recipient)
+	_, err := hybridRecipients(recipient)
 	return err
 }
 
-func hybridRecipient(recipient string) (*age.HybridRecipient, error) {
-	if len(recipient) > maxAgeKeyInput {
+func hybridRecipients(spec string) ([]age.Recipient, error) {
+	if len(spec) > maxAgeKeyInput {
 		return nil, errAgeRecipient
 	}
-	key, err := age.ParseHybridRecipient(strings.TrimSpace(recipient))
-	if err != nil {
+	trimmed := strings.TrimSpace(spec)
+	if trimmed == "" {
 		return nil, errAgeRecipient
 	}
-	return key, nil
+	parts := strings.Split(trimmed, ",")
+	if len(parts) > maxAgeRecipients {
+		return nil, errAgeRecipient
+	}
+	seen := make(map[string]bool, len(parts))
+	keys := make([]age.Recipient, 0, len(parts))
+	for _, part := range parts {
+		item := strings.TrimSpace(part)
+		if item == "" || seen[item] {
+			return nil, errAgeRecipient
+		}
+		key, err := age.ParseHybridRecipient(item)
+		if err != nil {
+			return nil, errAgeRecipient
+		}
+		seen[item] = true
+		keys = append(keys, key)
+	}
+	return keys, nil
 }
 
 // VerifyEncrypted verifies age stream integrity and the backup manifest.

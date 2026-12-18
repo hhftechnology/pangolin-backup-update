@@ -7,6 +7,7 @@ import { Card } from './yads/components/Card'
 import { Field } from './yads/components/Field/Field'
 import { Input } from './yads/components/Input/Input'
 import { Heading, Text } from './yads/components/Text'
+import { CopyButton } from './CopyButton'
 import { parseOverview, readOverview, saveSettings, SettingsSaveError, type ControllerOverview, type SettingsValues } from './controller'
 
 type Props = {
@@ -112,7 +113,7 @@ export function Settings({ snapshot, onSaved }: Props) {
               required
             />
           </Field>
-          <Field label="Backup directory" description={snapshot.backupDirectoryLocked
+          <Field label="Backup directory (controller metadata)" description={snapshot.backupDirectoryLocked
             ? <Badge startIcon={LockKeyhole}>Locked by environment</Badge> : 'An absolute path on this controller.'}>
             <Input
               autoComplete="off"
@@ -124,6 +125,29 @@ export function Settings({ snapshot, onSaved }: Props) {
               required
             />
           </Field>
+          {(snapshot.vaultDirectory || snapshot.stageDirectory || snapshot.secondaryVaultDirectory) && (
+            <div className="flex flex-col gap-2 rounded-lg border border-border bg-surface-subtle p-3">
+              <Text weight="semibold" size="sm">Enrolled backup storage paths (read-only)</Text>
+              {snapshot.vaultDirectory && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Text size="sm" className="wrap-anywhere">Encrypted vault: <code>{snapshot.vaultDirectory}</code></Text>
+                  <CopyButton value={snapshot.vaultDirectory} label="Copy path" ariaLabel="Copy encrypted vault path" />
+                </div>
+              )}
+              {snapshot.stageDirectory && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Text size="sm" className="wrap-anywhere">Staging workspace: <code>{snapshot.stageDirectory}</code></Text>
+                  <CopyButton value={snapshot.stageDirectory} label="Copy path" ariaLabel="Copy staging directory path" />
+                </div>
+              )}
+              {snapshot.secondaryVaultDirectory && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Text size="sm" className="wrap-anywhere">Secondary vault: <code>{snapshot.secondaryVaultDirectory}</code></Text>
+                  <CopyButton value={snapshot.secondaryVaultDirectory} label="Copy path" ariaLabel="Copy secondary vault path" />
+                </div>
+              )}
+            </div>
+          )}
           <div>
             {stale ? (
               <Button type="button" disabled={saving} onClick={verify}>Discard draft and reload</Button>

@@ -25,6 +25,7 @@ type scheduledReplica struct {
 	dir, marker, enrollment string
 	db                      scheduledReplicaStore
 	excludedDirs            []string
+	archiveMaxBytes         int64
 }
 
 func (s *BackupSchedule) configureReplica() error {
@@ -33,6 +34,7 @@ func (s *BackupSchedule) configureReplica() error {
 	}
 	e := s.archive
 	r := s.replica
+	r.archiveMaxBytes = e.maxCiphertextBytes()
 	for _, dir := range []string{e.config.StageDirectory, e.config.StackStageDirectory, e.config.SQLiteSourceDirectory, e.config.VaultDirectory} {
 		if dir == "" {
 			continue
@@ -109,7 +111,11 @@ func (r *scheduledReplica) copy(ctx context.Context, vault, id, digest string) (
 	defer func() { resultErr = errors.Join(resultErr, root.Remove(tmp)) }()
 	defer func() { resultErr = errors.Join(resultErr, f.Close()) }()
 	name := id + ".age"
-	status, err := readVaultCopy(ctx, vault, name, digest, f)
+	maxBytes := int64(maxVaultCiphertext)
+	if r.archiveMaxBytes > 0 {
+		maxBytes = r.archiveMaxBytes
+	}
+	status, err := readVaultCopyWithLimit(ctx, vault, name, digest, maxBytes, f)
 	if err != nil || status != "matches" {
 		return errors.New("primary archive did not match the secondary copy request")
 	}
@@ -120,8 +126,8 @@ func (r *scheduledReplica) copy(ctx context.Context, vault, id, digest string) (
 		return err
 	}
 	hash := sha256.New()
-	n, err := io.Copy(hash, io.LimitReader(vaultCheckReader{ctx, f}, maxVaultCiphertext+1))
-	if err != nil || n <= 0 || n > maxVaultCiphertext || hex.EncodeToString(hash.Sum(nil)) != digest {
+	n, err := io.Copy(hash, io.LimitReader(vaultCheckReader{ctx, f}, maxBytes+1))
+	if err != nil || n <= 0 || n > maxBytes || hex.EncodeToString(hash.Sum(nil)) != digest {
 		return errors.New("the temporary secondary copy did not verify")
 	}
 	if err := ctx.Err(); err != nil {

@@ -278,6 +278,8 @@ func fixtureServer(t *testing.T, stdout, stderr string, status uint32, stall boo
 					return
 				}
 				_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
+				_ = channel.Close()
+				_ = conn.Wait()
 				return
 			}
 		}

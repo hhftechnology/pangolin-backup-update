@@ -70,7 +70,7 @@ func (a *AutomaticUpdate) runAttempt(ctx context.Context, now time.Time) error {
 	default:
 		return nil
 	}
-	if now.Sub(a.shared.attempt) < releaseCheckCooldown {
+	if a.shared.hasAttempt && now.Sub(a.shared.attemptMono) < releaseCheckCooldown {
 		return nil
 	}
 	reservation, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -83,8 +83,9 @@ func (a *AutomaticUpdate) runAttempt(ctx context.Context, now time.Time) error {
 	check, stop := context.WithTimeout(ctx, 6*time.Second)
 	report, err := a.shared.check(check, a.installed)
 	stop()
-	at := a.shared.now()
-	a.shared.attempt, a.shared.version = at, ""
+	finished := a.shared.now()
+	at := finished.UTC()
+	a.shared.attemptMono, a.shared.hasAttempt, a.shared.version = finished, true, ""
 	outcome := state.UpdateUnavailable
 	var success *state.AutomaticUpdateSuccess
 	if errors.Is(err, upstream.ErrRateLimited) {

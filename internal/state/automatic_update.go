@@ -152,7 +152,7 @@ func (s *Store) FinishAutomaticUpdate(ctx context.Context, installed string, att
 		return errors.New("automatic update reservation is no longer active")
 	}
 	if action != "" && notice != prior {
-		if err := writeAudit(ctx, tx, action); err != nil {
+		if err := s.writeAudit(ctx, tx, action); err != nil {
 			return err
 		}
 	}

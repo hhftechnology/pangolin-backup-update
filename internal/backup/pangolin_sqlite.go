@@ -32,12 +32,25 @@ type sqliteBackupSource interface {
 // command for a confirmed SQLite deployment, not a full stack backup.
 // The operator must control the source's parent paths and use a read-only
 // source mount when the writer is active. Never use immutable=1 on a live DB.
-func StagePangolinSQLite(ctx context.Context, composeRoot, destination string) (resultErr error) {
+func StagePangolinSQLite(ctx context.Context, composeRoot, destination string) error {
+	return StagePangolinSQLiteWithLimit(ctx, composeRoot, destination, pangolinSQLiteMaxBytes)
+}
+
+// StagePangolinSQLiteWithLimit captures a consistent Pangolin SQLite snapshot
+// bounded by maxBytes (default 64 MiB) with SQLITE_BUSY retry/backoff and
+// standalone integrity verification (M-8, M-9, B-11).
+func StagePangolinSQLiteWithLimit(ctx context.Context, composeRoot, destination string, maxBytes int64) (resultErr error) {
 	if runtime.GOOS != "linux" {
 		return errors.ErrUnsupported
 	}
-	ctx, cancel := context.WithTimeout(ctx, pangolinSQLiteDeadline)
-	defer cancel()
+	if maxBytes <= 0 {
+		maxBytes = pangolinSQLiteMaxBytes
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, pangolinSQLiteDeadline)
+		defer cancel()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -60,7 +73,7 @@ func StagePangolinSQLite(ctx context.Context, composeRoot, destination string) (
 		return err
 	}
 	source := filepath.Join(root, filepath.FromSlash(pangolinSQLiteRelative))
-	if err := validateSQLiteSource(source); err != nil {
+	if err := validateSQLiteSourceWithLimit(source, maxBytes); err != nil {
 		return err
 	}
 
@@ -85,7 +98,7 @@ func StagePangolinSQLite(ctx context.Context, composeRoot, destination string) (
 	if err := out.Close(); err != nil {
 		return fmt.Errorf("close private snapshot reservation: %w", err)
 	}
-	if err := copySQLiteSnapshot(ctx, source, snapshot); err != nil {
+	if err := copySQLiteSnapshotWithRetry(ctx, source, snapshot, maxBytes); err != nil {
 		return err
 	}
 	if err := verifyStandaloneSQLite(ctx, snapshot); err != nil {
@@ -119,11 +132,18 @@ func canonicalDirectory(name string, private bool) (string, error) {
 }
 
 func validateSQLiteSource(name string) error {
+	return validateSQLiteSourceWithLimit(name, pangolinSQLiteMaxBytes)
+}
+
+func validateSQLiteSourceWithLimit(name string, maxBytes int64) error {
+	if maxBytes <= 0 {
+		maxBytes = pangolinSQLiteMaxBytes
+	}
 	if _, err := canonicalDirectory(filepath.Dir(name), false); err != nil {
 		return errors.New("expected a canonical Pangolin SQLite directory")
 	}
 	info, err := os.Lstat(name)
-	if err != nil || !info.Mode().IsRegular() || info.Size() < 100 || info.Size() > pangolinSQLiteMaxBytes {
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 100 || info.Size() > maxBytes {
 		return errors.New("expected a regular Pangolin SQLite database within the snapshot limit")
 	}
 	f, err := os.Open(name)
@@ -158,7 +178,43 @@ func sqliteSnapshotURI(path, mode string) string {
 	return u.String()
 }
 
-func copySQLiteSnapshot(ctx context.Context, source, destination string) (resultErr error) {
+func copySQLiteSnapshotWithRetry(ctx context.Context, source, destination string, maxBytes int64) error {
+	backoffs := []time.Duration{80 * time.Millisecond, 200 * time.Millisecond, 450 * time.Millisecond, 900 * time.Millisecond}
+	var lastErr error
+	for attempt := 0; attempt <= len(backoffs); attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(backoffs[attempt-1])
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+			_ = os.Remove(destination)
+			f, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+			if err != nil {
+				return err
+			}
+			_ = f.Close()
+		}
+		lastErr = copySQLiteSnapshot(ctx, source, destination, maxBytes)
+		if lastErr == nil || !isSQLiteBusy(lastErr) {
+			return lastErr
+		}
+	}
+	return lastErr
+}
+
+func isSQLiteBusy(err error) bool {
+	var sqErr *sqlite.Error
+	if errors.As(err, &sqErr) {
+		code := sqErr.Code() & 0xff
+		return code == 5 || code == 6 // SQLITE_BUSY or SQLITE_LOCKED
+	}
+	return err != nil && (strings.Contains(err.Error(), "SQLITE_BUSY") || strings.Contains(err.Error(), "database is locked"))
+}
+
+func copySQLiteSnapshot(ctx context.Context, source, destination string, maxBytes int64) (resultErr error) {
 	db, err := sql.Open("sqlite", sqliteSnapshotURI(source, "ro"))
 	if err != nil {
 		return fmt.Errorf("open SQLite snapshot source: %w", err)
@@ -187,7 +243,7 @@ func copySQLiteSnapshot(ctx context.Context, source, destination string) (result
 	if err := tx.QueryRowContext(ctx, "PRAGMA main.page_count").Scan(&count); err != nil {
 		return fmt.Errorf("read SQLite page count: %w", err)
 	}
-	if size <= 0 || count <= 0 || count > pangolinSQLiteMaxBytes/size {
+	if size <= 0 || count <= 0 || count > maxBytes/size {
 		return errors.New("SQLite snapshot exceeds its page budget")
 	}
 	dst := sqliteSnapshotURI(destination, "rw")
@@ -222,15 +278,39 @@ func verifyStandaloneSQLite(ctx context.Context, path string) error {
 		return fmt.Errorf("open staged SQLite snapshot: %w", err)
 	}
 	var mode, integrity string
+	var freelist int64
 	err = db.QueryRowContext(ctx, "PRAGMA journal_mode = DELETE").Scan(&mode)
 	if err == nil {
-		err = db.QueryRowContext(ctx, "PRAGMA quick_check(1)").Scan(&integrity)
+		err = db.QueryRowContext(ctx, "PRAGMA integrity_check(1)").Scan(&integrity)
+	}
+	if err == nil {
+		_ = db.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&freelist)
+	}
+	compactPath := path + ".compact"
+	compacted := false
+	if err == nil && mode == "delete" && integrity == "ok" && freelist > 16 {
+		if _, vacErr := db.ExecContext(ctx, "VACUUM INTO ?", compactPath); vacErr == nil {
+			compacted = true
+		} else {
+			_ = os.Remove(compactPath)
+		}
 	}
 	if err := errors.Join(err, db.Close()); err != nil {
+		_ = os.Remove(compactPath)
 		return fmt.Errorf("check standalone SQLite snapshot: %w", err)
 	}
 	if mode != "delete" || integrity != "ok" {
+		_ = os.Remove(compactPath)
 		return errors.New("staged SQLite snapshot failed its standalone integrity check")
+	}
+	if compacted {
+		if err := os.Chmod(compactPath, 0600); err == nil {
+			if err := os.Rename(compactPath, path); err != nil {
+				_ = os.Remove(compactPath)
+			}
+		} else {
+			_ = os.Remove(compactPath)
+		}
 	}
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		if _, err := os.Lstat(path + suffix); !errors.Is(err, fs.ErrNotExist) {

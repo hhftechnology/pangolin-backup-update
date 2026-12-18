@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"time"
 )
 
 // ReviewPangolinSQLiteSource reads only the SQLite header and file metadata.
@@ -15,9 +16,15 @@ func ReviewPangolinSQLiteSource(directory string) error {
 	return validateSQLiteSource(filepath.Join(directory, filepath.FromSlash(pangolinSQLiteRelative)))
 }
 
+// ReviewPangolinSQLiteSourceWithLimit reads the SQLite header and enforces maxBytes (M-9).
+func ReviewPangolinSQLiteSourceWithLimit(directory string, maxBytes int64) error {
+	return validateSQLiteSourceWithLimit(filepath.Join(directory, filepath.FromSlash(pangolinSQLiteRelative)), maxBytes)
+}
+
 type StagedReview struct {
-	Entries int
-	Bytes   int64
+	Entries     int
+	Bytes       int64
+	NewestModAt time.Time
 }
 
 // ReviewStagedSource checks bounded directory metadata without reading the
@@ -41,6 +48,7 @@ func ReviewStagedSource(ctx context.Context, directory string, limits Limits, bu
 	dirs := []string{"."}
 	manifest := newManifest()
 	var total int64
+	var newest time.Time
 	for index := 0; index < len(dirs); index++ {
 		if err := ctx.Err(); err != nil {
 			return StagedReview{}, err
@@ -72,6 +80,9 @@ func ReviewStagedSource(ctx context.Context, directory string, limits Limits, bu
 			if err != nil {
 				return StagedReview{}, err
 			}
+			if info.ModTime().After(newest) {
+				newest = info.ModTime().UTC()
+			}
 			entry := Entry{Path: name, Directory: info.IsDir()}
 			if entry.Directory {
 				dirs = append(dirs, name)
@@ -94,5 +105,5 @@ func ReviewStagedSource(ctx context.Context, directory string, limits Limits, bu
 			return StagedReview{}, err
 		}
 	}
-	return StagedReview{Entries: len(manifest.Entries), Bytes: total}, nil
+	return StagedReview{Entries: len(manifest.Entries), Bytes: total, NewestModAt: newest}, nil
 }

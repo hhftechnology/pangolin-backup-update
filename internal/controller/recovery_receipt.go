@@ -25,6 +25,15 @@ type recoveryReceiptStore interface {
 	RecordRecoveryReceipt(context.Context, string, string, rescueproof.Receipt, time.Time) error
 }
 
+// recoveryReceiptExtendedStore captures the v17 unlocked snapshot & CAS
+// relocation + challenge replacement/cancellation methods (M-2, C-13).
+type recoveryReceiptExtendedStore interface {
+	ReadRetentionSnapshot(context.Context, string, string) (state.RetentionSnapshot, error)
+	CommitQuarantineRelocation(context.Context, string, string, string, func(state.RetentionSnapshot) (*state.QuarantineRelocation, error)) error
+	ReplaceRecoveryChallenge(context.Context, string, string, rescueproof.Challenge, time.Time) error
+	CancelRecoveryChallenge(context.Context, string, string) error
+}
+
 type recoveryReceiptVerifier struct {
 	db          recoveryReceiptStore
 	key         ed25519.PublicKey
@@ -67,6 +76,7 @@ func (e *stagedArchiveEndpoints) issueRecoveryChallenge(w http.ResponseWriter, r
 		CiphertextSHA256  string `json:"ciphertextSHA256"`
 		StageJobID        string `json:"stageJobId,omitempty"`
 		StageReviewSHA256 string `json:"stageReviewSha256,omitempty"`
+		Replace           bool   `json:"replace,omitempty"`
 	}
 	if !decodeInventory(w, r, &input) {
 		return
@@ -94,6 +104,15 @@ func (e *stagedArchiveEndpoints) issueRecoveryChallenge(w http.ResponseWriter, r
 		now = time.Now()
 		challenge.IssuedAt, challenge.ExpiresAt = now.Unix(), now.Add(15*time.Minute).Unix()
 	}
+	ext, hasExt := e.verifier.db.(recoveryReceiptExtendedStore)
+	if input.Replace && hasExt {
+		if err := ext.ReplaceRecoveryChallenge(r.Context(), id, e.verifier.fingerprint, challenge, now); err != nil {
+			e.receiptError(w, err)
+			return
+		}
+		respondJSON(w, http.StatusCreated, challenge)
+		return
+	}
 	if err := e.verifier.db.IssueRecoveryChallenge(r.Context(), id, e.verifier.fingerprint, challenge, now); err != nil {
 		if errors.Is(err, state.ErrRecoveryChallengeChanged) {
 			active, readErr := e.verifier.db.PendingRecoveryChallenge(r.Context(), id, e.verifier.fingerprint, challenge, time.Now())
@@ -107,6 +126,27 @@ func (e *stagedArchiveEndpoints) issueRecoveryChallenge(w http.ResponseWriter, r
 		return
 	}
 	respondJSON(w, http.StatusCreated, challenge)
+}
+
+func (e *stagedArchiveEndpoints) cancelRecoveryChallenge(w http.ResponseWriter, r *http.Request) {
+	if !e.receiptRequest(w, r) {
+		return
+	}
+	if !noRequestBody(w, r) {
+		return
+	}
+	ext, ok := e.verifier.db.(recoveryReceiptExtendedStore)
+	if !ok {
+		problem(w, http.StatusNotFound, "Recovery challenge cancellation is not supported")
+		return
+	}
+	if err := ext.CancelRecoveryChallenge(r.Context(), r.PathValue("id"), e.verifier.fingerprint); err != nil {
+		e.receiptError(w, err)
+		return
+	}
+	respondJSON(w, http.StatusOK, struct {
+		Cancelled bool `json:"cancelled"`
+	}{true})
 }
 
 func (e *stagedArchiveEndpoints) checkPreparedChallenge(w http.ResponseWriter, r *http.Request, id string, c rescueproof.Challenge) bool {
@@ -164,7 +204,7 @@ func (e *stagedArchiveEndpoints) acceptRecoveryReceipt(w http.ResponseWriter, r 
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	id := r.PathValue("id")
-	copyStatus, err := checkVaultCopy(ctx, e.config.VaultDirectory, id+".age", receipt.Challenge.ArchiveSHA256)
+	copyStatus, err := checkVaultCopyWithLimit(ctx, e.config.VaultDirectory, id+".age", receipt.Challenge.ArchiveSHA256, e.maxCiphertextBytes())
 	if err != nil || copyStatus != "matches" {
 		problem(w, http.StatusConflict, "The stored backup could not be matched to this receipt")
 		return

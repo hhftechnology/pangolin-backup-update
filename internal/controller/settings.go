@@ -2,7 +2,7 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
 	"io/fs"
@@ -13,6 +13,9 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
+	"sync/atomic"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
@@ -35,15 +38,28 @@ type SettingsStore interface {
 	History(context.Context, int) ([]state.Entry, error)
 }
 
+type activityPageStore interface {
+	HistoryPage(context.Context, string, int64, int) ([]state.Entry, int64, error)
+}
+
 type settingsEndpoints struct {
 	defaults           Overview
 	origin             string
+	canonicalOrigin    string
 	db                 SettingsStore
 	inventory          *inventoryEndpoints
 	automatic          *AutomaticUpdate
 	updateSnapshot     string
 	notificationStatus func(context.Context) (state.WebhookStatus, error)
+	notificationTest   func(context.Context) state.WebhookStatus
+	readOnly           bool
+	draining           *atomic.Bool
+	trustedProxies     []netip.Prefix
 }
+
+// DrainGate lets main.go switch the controller into 503-for-mutations and
+// unhealthy /healthz mode cleanly while draining in-flight HTTP work (M-3).
+func NewDrainGate() *atomic.Bool { return &atomic.Bool{} }
 
 func WithSettings(web fs.FS, defaults Overview, token, origin string, db SettingsStore, options ...InventoryOptions) (http.Handler, error) {
 	if db == nil {
@@ -52,14 +68,24 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 	if origin != "" && !ValidOrigin(origin) {
 		return nil, errors.New("PABU_PUBLIC_ORIGIN must be a canonical HTTPS origin or a loopback HTTP origin")
 	}
-	settings := &settingsEndpoints{defaults: defaults, origin: origin, db: db}
+	settings := &settingsEndpoints{
+		defaults:        defaults,
+		origin:          origin,
+		canonicalOrigin: canonicalOriginString(origin),
+		db:              db,
+	}
 	if len(options) > 1 {
 		return nil, errors.New("one inventory configuration is allowed")
 	}
 	if len(options) == 1 {
-		settings.automatic = options[0].AutomaticUpdate
-		settings.notificationStatus = options[0].NotificationStatus
-		settings.updateSnapshot = options[0].UpdateSnapshotPath
+		opt := options[0]
+		settings.automatic = opt.AutomaticUpdate
+		settings.notificationStatus = opt.NotificationStatus
+		settings.notificationTest = opt.NotificationTest
+		settings.updateSnapshot = opt.UpdateSnapshotPath
+		settings.readOnly = opt.ReadOnly
+		settings.draining = opt.Draining
+		settings.trustedProxies = opt.TrustedProxies
 		if settings.updateSnapshot != "" && !upstream.ValidSnapshotPath(settings.updateSnapshot) {
 			return nil, errors.New("PABU_UPDATE_SNAPSHOT must be an absolute canonical observation file path")
 		}
@@ -67,13 +93,17 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 		if !ok {
 			return nil, errors.New("inventory store is required")
 		}
-		e, err := makeInventory(settings, inventory, options[0])
+		e, err := makeInventory(settings, inventory, opt)
 		if err != nil {
 			return nil, err
 		}
 		settings.inventory = e
 	}
 	return handler(web, token, settings)
+}
+
+func (e *settingsEndpoints) isDraining() bool {
+	return e != nil && e.draining != nil && e.draining.Load()
 }
 
 func (e *settingsEndpoints) effective(saved state.Settings) Overview {
@@ -83,6 +113,22 @@ func (e *settingsEndpoints) effective(saved state.Settings) Overview {
 	}
 	if !result.BackupDirectoryLocked && saved.BackupDirectory != "" {
 		result.BackupDirectory = saved.BackupDirectory
+	}
+	if e.readOnly {
+		result.ReadOnly = true
+	}
+	if e.inventory != nil {
+		if e.inventory.archive != nil {
+			if e.inventory.archive.config.VaultDirectory != "" {
+				result.VaultDirectory = e.inventory.archive.config.VaultDirectory
+			}
+			if e.inventory.archive.config.StageDirectory != "" {
+				result.StageDirectory = e.inventory.archive.config.StageDirectory
+			}
+		}
+		if e.inventory.schedule != nil && e.inventory.schedule.replica != nil {
+			result.SecondaryVault = e.inventory.schedule.replica.dir
+		}
 	}
 	return result
 }
@@ -97,7 +143,45 @@ func (e *settingsEndpoints) overview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (e *settingsEndpoints) activity(w http.ResponseWriter, r *http.Request) {
-	entries, err := e.db.History(r.Context(), 100)
+	action := strings.TrimSpace(r.URL.Query().Get("action"))
+	beforeRaw := strings.TrimSpace(r.URL.Query().Get("before"))
+	limitRaw := strings.TrimSpace(r.URL.Query().Get("limit"))
+	limit := 100
+	if limitRaw != "" {
+		parsed, err := strconv.Atoi(limitRaw)
+		if err != nil || parsed < 1 || parsed > 200 {
+			problem(w, http.StatusBadRequest, "Activity limit must be between 1 and 200")
+			return
+		}
+		limit = parsed
+	}
+	var beforeID int64
+	if beforeRaw != "" {
+		parsed, err := strconv.ParseInt(beforeRaw, 10, 64)
+		if err != nil || parsed <= 0 {
+			problem(w, http.StatusBadRequest, "Invalid activity cursor")
+			return
+		}
+		beforeID = parsed
+	}
+	if action != "" || beforeID > 0 || limitRaw != "" {
+		if pager, ok := e.db.(activityPageStore); ok {
+			entries, nextBefore, err := pager.HistoryPage(r.Context(), action, beforeID, limit)
+			if err != nil {
+				problem(w, http.StatusServiceUnavailable, "Could not load activity")
+				return
+			}
+			if entries == nil {
+				entries = []state.Entry{}
+			}
+			respondJSON(w, http.StatusOK, struct {
+				Entries    []state.Entry `json:"entries"`
+				NextBefore int64         `json:"nextBefore,omitempty"`
+			}{Entries: entries, NextBefore: nextBefore})
+			return
+		}
+	}
+	entries, err := e.db.History(r.Context(), limit)
 	if err != nil {
 		problem(w, http.StatusServiceUnavailable, "Could not load activity")
 		return
@@ -111,20 +195,47 @@ func (e *settingsEndpoints) activity(w http.ResponseWriter, r *http.Request) {
 }
 
 func (e *settingsEndpoints) acceptsMutation(r *http.Request) bool {
-	origin := e.origin
+	origin := e.canonicalOrigin
+	if origin == "" && e.origin != "" {
+		origin = canonicalOriginString(e.origin)
+	}
 	if origin == "" && loopbackHost(r.Host) {
-		origin = "http://" + r.Host
+		scheme := "http://"
 		if r.TLS != nil {
-			origin = "https://" + r.Host
+			scheme = "https://"
 		}
+		origin = canonicalOriginString(scheme + r.Host)
 	}
 	origins := r.Header.Values("Origin")
-	return origin != "" && len(origins) == 1 && origins[0] == origin
+	return origin != "" && len(origins) == 1 && canonicalOriginString(origins[0]) == origin
+}
+
+func (e *settingsEndpoints) expectedOriginHint() string {
+	if e.origin != "" {
+		return e.origin
+	}
+	return ""
+}
+
+func (e *settingsEndpoints) testNotification(w http.ResponseWriter, r *http.Request) {
+	if !e.acceptsMutation(r) {
+		problemWithHint(w, http.StatusForbidden, "Test notifications from the configured controller origin", e.expectedOriginHint())
+		return
+	}
+	if !noRequestBody(w, r) {
+		return
+	}
+	if e.notificationTest == nil {
+		problem(w, http.StatusNotFound, "Webhook notifications are not configured")
+		return
+	}
+	status := e.notificationTest(r.Context())
+	respondJSON(w, http.StatusOK, status)
 }
 
 func (e *settingsEndpoints) put(w http.ResponseWriter, r *http.Request) {
 	if !e.acceptsMutation(r) {
-		problem(w, http.StatusForbidden, "Settings can only be changed from the configured controller origin")
+		problemWithHint(w, http.StatusForbidden, "Settings can only be changed from the configured controller origin", e.expectedOriginHint())
 		return
 	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -132,19 +243,13 @@ func (e *settingsEndpoints) put(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnsupportedMediaType, "Expected application/json")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
 	fields := struct {
 		Project         string          `json:"project"`
 		BackupDirectory string          `json:"backupDirectory"`
 		Expected        *state.Settings `json:"expected"`
 	}{}
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&fields); err != nil {
-		problem(w, http.StatusBadRequest, "Invalid settings payload")
-		return
-	}
-	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+	if err != nil || jsonv2.Unmarshal(body, &fields, jsonv2.RejectUnknownMembers(true)) != nil {
 		problem(w, http.StatusBadRequest, "Invalid settings payload")
 		return
 	}
@@ -214,7 +319,8 @@ func loopbackHost(host string) bool {
 }
 
 func problem(w http.ResponseWriter, status int, message string) {
-	respondJSON(w, status, struct {
+	type problemPayload struct {
 		Error string `json:"error"`
-	}{message})
+	}
+	respondJSON(w, status, problemPayload{message})
 }

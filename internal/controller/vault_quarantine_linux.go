@@ -27,7 +27,10 @@ func openPrivateVaultDir(parent int, path string) (*os.File, error) {
 	return file, nil
 }
 
-func moveVaultArchive(ctx context.Context, vault, base, digest string, restore bool) (resultErr error) {
+func moveVaultArchiveWithLimit(ctx context.Context, vault, base, digest string, restore bool, maxBytes int64) (resultErr error) {
+	if maxBytes <= 0 {
+		maxBytes = maxVaultCiphertext
+	}
 	if _, ok := canonicalArchiveDirectory(vault, true); !ok {
 		return errors.New("archive vault is not a canonical private directory")
 	}
@@ -60,11 +63,11 @@ func moveVaultArchive(ctx context.Context, vault, base, digest string, restore b
 	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
 	var before unix.Stat_t
 	if err := unix.Fstat(fd, &before); err != nil || before.Mode&unix.S_IFMT != unix.S_IFREG ||
-		before.Mode&0077 != 0 || before.Nlink != 1 || before.Size <= 0 || before.Size > maxVaultCiphertext {
+		before.Mode&0077 != 0 || before.Nlink != 1 || before.Size <= 0 || before.Size > maxBytes {
 		return errors.New("recorded archive is not a bounded private regular file")
 	}
 	sum := sha256.New()
-	n, err := io.Copy(sum, io.LimitReader(vaultCheckReader{ctx, file}, maxVaultCiphertext+1))
+	n, err := io.Copy(sum, io.LimitReader(vaultCheckReader{ctx, file}, maxBytes+1))
 	if err != nil || n != before.Size || hex.EncodeToString(sum.Sum(nil)) != digest {
 		return errors.New("recorded archive does not match its fingerprint")
 	}
@@ -86,4 +89,53 @@ func moveVaultArchive(ctx context.Context, vault, base, digest string, restore b
 		return errors.Join(errors.New("archive changed around rename; inspect both vault locations"), restoreErr, root.Sync(), hold.Sync())
 	}
 	return errors.Join(root.Sync(), hold.Sync())
+}
+
+func deleteQuarantinedVaultArchive(ctx context.Context, vault, base, digest string, maxBytes int64) (resultErr error) {
+	if maxBytes <= 0 {
+		maxBytes = maxVaultCiphertext
+	}
+	if _, ok := canonicalArchiveDirectory(vault, true); !ok {
+		return errors.New("archive vault is not a canonical private directory")
+	}
+	root, err := openPrivateVaultDir(unix.AT_FDCWD, vault)
+	if err != nil {
+		return fmt.Errorf("open private vault: %w", err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
+	var rootStat unix.Stat_t
+	if err := unix.Fstatat(int(root.Fd()), base, &rootStat, unix.AT_SYMLINK_NOFOLLOW); !errors.Is(err, unix.ENOENT) {
+		return errors.New("archive also exists outside quarantine")
+	}
+	hold, err := openPrivateVaultDir(int(root.Fd()), quarantineDir)
+	if err != nil {
+		return fmt.Errorf("open private quarantine: %w", err)
+	}
+	defer func() { resultErr = errors.Join(resultErr, hold.Close()) }()
+	fd, err := unix.Openat(int(hold.Fd()), base, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open quarantined archive for final verification: %w", err)
+	}
+	file := os.NewFile(uintptr(fd), base)
+	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
+	var before unix.Stat_t
+	if err := unix.Fstat(fd, &before); err != nil || before.Mode&unix.S_IFMT != unix.S_IFREG ||
+		before.Mode&0077 != 0 || before.Nlink != 1 || before.Size <= 0 || before.Size > maxBytes {
+		return errors.New("quarantined archive is not a bounded private regular file")
+	}
+	sum := sha256.New()
+	n, err := io.Copy(sum, io.LimitReader(vaultCheckReader{ctx, file}, maxBytes+1))
+	if err != nil || n != before.Size || hex.EncodeToString(sum.Sum(nil)) != digest {
+		return errors.New("quarantined archive does not match its fingerprint")
+	}
+	var now unix.Stat_t
+	if err := unix.Fstatat(int(hold.Fd()), base, &now, unix.AT_SYMLINK_NOFOLLOW); err != nil ||
+		now.Dev != before.Dev || now.Ino != before.Ino || now.Size != before.Size ||
+		now.Nlink != 1 || now.Mode != before.Mode || now.Mtim != before.Mtim || ctx.Err() != nil {
+		return errors.New("quarantined archive changed during verification")
+	}
+	if err := unix.Unlinkat(int(hold.Fd()), base, 0); err != nil {
+		return fmt.Errorf("unlink quarantined archive: %w", err)
+	}
+	return hold.Sync()
 }

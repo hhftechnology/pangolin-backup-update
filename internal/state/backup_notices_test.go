@@ -15,7 +15,7 @@ func TestBackupNoticesSurviveVersionSixMigrationAndRestart(t *testing.T) {
 	}
 	ctx := t.Context()
 	start := time.Date(2026, 12, 17, 2, 15, 0, 0, time.UTC)
-	if _, err := v6.db.ExecContext(ctx, `
+	if _, err := v6.db.ExecContext(ctx, v17DowngradeSQL+`
 	 DROP TABLE audit_history;
 	 CREATE TABLE audit_history (
 	  id INTEGER PRIMARY KEY AUTOINCREMENT, occurred_at TEXT NOT NULL,

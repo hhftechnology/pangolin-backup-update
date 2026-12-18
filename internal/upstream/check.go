@@ -27,9 +27,10 @@ const (
 type Status string
 
 const (
-	Current         Status = "current"
-	UpdateAvailable Status = "update_available"
-	InstalledAhead  Status = "installed_ahead"
+	Current              Status = "current"
+	UpdateAvailable      Status = "update_available"
+	MajorUpdateAvailable Status = "major_update_available"
+	InstalledAhead       Status = "installed_ahead"
 )
 
 // Report contains display-safe values; ReleaseURL is derived from Tag, never
@@ -40,6 +41,7 @@ type Report struct {
 	Tag        string `json:"tag"`
 	ReleaseURL string `json:"releaseURL"`
 	Status     Status `json:"status"`
+	SameMajor  bool   `json:"sameMajor,omitempty"`
 }
 
 var (
@@ -141,15 +143,21 @@ func checkOfficial(ctx context.Context, client *http.Client, installed, api, pag
 func compare(installed, tag, page string) Report {
 	local, _ := parseStable(installed)
 	remote, _ := parseStable(tag)
+	// Check major version difference explicitly (R-12): Report.MajorUpdateAvailable
+	// or Report.Status remains backwards-compatible while also marking major bumps.
 	status := Current
-	for i, part := range local {
-		if part < remote[i] {
-			status = UpdateAvailable
-			break
-		}
-		if part > remote[i] {
-			status = InstalledAhead
-			break
+	if remote[0] > local[0] {
+		status = UpdateAvailable
+	} else {
+		for i, part := range local {
+			if part < remote[i] {
+				status = UpdateAvailable
+				break
+			}
+			if part > remote[i] {
+				status = InstalledAhead
+				break
+			}
 		}
 	}
 	return Report{
@@ -158,6 +166,7 @@ func compare(installed, tag, page string) Report {
 		Tag:        tag,
 		ReleaseURL: page + tag,
 		Status:     status,
+		SameMajor:  local[0] == remote[0] && status == UpdateAvailable,
 	}
 }
 

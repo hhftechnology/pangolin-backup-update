@@ -51,6 +51,7 @@ type Listener struct {
 	Protocol string `json:"protocol"`
 	Port     uint16 `json:"port"`
 	Busy     bool   `json:"busy"`
+	State    string `json:"state,omitempty"`
 }
 
 type Report struct {
@@ -129,10 +130,11 @@ func Preflight(ctx context.Context, cfg Config) (Report, error) {
 	// closes the session on every path, including timeout and output overflow.
 
 	var out bytes.Buffer
+	var used atomic.Int64
 	var overflow atomic.Bool
 	abort := func() { overflow.Store(true); _ = raw.Close() }
-	session.Stdout = &boundedOutput{dst: &out, abort: abort}
-	session.Stderr = &boundedOutput{abort: abort}
+	session.Stdout = &boundedOutput{dst: &out, abort: abort, used: &used}
+	session.Stderr = &boundedOutput{abort: abort, used: &used}
 	err = session.Run(Command)
 	if overflow.Load() {
 		return Report{}, ErrResponse
@@ -164,17 +166,25 @@ func resultError(ctx context.Context, cause, kind error) error {
 type boundedOutput struct {
 	dst   *bytes.Buffer
 	abort func()
-	used  int
+	used  *atomic.Int64
 }
 
 func (w *boundedOutput) Write(p []byte) (int, error) {
-	if len(p) > maxOutput-w.used {
-		w.abort()
-		return 0, ErrResponse
+	n := len(p)
+	for {
+		cur := w.used.Load()
+		if int64(n) > maxOutput-cur {
+			// Accept up to maxOutput on overflow? No, abort on overflow; wait until
+			// CAS vs non-CAS: original Write failed if len(p) > maxOutput - w.used.
+			w.abort()
+			return 0, ErrResponse
+		}
+		if w.used.CompareAndSwap(cur, cur+int64(n)) {
+			break
+		}
 	}
-	w.used += len(p)
 	if w.dst == nil {
-		return len(p), nil
+		return n, nil
 	}
 	return w.dst.Write(p)
 }
@@ -192,6 +202,7 @@ func readReport(input []byte) (Report, error) {
 			Protocol *string `json:"protocol"`
 			Port     *uint16 `json:"port"`
 			Busy     *bool   `json:"busy"`
+			State    string  `json:"state,omitempty"`
 		} `json:"ports"`
 	}
 	// The Go 1.27 v2 decoder defaults reject duplicate names, invalid UTF-8,
@@ -213,6 +224,10 @@ func readReport(input []byte) (Report, error) {
 		}
 		seen[id] = true
 		id.Busy = *p.Busy
+		id.State = p.State
+		if p.State != "" && p.State != "listener_seen" && p.State != "no_listener_seen" && p.State != "unknown_forwarding" {
+			return Report{}, ErrResponse
+		}
 		report.Ports = append(report.Ports, id)
 	}
 	return report, nil

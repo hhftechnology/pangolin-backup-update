@@ -43,7 +43,13 @@ The opt-in **Backups** screen can seal one operator-staged copy (up to 64 MiB ac
 - `PABU_ARCHIVE_STAGE_ID`: a unique, non-sensitive identifier such as `lab-check-01`. Changing the configured stage or recipient requires a new ID.
 - `PABU_ARCHIVE_STAGE_DIRECTORY`: absolute path to a private directory of immutable, already-consistent copies. Mount it read-only in a container. Do not point this at a running database or the live application directory.
 - `PABU_ARCHIVE_VAULT_DIRECTORY`: absolute path to a separate private writable directory; mount durable off-host storage if required. Do not nest it within the stage or vice versa. Both directory paths must be symlink-free with owner-only access. Keep parent paths controlled by the operator.
-- `PABU_ARCHIVE_PUBLIC_RECIPIENT`: the single public hybrid age recipient line. Never set a recovery identity on the controller.
+- `PABU_ARCHIVE_PUBLIC_RECIPIENT`: 1 to 3 comma-separated public hybrid age recipient lines. Never set a recovery identity on the controller.
+
+Additional controller controls:
+- `pangolin-backup check-config` validates controller environment variables before starting.
+- `pangolin-backup doctor` verifies storage paths, SQLite integrity, and optional rescue worker heartbeats.
+- `PABU_READ_ONLY=1` disables mutating UI/API actions while allowing read-only inspection and encrypted exports.
+- `PABU_ALLOW_QUARANTINE_DELETE=1` opts in to operator-triggered deletion of quarantined copies after closeout.
 
 Review the stage and select **Create encrypted archive**. It attempts to produce `<stage-id>.age` without overwriting anything. Concurrent or repeated requests for the same stage cannot start another attempt. The ledger records the reservation before file publication and completion only after publication and sync. An interrupted or unconfirmed result is not safe to retry blindly: inspect the vault separately. Keep the same SQLite state on restart. The schema is v9; preserve an earlier controller-state backup if you may need to run an earlier binary.
 

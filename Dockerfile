@@ -24,4 +24,5 @@ COPY --from=web /src/ui/dist /app/ui
 COPY --from=backend --chown=65532:65532 /rootfs/ /
 USER 65532:65532
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["/pangolin-backup", "healthcheck"]
 ENTRYPOINT ["/pangolin-backup"]

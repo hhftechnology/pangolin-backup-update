@@ -1,9 +1,15 @@
+import { ApiError, isRecord, requestJson } from './api'
+
 export type ControllerOverview = {
   version: string
   project: string
   backupDirectory: string
   projectLocked: boolean
   backupDirectoryLocked: boolean
+  vaultDirectory?: string
+  stageDirectory?: string
+  secondaryVaultDirectory?: string
+  readOnly?: boolean
 }
 
 export type SettingsValues = Pick<ControllerOverview, 'project' | 'backupDirectory'>
@@ -12,47 +18,53 @@ export type ActivityEntry = {
   id: number
   at: string
   action: string
+  subject?: string
+}
+
+export type ActivityPage = {
+  entries: ActivityEntry[]
+  nextBefore?: number
 }
 
 export function parseOverview(value: unknown): ControllerOverview {
-  if (typeof value !== 'object' || value === null ||
-      !('version' in value) || typeof value.version !== 'string' ||
-      !('project' in value) || typeof value.project !== 'string' ||
-      !('backupDirectory' in value) || typeof value.backupDirectory !== 'string' ||
-      !('projectLocked' in value) || typeof value.projectLocked !== 'boolean' ||
-      !('backupDirectoryLocked' in value) || typeof value.backupDirectoryLocked !== 'boolean') {
+  if (!isRecord(value) ||
+      typeof value.version !== 'string' ||
+      typeof value.project !== 'string' ||
+      typeof value.backupDirectory !== 'string' ||
+      typeof value.projectLocked !== 'boolean' ||
+      typeof value.backupDirectoryLocked !== 'boolean') {
     throw new Error('Invalid controller response')
   }
-  const { version, project, backupDirectory, projectLocked, backupDirectoryLocked } = value
-  return { version, project, backupDirectory, projectLocked, backupDirectoryLocked }
+  const result: ControllerOverview = {
+    version: value.version,
+    project: value.project,
+    backupDirectory: value.backupDirectory,
+    projectLocked: value.projectLocked,
+    backupDirectoryLocked: value.backupDirectoryLocked,
+  }
+  if (typeof value.vaultDirectory === 'string') result.vaultDirectory = value.vaultDirectory
+  if (typeof value.stageDirectory === 'string') result.stageDirectory = value.stageDirectory
+  if (typeof value.secondaryVaultDirectory === 'string') result.secondaryVaultDirectory = value.secondaryVaultDirectory
+  if (value.readOnly === true) result.readOnly = true
+  return result
 }
 
 function isActivityEntry(record: unknown): record is ActivityEntry {
-  return typeof record === 'object' && record !== null &&
-    'id' in record && Number.isSafeInteger(record.id) &&
-    'at' in record && typeof record.at === 'string' && Number.isFinite(Date.parse(record.at)) &&
-    'action' in record && typeof record.action === 'string'
-}
-
-async function get(path: string, signal?: AbortSignal): Promise<unknown> {
-  const timeout = AbortSignal.timeout(8000)
-  const response = await fetch(path, {
-    credentials: 'same-origin',
-    cache: 'no-store',
-    headers: { Accept: 'application/json' },
-    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-  })
-  if (!response.ok) throw new Error('Controller unavailable')
-  return response.json()
+  return isRecord(record) &&
+    Number.isSafeInteger(record.id) &&
+    typeof record.at === 'string' && Number.isFinite(Date.parse(record.at)) &&
+    typeof record.action === 'string' &&
+    (record.subject === undefined || typeof record.subject === 'string')
 }
 
 export async function readOverview(signal?: AbortSignal): Promise<ControllerOverview> {
-  return parseOverview(await get('/api/v1/overview', signal))
+  return parseOverview(await requestJson('/api/v1/overview', {
+    signal,
+    fallbackError: 'Controller unavailable',
+  }))
 }
 
-export class SettingsSaveError extends Error {
-  constructor(message: string, readonly status: number) { super(message) }
-}
+export class SettingsSaveError extends ApiError {}
 
 export async function saveSettings(values: SettingsValues, expected: SettingsValues) {
   const response = await fetch('/api/v1/settings', {
@@ -64,8 +76,7 @@ export async function saveSettings(values: SettingsValues, expected: SettingsVal
   })
   if (!response.ok) {
     const problem: unknown = await response.json().catch(() => null)
-    if (typeof problem === 'object' && problem !== null && 'error' in problem &&
-      typeof problem.error === 'string' && problem.error.length > 0 && problem.error.length <= 240) {
+    if (isRecord(problem) && typeof problem.error === 'string' && problem.error.length > 0 && problem.error.length <= 240) {
       throw new SettingsSaveError(problem.error, response.status)
     }
     throw new SettingsSaveError('The controller did not accept the save. Check the connection before retrying.', response.status)
@@ -73,11 +84,26 @@ export async function saveSettings(values: SettingsValues, expected: SettingsVal
   return response
 }
 
-export async function readActivity(signal: AbortSignal): Promise<ActivityEntry[]> {
-  const result = await get('/api/v1/activity', signal)
-  if (typeof result !== 'object' || result === null || !('entries' in result) ||
-      !Array.isArray(result.entries) || !result.entries.every(isActivityEntry)) {
+export async function readActivity(signal: AbortSignal, options: { action?: string; before?: number; limit?: number } = {}): Promise<ActivityEntry[]> {
+  const page = await readActivityPage(signal, options)
+  return page.entries
+}
+
+export async function readActivityPage(signal: AbortSignal, options: { action?: string; before?: number; limit?: number } = {}): Promise<ActivityPage> {
+  const params = new URLSearchParams()
+  if (options.action) params.set('action', options.action)
+  if (options.before && options.before > 0) params.set('before', String(options.before))
+  if (options.limit && options.limit > 0) params.set('limit', String(options.limit))
+  const qs = params.toString()
+  const result = await requestJson('/api/v1/activity' + (qs ? '?' + qs : ''), {
+    signal,
+    fallbackError: 'Invalid activity response',
+  })
+  if (!isRecord(result) || !Array.isArray(result.entries) || !result.entries.every(isActivityEntry)) {
     throw new Error('Invalid activity response')
   }
-  return result.entries
+  return {
+    entries: result.entries,
+    nextBefore: typeof result.nextBefore === 'number' && result.nextBefore > 0 ? result.nextBefore : undefined,
+  }
 }

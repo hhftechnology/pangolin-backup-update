@@ -13,6 +13,21 @@ import (
 	"time"
 )
 
+const v17DowngradeSQL = `
+ DROP TABLE manual_stage_control;
+ DROP TABLE rescue_jobs;
+ DROP TABLE observations;
+ DROP TABLE cutover_approvals;
+ DROP TABLE webhook_outbox;
+ ALTER TABLE hosts DROP COLUMN revision;
+ ALTER TABLE domains DROP COLUMN revision;
+ ALTER TABLE stage_archive DROP COLUMN seq;
+ ALTER TABLE stage_archive DROP COLUMN substatus;
+ ALTER TABLE stage_archive DROP COLUMN reviewed_at;
+ ALTER TABLE schedule_pause DROP COLUMN boot_at_ms;
+ ALTER TABLE audit_history DROP COLUMN subject;
+`
+
 func privateTempDir(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "private-state")

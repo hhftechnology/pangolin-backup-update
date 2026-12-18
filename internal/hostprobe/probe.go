@@ -31,7 +31,8 @@ type Enrollment struct {
 
 type PortStatus struct {
 	Port
-	Busy bool `json:"busy"`
+	Busy  bool   `json:"busy"`
+	State string `json:"state,omitempty"` // listener_seen | no_listener_seen | unknown_forwarding
 }
 
 type Report struct {

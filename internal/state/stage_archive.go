@@ -41,8 +41,10 @@ func ValidStageID(id string) bool { return stageIDPattern.MatchString(id) }
 
 type StageArchive struct {
 	Status           string     `json:"status"`
+	Substatus        string     `json:"substatus,omitempty"`
 	StartedAt        time.Time  `json:"startedAt"`
 	FinishedAt       *time.Time `json:"finishedAt,omitempty"`
+	ReviewedAt       *time.Time `json:"reviewedAt,omitempty"`
 	CiphertextSHA256 string     `json:"ciphertextSHA256,omitempty"`
 }
 
@@ -54,16 +56,34 @@ type StageArchiveEntry struct {
 	QuarantinedAt  *time.Time `json:"-"`
 }
 
+const archiveEntrySelect = `
+ SELECT a.stage_id, a.status, a.substatus, a.started_at, a.finished_at, a.reviewed_at, a.ciphertext_sha256,
+   EXISTS(SELECT 1 FROM stage_archive_protection p WHERE p.stage_id = a.stage_id AND p.ciphertext_sha256 = a.ciphertext_sha256), a.retention_scope,
+   (SELECT q.moved_at FROM archive_quarantine_ledger q WHERE q.stage_id=a.stage_id AND q.scope=a.retention_scope AND q.digest=a.ciphertext_sha256)
+ FROM stage_archive a`
+
 func (s *Store) StageArchive(ctx context.Context, id string) (*StageArchive, error) {
-	value, err := readArchiveRow(s.db.QueryRowContext(ctx,
-		"SELECT stage_id, status, started_at, finished_at, ciphertext_sha256 FROM stage_archive WHERE stage_id = ?", id))
+	value, err := s.StageArchiveEntryByID(ctx, id)
+	if err != nil || value == nil {
+		return nil, err
+	}
+	return &value.StageArchive, nil
+}
+
+// StageArchiveEntryByID loads a single archive row with protection, scope, and
+// quarantine metadata without clipping to the 30-row UI window (H-1).
+func (s *Store) StageArchiveEntryByID(ctx context.Context, id string) (*StageArchiveEntry, error) {
+	if !ValidStageID(id) {
+		return nil, nil
+	}
+	entry, err := scanArchiveEntry(s.db.QueryRowContext(ctx, archiveEntrySelect+" WHERE a.stage_id = ?", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &value.StageArchive, nil
+	return &entry, nil
 }
 
 type archiveScanner interface {
@@ -72,11 +92,12 @@ type archiveScanner interface {
 
 func readArchiveRow(row archiveScanner, extra ...any) (StageArchiveEntry, error) {
 	var value StageArchiveEntry
-	var started string
-	var finished, digest sql.NullString
-	if err := row.Scan(append([]any{&value.ID, &value.Status, &started, &finished, &digest}, extra...)...); err != nil {
+	var started, substatus string
+	var finished, reviewed, digest sql.NullString
+	if err := row.Scan(append([]any{&value.ID, &value.Status, &substatus, &started, &finished, &reviewed, &digest}, extra...)...); err != nil {
 		return value, fmt.Errorf("read stage archive state: %w", err)
 	}
+	value.Substatus = substatus
 	var err error
 	value.StartedAt, err = time.Parse(time.RFC3339Nano, started)
 	if err != nil {
@@ -89,6 +110,13 @@ func readArchiveRow(row archiveScanner, extra ...any) (StageArchiveEntry, error)
 		}
 		value.FinishedAt = &stamp
 	}
+	if reviewed.Valid {
+		stamp, err := time.Parse(time.RFC3339Nano, reviewed.String)
+		if err != nil {
+			return value, fmt.Errorf("parse stage archive review stamp: %w", err)
+		}
+		value.ReviewedAt = &stamp
+	}
 	if digest.Valid {
 		if value.Status != "sealed" || !archiveDigestPattern.MatchString(digest.String) {
 			return value, ErrIntegrity
@@ -98,11 +126,34 @@ func readArchiveRow(row archiveScanner, extra ...any) (StageArchiveEntry, error)
 	return value, nil
 }
 
+func scanArchiveEntry(row archiveScanner) (StageArchiveEntry, error) {
+	var protected bool
+	var scope sql.NullString
+	var moved sql.NullInt64
+	entry, err := readArchiveRow(row, &protected, &scope, &moved)
+	if err != nil {
+		return StageArchiveEntry{}, err
+	}
+	entry.Protected = protected
+	entry.RetentionScope = scope.String
+	if moved.Valid {
+		stamp := time.Unix(moved.Int64, 0).UTC()
+		entry.QuarantinedAt = &stamp
+	}
+	return entry, nil
+}
+
 const StageArchiveHistoryLimit = 30
 
-// StageArchiveHistory is a bounded event list, not evidence that older files still exist.
+// StageArchiveHistory returns the newest bounded window merged with any older
+// protected or quarantined copies so those items never fall out of view (H-1).
 func (s *Store) StageArchiveHistory(ctx context.Context) ([]StageArchiveEntry, error) {
 	return readStageArchiveHistory(ctx, s.db)
+}
+
+// ScopedSealedArchives returns every non-retired sealed archive in scope (H-1).
+func (s *Store) ScopedSealedArchives(ctx context.Context, scope string) ([]StageArchiveEntry, error) {
+	return readScopedSealedArchives(ctx, s.db, scope)
 }
 
 type archiveQueryer interface {
@@ -111,30 +162,37 @@ type archiveQueryer interface {
 }
 
 func readStageArchiveHistory(ctx context.Context, q archiveQueryer) (entries []StageArchiveEntry, resultErr error) {
-	rows, err := q.QueryContext(ctx, `
-	 SELECT a.stage_id, a.status, a.started_at, a.finished_at, a.ciphertext_sha256,
-	   EXISTS(SELECT 1 FROM stage_archive_protection p WHERE p.stage_id = a.stage_id AND p.ciphertext_sha256 = a.ciphertext_sha256), a.retention_scope,
-	   (SELECT q.moved_at FROM archive_quarantine_ledger q WHERE q.stage_id=a.stage_id AND q.scope=a.retention_scope AND q.digest=a.ciphertext_sha256)
-	 FROM stage_archive a ORDER BY a.rowid DESC LIMIT ?
+	return queryArchiveEntries(ctx, q, archiveEntrySelect+`
+	 WHERE a.stage_id IN (
+	  SELECT recent.stage_id FROM stage_archive recent ORDER BY coalesce(recent.seq, recent.rowid) DESC, recent.rowid DESC LIMIT ?
+	 )
+	 OR EXISTS(SELECT 1 FROM stage_archive_protection p WHERE p.stage_id = a.stage_id AND p.ciphertext_sha256 = a.ciphertext_sha256)
+	 OR EXISTS(SELECT 1 FROM archive_quarantine_ledger ql WHERE ql.stage_id = a.stage_id AND ql.scope = a.retention_scope AND ql.digest = a.ciphertext_sha256)
+	 ORDER BY coalesce(a.seq, a.rowid) DESC, a.rowid DESC
 	`, StageArchiveHistoryLimit)
+}
+
+func readScopedSealedArchives(ctx context.Context, q archiveQueryer, scope string) ([]StageArchiveEntry, error) {
+	if !archiveDigestPattern.MatchString(scope) {
+		return []StageArchiveEntry{}, nil
+	}
+	return queryArchiveEntries(ctx, q, archiveEntrySelect+`
+	 WHERE a.retention_scope = ? AND a.status = 'sealed' AND a.substatus != 'retired'
+	 ORDER BY coalesce(a.seq, a.rowid) DESC, a.rowid DESC
+	`, scope)
+}
+
+func queryArchiveEntries(ctx context.Context, q archiveQueryer, query string, args ...any) (entries []StageArchiveEntry, resultErr error) {
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read stage archive history: %w", err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, rows.Close()) }()
 	entries = make([]StageArchiveEntry, 0)
 	for rows.Next() {
-		var protected bool
-		var scope sql.NullString
-		var moved sql.NullInt64
-		entry, err := readArchiveRow(rows, &protected, &scope, &moved)
+		entry, err := scanArchiveEntry(rows)
 		if err != nil {
 			return nil, err
-		}
-		entry.Protected = protected
-		entry.RetentionScope = scope.String
-		if moved.Valid {
-			stamp := time.Unix(moved.Int64, 0).UTC()
-			entry.QuarantinedAt = &stamp
 		}
 		entries = append(entries, entry)
 	}
@@ -153,8 +211,9 @@ func (s *Store) ReserveScopedStageArchive(ctx context.Context, id string, now ti
 		return errors.New("invalid stage archive reservation")
 	}
 	result, err := s.db.ExecContext(ctx, `
-	 INSERT INTO stage_archive (stage_id, status, started_at, retention_scope)
-	 VALUES (?, 'reserved', ?, nullif(?, '')) ON CONFLICT(stage_id) DO NOTHING
+	 INSERT INTO stage_archive (stage_id, status, started_at, retention_scope, seq)
+	 VALUES (?, 'reserved', ?, nullif(?, ''), coalesce((SELECT max(seq) FROM stage_archive), 0) + 1)
+	 ON CONFLICT(stage_id) DO NOTHING
 	`, id, now.UTC().Format(time.RFC3339Nano), scope)
 	if err != nil {
 		return fmt.Errorf("reserve stage archive: %w", err)
@@ -169,17 +228,26 @@ func (s *Store) ReserveScopedStageArchive(ctx context.Context, id string, now ti
 	return nil
 }
 
-func (s *Store) FinishStageArchive(ctx context.Context, id string, ciphertextSHA256 string, now time.Time) (resultErr error) {
+func (s *Store) FinishStageArchive(ctx context.Context, id string, ciphertextSHA256 string, now time.Time) error {
+	return s.FinishStageArchiveWithCleanup(ctx, id, ciphertextSHA256, false, now)
+}
+
+// FinishStageArchiveWithCleanup records a sealed digest even when post-publish
+// temporary file cleanup raised a warning, setting substatus='cleanup_warning' (B-7).
+func (s *Store) FinishStageArchiveWithCleanup(ctx context.Context, id string, ciphertextSHA256 string, cleanupWarning bool, now time.Time) (resultErr error) {
 	if !ValidStageID(id) || now.IsZero() {
 		return errors.New("invalid stage archive completion")
 	}
-	status := "unconfirmed"
+	status, substatus := "unconfirmed", ""
 	var digest any
 	if ciphertextSHA256 != "" {
 		if !archiveDigestPattern.MatchString(ciphertextSHA256) {
 			return errors.New("invalid archive ciphertext digest")
 		}
 		status, digest = "sealed", ciphertextSHA256
+		if cleanupWarning {
+			substatus = "cleanup_warning"
+		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -187,8 +255,8 @@ func (s *Store) FinishStageArchive(ctx context.Context, id string, ciphertextSHA
 	}
 	defer finishTx(tx, &resultErr)
 	result, err := tx.ExecContext(ctx, `
-	 UPDATE stage_archive SET status = ?, finished_at = ?, ciphertext_sha256 = ? WHERE stage_id = ? AND status = 'reserved'
-	`, status, now.UTC().Format(time.RFC3339Nano), digest, id)
+	 UPDATE stage_archive SET status = ?, substatus = ?, finished_at = ?, ciphertext_sha256 = ? WHERE stage_id = ? AND status = 'reserved'
+	`, status, substatus, now.UTC().Format(time.RFC3339Nano), digest, id)
 	if err != nil {
 		return fmt.Errorf("record archive result: %w", err)
 	}
@@ -203,7 +271,7 @@ func (s *Store) FinishStageArchive(ctx context.Context, id string, ciphertextSHA
 	if IsScheduledArchiveID(id) {
 		action = "scheduled_" + action
 	}
-	if err := writeAuditAt(ctx, tx, action, now); err != nil {
+	if err := s.writeAuditSubjectAt(ctx, tx, action, "", now); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

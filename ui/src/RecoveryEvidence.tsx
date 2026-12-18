@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { isRecord, isValidSha256, requestJson } from './api'
+import { CopyButton } from './CopyButton'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Input } from './yads/components/Input/Input'
@@ -7,15 +9,19 @@ import { crowdSecRecoveryProfile, fetchStageArchive, transportRecoveryProfile, t
 
 type StageBinding = { stageJobId: string; stageReviewSha256: string }
 
-type Challenge = { nonce: string; scope: string; archiveSha256: string; issuedAt: number; expiresAt: number; profile?: typeof transportRecoveryProfile; stageJobId?: string; stageReviewSha256?: string }
-
-const digestPattern = /^[0-9a-f]{64}$/
-export function recoveryProfileLabel(profile?: RecoveryProfile) {
-  return profile === transportRecoveryProfile ? 'HTTPS, Gerbil and Newt, without CrowdSec' : 'HTTPS, Gerbil, Newt and CrowdSec'
+type Challenge = {
+  nonce: string
+  scope: string
+  archiveSha256: string
+  issuedAt: number
+  expiresAt: number
+  profile?: typeof transportRecoveryProfile
+  stageJobId?: string
+  stageReviewSha256?: string
 }
 
-function object(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+export function recoveryProfileLabel(profile?: RecoveryProfile) {
+  return profile === transportRecoveryProfile ? 'HTTPS, Gerbil and Newt, without CrowdSec' : 'HTTPS, Gerbil, Newt and CrowdSec'
 }
 
 function seconds(value: unknown): value is number {
@@ -23,8 +29,8 @@ function seconds(value: unknown): value is number {
 }
 
 function challenge(value: unknown, digest: string, profile: RecoveryProfile, stage?: StageBinding): value is Challenge {
-  return object(value) && typeof value.nonce === 'string' && digestPattern.test(value.nonce) &&
-    typeof value.scope === 'string' && digestPattern.test(value.scope) && value.archiveSha256 === digest &&
+  return isRecord(value) && isValidSha256(value.nonce) &&
+    isValidSha256(value.scope) && value.archiveSha256 === digest &&
     (profile === transportRecoveryProfile ? value.profile === transportRecoveryProfile : value.profile === undefined) &&
     value.stageJobId === stage?.stageJobId && value.stageReviewSha256 === stage?.stageReviewSha256 &&
     seconds(value.issuedAt) && seconds(value.expiresAt) && value.expiresAt > value.issuedAt &&
@@ -32,15 +38,12 @@ function challenge(value: unknown, digest: string, profile: RecoveryProfile, sta
 }
 
 async function writeEvidence(entry: ArchiveHistoryEntry, action: 'recovery-challenge' | 'recovery-receipt', body: unknown) {
-  const response = await fetch(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/${action}`, {
-    method: 'POST', credentials: 'same-origin', cache: 'no-store',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
+  return requestJson(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/${action}`, {
+    method: 'POST',
+    body,
+    timeoutMs: 12_000,
+    fallbackError: 'The controller did not confirm the request.',
   })
-  const json: unknown = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(object(json) && typeof json.error === 'string' && json.error.length <= 240 ?
-    json.error : 'The controller did not confirm the request.')
-  return json
 }
 
 function downloadChallenge(id: string, value: Challenge) {
@@ -49,7 +52,6 @@ function downloadChallenge(id: string, value: Challenge) {
   a.href = url
   a.download = `${id}-recovery-challenge.json`
   a.click()
-  // Keep the URL briefly so the browser can begin the download.
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
@@ -64,24 +66,43 @@ export function RecoveryEvidence({ entry, disabled, onVerified, stage }: {
   const inputId = `recovery-receipt-${entry.stageId}${stage ? `-${stage.stageJobId}` : ''}`
   const profile = entry.recoveryProfile ?? crowdSecRecoveryProfile
 
-  async function issue() {
+  async function issue(replace = false) {
     const digest = entry.ciphertextSHA256
     if (!digest || busy || disabled) return
     setProblem('')
     setNotice('')
     setBusy(true)
     try {
-      const result = await writeEvidence(entry, 'recovery-challenge', { ciphertextSHA256: digest, ...stage })
+      const result = await writeEvidence(entry, 'recovery-challenge', { ciphertextSHA256: digest, ...stage, ...(replace ? { replace: true } : {}) })
       if (!challenge(result, digest, profile, stage)) throw new Error('The controller returned an invalid recovery challenge.')
       setIssued(result)
       downloadChallenge(entry.stageId, result)
-      setNotice('Challenge downloaded. You can download it again until its original expiry.')
+      setNotice(replace ? 'Replacement challenge downloaded.' : 'Challenge downloaded. You can download it again until its original expiry.')
     } catch (err) {
       setProblem(err instanceof Error ? err.message : 'Could not download a recovery challenge.')
     } finally { setBusy(false) }
   }
 
-  async function submit(event: React.SubmitEvent<HTMLFormElement>) {
+  async function cancelChallenge() {
+    if (busy || disabled) return
+    setProblem('')
+    setNotice('')
+    setBusy(true)
+    try {
+      await requestJson(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/recovery-challenge`, {
+        method: 'DELETE',
+        fallbackError: 'Could not cancel active recovery challenge.',
+      })
+      setIssued(undefined)
+      setNotice('Pending recovery challenge cancelled.')
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : 'Could not cancel active recovery challenge.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const digest = entry.ciphertextSHA256
     if (!file || busy || disabled || !digest) return
@@ -93,13 +114,13 @@ export function RecoveryEvidence({ entry, disabled, onVerified, stage }: {
       if (file.size === 0 || file.size > 8192) throw new Error('Choose a JSON rehearsal receipt no larger than 8 KiB.')
       let raw: unknown
       try { raw = JSON.parse(await file.text()) } catch { throw new Error('Choose a valid JSON rehearsal receipt.') }
-      const receipt = object(raw) && Object.hasOwn(raw, 'receipt') ? raw.receipt : raw
-      if (!object(receipt) || receipt.profile !== profile || !challenge(receipt.challenge, digest, profile, stage) ||
+      const receipt = isRecord(raw) && Object.hasOwn(raw, 'receipt') ? raw.receipt : raw
+      if (!isRecord(receipt) || receipt.profile !== profile || !challenge(receipt.challenge, digest, profile, stage) ||
         !seconds(receipt.completedAt) || typeof receipt.signature !== 'string' || !/^[0-9a-f]{128}$/.test(receipt.signature)) {
         throw new Error('This file is not a rehearsal receipt for the selected backup.')
       }
       const result = await writeEvidence(entry, 'recovery-receipt', receipt)
-      if (!object(result) || result.profile !== profile || result.completedAt !== receipt.completedAt) {
+      if (!isRecord(result) || result.profile !== profile || result.completedAt !== receipt.completedAt) {
         throw new Error('The controller did not confirm the receipt. Refresh before retrying.')
       }
       form.reset()
@@ -117,8 +138,17 @@ export function RecoveryEvidence({ entry, disabled, onVerified, stage }: {
     {stage && <Text color="subtle">The job-specific challenge binds this staged copy. The isolated rehearsal still runs on your recovery workstation.</Text>}
     <Text color="subtle">Required checks: {recoveryProfileLabel(profile)}.</Text>
     <Text color="subtle">Download the one-time challenge, run the isolated rehearsal on your recovery machine, then upload its signed JSON report. Do not upload keys or backup files.</Text>
-    <Button type="button" appearance="secondary" onClick={() => { void issue() }} disabled={disabled || busy}
-      aria-label={stage ? 'Download challenge for this staging job' : `Download recovery challenge for ${entry.stageId}.age`}>Download challenge</Button>
+    <div className="flex flex-wrap gap-2">
+      <Button type="button" appearance="secondary" onClick={() => { void issue(false) }} disabled={disabled || busy}
+        aria-label={stage ? 'Download challenge for this staging job' : `Download recovery challenge for ${entry.stageId}.age`}>Download challenge</Button>
+      {issued && (
+        <>
+          <Button type="button" appearance="secondary" onClick={() => { void issue(true) }} disabled={disabled || busy}>Replace challenge</Button>
+          <Button type="button" appearance="secondary" onClick={() => { void cancelChallenge() }} disabled={disabled || busy}>Cancel challenge</Button>
+          <CopyButton value={issued.nonce} label="Copy nonce" ariaLabel="Copy challenge nonce" />
+        </>
+      )}
+    </div>
     {issued && <Text color="subtle">Expires at <time dateTime={new Date(issued.expiresAt * 1000).toISOString()}>{new Date(issued.expiresAt * 1000).toLocaleTimeString()}</time>.</Text>}
     <form onSubmit={event => { void submit(event) }} className="flex min-w-0 flex-col items-start gap-2">
       <label htmlFor={inputId}>Signed rehearsal report</label>

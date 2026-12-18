@@ -82,7 +82,11 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 	}
 	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(work)) }()
 	project := filepath.Join(work, "project")
-	if err := backup.PrepareHTTPSRescue(ctx, archive, project, profile, identity, digest); err != nil {
+	if err := func() error {
+		prepCtx, cancelPrep := context.WithTimeout(ctx, 25*time.Second)
+		defer cancelPrep()
+		return backup.PrepareHTTPSRescue(prepCtx, archive, project, profile, identity, digest)
+	}(); err != nil {
 		return HTTPSReport{}, err
 	}
 	if profile.Enforcement {
@@ -148,20 +152,30 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 	if err != nil {
 		return HTTPSReport{}, err
 	}
-	if err := waitHTTPS(ctx, func(ctx context.Context, path string) ([]byte, error) {
-		return compose(ctx, 8*time.Second, nil, append(append([]string(nil), curl...), profile.Origin+path)...)
-	}); err != nil {
+	if err := func() error {
+		httpsCtx, cancelHTTPS := context.WithTimeout(ctx, 35*time.Second)
+		defer cancelHTTPS()
+		return waitHTTPS(httpsCtx, func(ctx context.Context, path string) ([]byte, error) {
+			return compose(ctx, 8*time.Second, nil, append(append([]string(nil), curl...), profile.Origin+path)...)
+		})
+	}(); err != nil {
 		return HTTPSReport{}, err
 	}
 	if profile.Relay != nil {
-		if err := waitRelay(ctx, profile.Relay.PublicKey, func(ctx context.Context, field string) ([]byte, error) {
+		relayCtx, cancelRelay := context.WithTimeout(ctx, 25*time.Second)
+		err := waitRelay(relayCtx, profile.Relay.PublicKey, func(ctx context.Context, field string) ([]byte, error) {
 			return compose(ctx, 8*time.Second, nil, "exec", "-T", "gerbil", "wg", "show", "wg0", field)
-		}); err != nil {
+		})
+		cancelRelay()
+		if err != nil {
 			return HTTPSReport{}, err
 		}
 	}
 	if crowdsec != nil {
-		if err := verifyCrowdSec(ctx, *crowdsec, compose); err != nil {
+		csCtx, cancelCS := context.WithTimeout(ctx, 25*time.Second)
+		err := verifyCrowdSec(csCtx, *crowdsec, compose)
+		cancelCS()
+		if err != nil {
 			return HTTPSReport{}, err
 		}
 	}
@@ -172,7 +186,10 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 				return verifyGuard(ctx, compose, profile.Origin, pin, profile.FixtureMarker)
 			}
 		}
-		if err := rehearseNewt(ctx, compose, *newt, ca, profile.FixtureMarker, whileConnected); err != nil {
+		newtCtx, cancelNewt := context.WithTimeout(ctx, 35*time.Second)
+		err := rehearseNewt(newtCtx, compose, *newt, ca, profile.FixtureMarker, whileConnected)
+		cancelNewt()
+		if err != nil {
 			return HTTPSReport{}, err
 		}
 	}

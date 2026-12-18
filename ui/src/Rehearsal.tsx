@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { formatDateTime } from './format'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
@@ -87,7 +88,7 @@ export function Rehearsal() {
     const message = evidence.status === 'match' ? 'Current source IPv4 observed' :
       evidence.status === 'multiple' ? 'Multiple addresses returned' :
       evidence.status === 'not_found' ? 'No A answer returned' : 'A answer differs from the expected source IPv4'
-    return <Text color="subtle">{message} · {new Date(evidence.observedAt).toLocaleTimeString()}</Text>
+    return <Text color="subtle">{message} · {formatDateTime(evidence.observedAt)}</Text>
   }
 
   async function checkDNS(id: number) {
@@ -105,7 +106,7 @@ export function Rehearsal() {
       if (!after || after.stale || after.revision !== draft.revision) {
         throw new Error('The draft changed during this check. Reload it before relying on a result.')
       }
-      setNow(Date.now())
+      setNow(Date.parse(evidence.observedAt) || 0)
       setObservations(previous => ({ ...previous, [id]: evidence }))
     } catch (err) {
       setCheckError(err instanceof Error ? err.message : 'Could not complete the optional DNS check.')
@@ -134,9 +135,15 @@ export function Rehearsal() {
     }
   }
 
+  const missingReasons: string[] = []
+  if (!source) missingReasons.push('select a source VPS')
+  if (!destinationOptions.some(h => h.id === destination)) missingReasons.push('select a destination VPS')
+  if (!targetValid) missingReasons.push('enter a public IPv4 address')
+  if (!ids.length) missingReasons.push('check at least one A record')
+
   return <div className="flex max-w-240 flex-col gap-4">
     <Card padding={4} className="gap-2 sm:p-6">
-      <Heading level={2} size="xl">Plan a VPS rehearsal</Heading>
+      <Heading level={2} size="xl">Plan a VPS rehearsal (DNS move plan)</Heading>
       <Text color="subtle">This release can only replace the IPv4 target of an existing A record. Default Pangolin URLs and hostnames stay unchanged; domain migration is not available.</Text>
       <Text color="subtle">Saving a draft never contacts a VPS or changes DNS.</Text>
       <div><Link href="#hosts">Manage hosts and domains</Link></div>
@@ -187,6 +194,11 @@ export function Rehearsal() {
               </ul>}
           </fieldset>
           {problem && <Banner type="danger" title={problem} />}
+          {missingReasons.length > 0 && !conflict && (
+            <Text size="sm" color="subtle">
+              Before saving a draft: {missingReasons.join(', ')}.
+            </Text>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <Button type="submit" disabled={busy || checking !== undefined || !targetValid || conflict || !source || !destinationOptions.some(h => h.id === destination) || !ids.length}>
               {busy ? 'Saving…' : 'Save rehearsal draft'}

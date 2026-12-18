@@ -2,11 +2,13 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,16 +17,28 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
-const maxStagedArchiveBytes = 64 << 20
+const (
+	maxStagedArchiveBytes     = 64 << 20
+	defaultCaptureTimeout     = 30 * time.Second
+	maxConfigurableArchiveMB  = 2048
+	defaultMaxStackStageAge   = 0
+	warningThresholdNumerator = 3
+)
 
 type StageArchiveOptions struct {
 	ID, StageDirectory, VaultDirectory, Recipient string
 	SQLiteSourceDirectory, StackStageDirectory    string
 	RetentionScopeID, RetentionKeep               string
+	RetiredRetentionScopes                        string
 	RecoveryVerifier, RetentionQuarantine         string
 	AllowEncryptedExport                          string
+	AllowQuarantineDelete                         string
 	RecoveryProfile                               string
 	RescueMailbox                                 string
+	MaxArchiveMB                                  string
+	CaptureTimeout                                string
+	StackStageMaxAge                              string
+	LedgerExport                                  string
 }
 
 type stageArchiveStore interface {
@@ -36,19 +50,39 @@ type stageArchiveStore interface {
 	FinishStageArchive(context.Context, string, string, time.Time) error
 }
 
+// stageArchiveExtendedStore captures optional v17 Store methods so existing
+// minimal test doubles continue to satisfy stageArchiveStore cleanly.
+type stageArchiveExtendedStore interface {
+	StageArchiveEntryByID(context.Context, string) (*state.StageArchiveEntry, error)
+	FinishStageArchiveWithCleanup(context.Context, string, string, string, time.Time) error
+	ActiveManualStageID(context.Context, string) (string, error)
+	AllocateManualStageID(context.Context, string, time.Time) (string, error)
+	AcknowledgeStageArchive(context.Context, string, time.Time) error
+	RetireMissingArchive(context.Context, string, string, string, time.Time) error
+	SaveRescueJob(context.Context, state.RescueJobRecord) error
+	ReadRescueJob(context.Context, string) (*state.RescueJobRecord, error)
+	DeleteRescueJob(context.Context, string) error
+	RecordAudit(context.Context, string, string, time.Time) error
+}
+
 type stagedArchiveEndpoints struct {
-	config   StageArchiveOptions
-	settings *settingsEndpoints
-	db       stageArchiveStore
-	slot     chan struct{}
-	scope    string
-	keep     int
-	verifier *recoveryReceiptVerifier
+	config         StageArchiveOptions
+	settings       *settingsEndpoints
+	db             stageArchiveStore
+	slot           chan struct{}
+	scope          string
+	retiredScopes  []string
+	keep           int
+	maxBytes       int64
+	captureTimeout time.Duration
+	stackMaxAge    time.Duration
+	verifier       *recoveryReceiptVerifier
 }
 
 type stageArchiveResponse struct {
 	Enabled                      bool                  `json:"enabled"`
 	StageID                      string                `json:"stageId,omitempty"`
+	ActiveManualStageID          string                `json:"activeManualStageId,omitempty"`
 	Source                       string                `json:"source,omitempty"`
 	ArchiveName                  string                `json:"archiveName,omitempty"`
 	Attempt                      *state.StageArchive   `json:"attempt"`
@@ -56,11 +90,20 @@ type stageArchiveResponse struct {
 	RetentionKeep                int                   `json:"retentionKeep,omitempty"`
 	RetentionReviewAvailable     bool                  `json:"retentionReviewAvailable,omitempty"`
 	RetentionQuarantineAvailable bool                  `json:"retentionQuarantineAvailable,omitempty"`
+	QuarantineDeleteAvailable    bool                  `json:"quarantineDeleteAvailable,omitempty"`
+	CanAllocateNext              bool                  `json:"canAllocateNext,omitempty"`
+	MaxArchiveBytes              int64                 `json:"maxArchiveBytes,omitempty"`
 }
 
 func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts StageArchiveOptions) (*stagedArchiveEndpoints, error) {
 	archiveDB, _ := db.(stageArchiveStore)
-	e := &stagedArchiveEndpoints{settings: settings, db: archiveDB, slot: make(chan struct{}, 1)}
+	e := &stagedArchiveEndpoints{
+		settings:       settings,
+		db:             archiveDB,
+		slot:           make(chan struct{}, 1),
+		maxBytes:       maxStagedArchiveBytes,
+		captureTimeout: defaultCaptureTimeout,
+	}
 	if opts == (StageArchiveOptions{}) {
 		return e, nil
 	}
@@ -71,7 +114,23 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 	if archiveDB == nil {
 		return nil, errors.New("staged archive requires durable controller state")
 	}
+	maxBytes, err := parseArchiveMaxBytes(opts.MaxArchiveMB)
+	if err != nil {
+		return nil, err
+	}
+	captureTimeout, err := parseCaptureTimeout(opts.CaptureTimeout)
+	if err != nil {
+		return nil, err
+	}
+	stackMaxAge, err := parseStackStageMaxAge(opts.StackStageMaxAge)
+	if err != nil {
+		return nil, err
+	}
 	scope, keep, err := retentionScope(opts)
+	if err != nil {
+		return nil, err
+	}
+	retiredScopes, err := parseRetiredScopes(opts.RetiredRetentionScopes, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -82,14 +141,87 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 	if opts.RetentionQuarantine != "" && (opts.RetentionQuarantine != "1" || runtime.GOOS != "linux" || e.verifier == nil) {
 		return nil, errors.New("retention quarantine requires Linux and an enrolled recovery verifier")
 	}
+	if opts.AllowQuarantineDelete != "" && (opts.AllowQuarantineDelete != "1" || opts.RetentionQuarantine != "1" || runtime.GOOS != "linux" || e.verifier == nil) {
+		return nil, errors.New("audited quarantine deletion requires PABU_RETENTION_QUARANTINE=1 on Linux with an enrolled recovery verifier")
+	}
 	if opts.AllowEncryptedExport != "" && (opts.AllowEncryptedExport != "1" || runtime.GOOS != "linux" || scope == "") {
 		return nil, errors.New("encrypted export requires Linux and an explicit compatible source/vault enrollment")
 	}
 	if opts.RescueMailbox != "" && (runtime.GOOS != "linux" || !rescuestage.ValidMailbox(opts.RescueMailbox) || scope == "" || opts.StackStageDirectory == "") {
 		return nil, errors.New("the rescue staging worker requires Linux, a private mailbox directory and a scoped recovery bundle")
 	}
-	e.config, e.scope, e.keep = opts, scope, keep
+	e.config, e.scope, e.retiredScopes, e.keep = opts, scope, retiredScopes, keep
+	e.maxBytes, e.captureTimeout, e.stackMaxAge = maxBytes, captureTimeout, stackMaxAge
 	return e, nil
+}
+
+func parseArchiveMaxBytes(raw string) (int64, error) {
+	if raw == "" {
+		return maxStagedArchiveBytes, nil
+	}
+	mb, err := strconv.Atoi(raw)
+	if err != nil || mb < 1 || mb > maxConfigurableArchiveMB || strconv.Itoa(mb) != raw {
+		return 0, errors.New("PABU_MAX_ARCHIVE_MB must be a whole number from 1 to 2048")
+	}
+	return int64(mb) << 20, nil
+}
+
+func parseCaptureTimeout(raw string) (time.Duration, error) {
+	if raw == "" {
+		return defaultCaptureTimeout, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < 5*time.Second || d > 15*time.Minute {
+		return 0, errors.New("PABU_CAPTURE_TIMEOUT must be a valid duration from 5s to 15m")
+	}
+	return d, nil
+}
+
+func parseStackStageMaxAge(raw string) (time.Duration, error) {
+	if raw == "" {
+		return defaultMaxStackStageAge, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < time.Minute || d > 365*24*time.Hour {
+		return 0, errors.New("PABU_STACK_STAGE_MAX_AGE must be a valid duration from 1m to 8760h")
+	}
+	return d, nil
+}
+
+func (e *stagedArchiveEndpoints) maxArchiveBytes() int64 {
+	if e != nil && e.maxBytes > 0 {
+		return e.maxBytes
+	}
+	return maxStagedArchiveBytes
+}
+
+func (e *stagedArchiveEndpoints) maxCiphertextBytes() int64 {
+	return e.maxArchiveBytes() + (8 << 20)
+}
+
+func (e *stagedArchiveEndpoints) effectiveCaptureTimeout() time.Duration {
+	if e != nil && e.captureTimeout > 0 {
+		return e.captureTimeout
+	}
+	return defaultCaptureTimeout
+}
+
+func (e *stagedArchiveEndpoints) extDB() stageArchiveExtendedStore {
+	if e == nil || e.db == nil {
+		return nil
+	}
+	ext, _ := e.db.(stageArchiveExtendedStore)
+	return ext
+}
+
+func (e *stagedArchiveEndpoints) currentManualStageID(ctx context.Context) (string, error) {
+	if e.config.ID == "" {
+		return "", nil
+	}
+	if ext := e.extDB(); ext != nil {
+		return ext.ActiveManualStageID(ctx, e.config.ID)
+	}
+	return e.config.ID, nil
 }
 
 func validArchiveDirectories(opts StageArchiveOptions) bool {
@@ -146,41 +278,111 @@ func (e *stagedArchiveEndpoints) status(w http.ResponseWriter, r *http.Request) 
 }
 
 func (e *stagedArchiveEndpoints) respond(w http.ResponseWriter, ctx context.Context) {
-	status := stageArchiveResponse{History: []archiveHistoryEntry{}, RetentionKeep: e.keep, RetentionReviewAvailable: e.verifier != nil && e.scope != "", RetentionQuarantineAvailable: e.config.RetentionQuarantine == "1"}
+	status := stageArchiveResponse{
+		History:                      []archiveHistoryEntry{},
+		RetentionKeep:                e.keep,
+		RetentionReviewAvailable:     e.verifier != nil && e.scope != "",
+		RetentionQuarantineAvailable: e.config.RetentionQuarantine == "1",
+		QuarantineDeleteAvailable:    e.config.RetentionQuarantine == "1" && e.config.AllowQuarantineDelete == "1",
+		MaxArchiveBytes:              e.maxArchiveBytes(),
+	}
 	if e.db != nil {
 		history, err := e.db.StageArchiveHistory(ctx)
 		if err != nil {
 			problem(w, http.StatusServiceUnavailable, "Could not read archive history")
 			return
 		}
-		status.History = previewRetention(history, e.scope, e.keep)
+		status.History = previewRetention(history, e.scope, e.keep, e.retiredScopes...)
 		if err := e.loadRecoveryEvidence(ctx, status.History); err != nil {
 			problem(w, http.StatusServiceUnavailable, "Could not verify recorded recovery evidence")
 			return
 		}
-		if err := e.markQuarantined(status.History); err != nil {
+		// Use best-effort quarantine inspection in status listings so one malformed
+		// quarantine entry flags its row without blocking the entire page (B-12).
+		if err := e.markQuarantinedBestEffort(status.History); err != nil {
 			problem(w, http.StatusServiceUnavailable, "Could not confirm archive locations")
 			return
 		}
 		for i := range status.History {
 			entry := &status.History[i]
 			enrolled := e.enrolledSealedEntry(*entry)
-			entry.EncryptedExportAvailable = enrolled && e.config.AllowEncryptedExport == "1"
+			entry.EncryptedExportAvailable = e.exportableSealedEntry(*entry) && e.config.AllowEncryptedExport == "1"
 			entry.OfflineRescueAvailable = enrolled && e.config.StackStageDirectory != ""
 			entry.RescueStageAvailable = entry.OfflineRescueAvailable && e.config.RescueMailbox != ""
 		}
 	}
 	if e.config.ID != "" {
-		attempt, err := e.db.StageArchive(ctx, e.config.ID)
+		activeID, err := e.currentManualStageID(ctx)
+		if err != nil {
+			problem(w, http.StatusServiceUnavailable, "Could not read active manual backup stage")
+			return
+		}
+		attempt, err := e.db.StageArchive(ctx, activeID)
 		if err != nil {
 			problem(w, http.StatusServiceUnavailable, "Could not read the archive attempt")
 			return
 		}
 		status.Source = e.sourceKind()
-		status.Enabled, status.StageID = true, e.config.ID
-		status.ArchiveName, status.Attempt = e.config.ID+".age", attempt
+		status.Enabled, status.StageID, status.ActiveManualStageID = true, activeID, activeID
+		status.ArchiveName, status.Attempt = activeID+".age", attempt
+		if e.extDB() != nil && attempt != nil &&
+			(attempt.Status == "sealed" || (attempt.Status == "unconfirmed" && attempt.ReviewedAt != nil)) {
+			status.CanAllocateNext = true
+		}
 	}
 	respondJSON(w, http.StatusOK, status)
+}
+
+// allocateManualStage generates a fresh manual stage ID once the previous
+// attempt is sealed or explicitly marked reviewed (H-4).
+func (e *stagedArchiveEndpoints) allocateManualStage(w http.ResponseWriter, r *http.Request) {
+	ext := e.extDB()
+	if e.config.ID == "" || ext == nil {
+		problem(w, http.StatusNotFound, "Staged archive allocation is not enabled")
+		return
+	}
+	if !e.settings.acceptsMutation(r) {
+		problem(w, http.StatusForbidden, "Prepare another manual backup from the configured controller origin")
+		return
+	}
+	if !noRequestBody(w, r) {
+		return
+	}
+	select {
+	case e.slot <- struct{}{}:
+		defer func() { <-e.slot }()
+	default:
+		problem(w, http.StatusConflict, "Another archive operation is already running")
+		return
+	}
+	if _, err := ext.AllocateManualStageID(r.Context(), e.config.ID, time.Now()); err != nil {
+		problem(w, http.StatusConflict, err.Error())
+		return
+	}
+	e.respond(w, r.Context())
+}
+
+// acknowledgeAttempt marks an unconfirmed or interrupted attempt as reviewed so
+// operators can safely allocate a replacement manual stage ID (H-4).
+func (e *stagedArchiveEndpoints) acknowledgeAttempt(w http.ResponseWriter, r *http.Request) {
+	ext := e.extDB()
+	if ext == nil || e.config.ID == "" {
+		problem(w, http.StatusNotFound, "Staged archive review is not enabled")
+		return
+	}
+	if !e.settings.acceptsMutation(r) {
+		problem(w, http.StatusForbidden, "Mark the attempt reviewed from the configured controller origin")
+		return
+	}
+	if !noRequestBody(w, r) {
+		return
+	}
+	id := r.PathValue("id")
+	if err := ext.AcknowledgeStageArchive(r.Context(), id, time.Now()); err != nil {
+		problem(w, http.StatusConflict, "Archive attempt cannot be marked reviewed")
+		return
+	}
+	e.respond(w, r.Context())
 }
 
 func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) {
@@ -206,7 +408,12 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 		problem(w, http.StatusConflict, "Another archive is being captured")
 		return
 	}
-	if err := e.db.ReserveScopedStageArchive(r.Context(), e.config.ID, time.Now(), e.scope); err != nil {
+	stageID, err := e.currentManualStageID(r.Context())
+	if err != nil {
+		problem(w, http.StatusServiceUnavailable, "Could not resolve the active manual backup stage")
+		return
+	}
+	if err := e.db.ReserveScopedStageArchive(r.Context(), stageID, time.Now(), e.scope); err != nil {
 		if errors.Is(err, state.ErrStageArchiveExists) {
 			problem(w, http.StatusConflict, "This stage already has an attempt. Check its recorded result and the vault before trying another stage")
 			return
@@ -217,8 +424,8 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 	// The operation was accepted and recorded. A disconnected browser must
 	// not cancel it or encourage a duplicate. A stopped process still leaves
 	// the reservation unconfirmed.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
-	digest, err := e.publish(ctx, e.config.ID)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), e.effectiveCaptureTimeout())
+	digest, substatus, err := e.publishDetailed(ctx, stageID)
 	cancel()
 	if err != nil {
 		digest = ""
@@ -228,20 +435,30 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 	// or retry with the same ID after an interrupted publish.
 	cleanup, done := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
 	defer done()
-	if finishErr := e.db.FinishStageArchive(cleanup, e.config.ID, digest, time.Now()); finishErr != nil {
+	if finishErr := e.finishStageArchive(cleanup, stageID, digest, substatus, time.Now()); finishErr != nil {
 		problem(w, http.StatusServiceUnavailable, "Archive completion could not be recorded. Check the vault before retrying")
 		return
+	}
+	if digest != "" {
+		e.exportLedgerSnapshot(context.WithoutCancel(r.Context()))
 	}
 	e.respond(w, cleanup)
 }
 
-func (e *stagedArchiveEndpoints) publish(ctx context.Context, id string) (_ string, resultErr error) {
-	limits := backup.Limits{MaxBytes: maxStagedArchiveBytes, MaxFiles: 1000}
+func (e *stagedArchiveEndpoints) finishStageArchive(ctx context.Context, id, digest, substatus string, now time.Time) error {
+	if ext := e.extDB(); ext != nil {
+		return ext.FinishStageArchiveWithCleanup(ctx, id, digest, substatus, now)
+	}
+	return e.db.FinishStageArchive(ctx, id, digest, now)
+}
+
+func (e *stagedArchiveEndpoints) publishDetailed(ctx context.Context, id string) (_ string, _ string, resultErr error) {
+	limits := backup.Limits{MaxBytes: e.maxArchiveBytes(), MaxFiles: 1000}
 	stage := e.config.StageDirectory
 	if e.config.SQLiteSourceDirectory != "" {
 		workspace, err := os.MkdirTemp(stage, ".pabu-capture-")
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(workspace)) }()
 		if e.config.StackStageDirectory != "" {
@@ -251,9 +468,62 @@ func (e *stagedArchiveEndpoints) publish(ctx context.Context, id string) (_ stri
 			err = backup.StagePangolinSQLite(ctx, e.config.SQLiteSourceDirectory, stage)
 		}
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
-	return backup.PublishEncryptedWithDigest(ctx, stage, filepath.Join(e.config.VaultDirectory, id+".age"),
+	res, err := backup.PublishEncryptedDetailed(ctx, stage, filepath.Join(e.config.VaultDirectory, id+".age"),
 		limits, e.config.Recipient)
+	if err != nil {
+		return "", "", err
+	}
+	substatus := ""
+	if res.CleanupErr != nil {
+		substatus = "cleanup_warning"
+	}
+	return res.Digest, substatus, nil
+}
+
+// exportLedgerSnapshot writes a best-effort encrypted ledger-latest.json.age
+// snapshot in VaultDirectory alongside sealed archives when enabled (§7.6).
+func (e *stagedArchiveEndpoints) exportLedgerSnapshot(ctx context.Context) {
+	if e == nil || e.config.LedgerExport != "1" || e.db == nil || e.config.VaultDirectory == "" || e.config.Recipient == "" {
+		return
+	}
+	snapCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	history, err := e.db.StageArchiveHistory(snapCtx)
+	if err != nil {
+		return
+	}
+	data, err := json.MarshalIndent(struct {
+		ExportedAt string                    `json:"exportedAt"`
+		Scope      string                    `json:"scope,omitempty"`
+		Archives   []state.StageArchiveEntry `json:"archives"`
+	}{
+		ExportedAt: time.Now().UTC().Format(time.RFC3339),
+		Scope:      e.scope,
+		Archives:   history,
+	}, "", "  ")
+	if err != nil {
+		return
+	}
+	tmpDir, err := os.MkdirTemp(e.config.StageDirectory, ".pabu-ledger-")
+	if err != nil {
+		return
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	if err := os.WriteFile(filepath.Join(tmpDir, "ledger.json"), data, 0600); err != nil {
+		return
+	}
+	target := filepath.Join(e.config.VaultDirectory, "ledger-latest.json.age")
+	staged := filepath.Join(e.config.VaultDirectory, ".ledger-latest.json.age.tmp")
+	_ = os.Remove(staged)
+	limits := backup.Limits{MaxBytes: 8 << 20, MaxFiles: 10}
+	if _, err := backup.PublishEncryptedWithDigest(snapCtx, tmpDir, staged, limits, e.config.Recipient); err != nil {
+		_ = os.Remove(staged)
+		return
+	}
+	if err := os.Rename(staged, target); err != nil {
+		_ = os.Remove(staged)
+	}
 }

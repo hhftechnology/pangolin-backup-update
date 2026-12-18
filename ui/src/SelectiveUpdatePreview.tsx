@@ -137,6 +137,7 @@ function readPreview(input: unknown, enrolled: Set<string>): Preview {
     result.changes.length > maxRows || !Array.isArray(result.requiredBeforeApply) ||
     result.requiredBeforeApply.length > 8) throw new Error('Invalid preview')
   const requiredBeforeApply: string[] = result.requiredBeforeApply.map((value: unknown) => {
+    // eslint-disable-next-line no-control-regex
     if (typeof value !== 'string' || value.trim().length === 0 || value.length > 240 || /[\u0000-\u001f\u007f]/u.test(value)) {
       throw new Error('Invalid prerequisite')
     }

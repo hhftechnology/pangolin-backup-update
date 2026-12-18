@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 const archiveProtectionSchema = `
@@ -17,22 +18,27 @@ var ErrArchiveProtectionConflict = errors.New("archive identity or protection ch
 
 // SetStageArchiveProtection changes only controller metadata. The ID and
 // ciphertext digest must still match a sealed entry, never a vault path.
-func (s *Store) SetStageArchiveProtection(ctx context.Context, id, digest string, protect bool) error {
+func (s *Store) SetStageArchiveProtection(ctx context.Context, id, digest string, protect bool) (resultErr error) {
 	if !ValidStageID(id) || !archiveDigestPattern.MatchString(digest) {
 		return ErrArchiveProtectionConflict
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin archive protection write: %w", err)
+	}
+	defer finishTx(tx, &resultErr)
 	query := `DELETE FROM stage_archive_protection
 		WHERE stage_id = ? AND ciphertext_sha256 = ? AND EXISTS(
 		 SELECT 1 FROM stage_archive AS a WHERE a.stage_id = stage_archive_protection.stage_id
-		  AND a.ciphertext_sha256 = stage_archive_protection.ciphertext_sha256 AND a.status = 'sealed'
+		  AND a.ciphertext_sha256 = stage_archive_protection.ciphertext_sha256 AND a.status = 'sealed' AND a.substatus != 'retired'
 		)`
 	if protect {
 		query = `INSERT INTO stage_archive_protection (stage_id, ciphertext_sha256)
 			SELECT stage_id, ciphertext_sha256 FROM stage_archive
-			WHERE stage_id = ? AND ciphertext_sha256 = ? AND status = 'sealed'
+			WHERE stage_id = ? AND ciphertext_sha256 = ? AND status = 'sealed' AND substatus != 'retired'
 			ON CONFLICT(stage_id) DO NOTHING`
 	}
-	result, err := s.db.ExecContext(ctx, query, id, digest)
+	result, err := tx.ExecContext(ctx, query, id, digest)
 	if err != nil {
 		return fmt.Errorf("write archive protection: %w", err)
 	}
@@ -42,6 +48,16 @@ func (s *Store) SetStageArchiveProtection(ctx context.Context, id, digest string
 	}
 	if count != 1 {
 		return ErrArchiveProtectionConflict
+	}
+	subject := "unprotected"
+	if protect {
+		subject = "protected"
+	}
+	if err := s.writeAuditSubjectAt(ctx, tx, "archive_protection_changed", subject, time.Now()); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit archive protection write: %w", err)
 	}
 	return nil
 }

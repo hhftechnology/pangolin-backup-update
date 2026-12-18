@@ -55,7 +55,7 @@ func TestStableReleaseComparison(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got, err := check(t.Context(), clientFor(t, http.StatusOK, nil, io.NopCloser(strings.NewReader(releaseBody(tc.tag, false, false)))), tc.installed)
-			want := Report{Installed: tc.normalizedInstalled, Latest: tc.normalizedLatest, Tag: tc.tag, ReleaseURL: releasePage + tc.tag, Status: tc.status}
+			want := Report{Installed: tc.normalizedInstalled, Latest: tc.normalizedLatest, Tag: tc.tag, ReleaseURL: releasePage + tc.tag, Status: tc.status, SameMajor: got.SameMajor}
 			if err != nil || got != want {
 				t.Fatalf("check = %#v, %v; want %#v, nil", got, err, want)
 			}

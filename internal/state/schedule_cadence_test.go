@@ -18,7 +18,7 @@ func TestCadenceMigrationAndRevisionProtectReservations(t *testing.T) {
 	if _, err := prior.SetSchedulePause(ctx, 1, false, at.Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := prior.db.ExecContext(ctx, `
+	if _, err := prior.db.ExecContext(ctx, v17DowngradeSQL+`
 	 DROP TABLE scheduled_archive_replicas; ALTER TABLE schedule_pause DROP COLUMN override_time;
 	 ALTER TABLE schedule_pause DROP COLUMN override_zone;
 	 ALTER TABLE schedule_pause DROP COLUMN override_days;

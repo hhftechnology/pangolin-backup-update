@@ -23,11 +23,17 @@ import (
 )
 
 func command(ctx context.Context, args []string, out io.Writer) error {
-	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, verify-route-parity, probe-staged-pangolin, boot-rescue, check-upstream, service-inventory, discover-updates, plan-update, recheck-update, rehearse-sqlite-update, prepare-https-rescue, rehearse-https-rescue, stage-enrolled-rescue, serve-enrolled-rescue, or verify-enrolled-rescue"
+	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, verify-route-parity, probe-staged-pangolin, boot-rescue, check-upstream, service-inventory, discover-updates, plan-update, recheck-update, rehearse-sqlite-update, prepare-https-rescue, rehearse-https-rescue, stage-enrolled-rescue, serve-enrolled-rescue, verify-enrolled-rescue, healthcheck, check-config, or doctor"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
 	switch args[0] {
+	case "healthcheck":
+		return healthcheckCommand(args[1:], out)
+	case "check-config":
+		return checkConfigCommand(out)
+	case "doctor":
+		return doctorCommand(ctx, out)
 	case "archive":
 		return archiveCommand(ctx, args[1:], out)
 	case "stage-pangolin-sqlite":

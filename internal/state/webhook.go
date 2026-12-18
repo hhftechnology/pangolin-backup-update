@@ -19,7 +19,7 @@ const webhookSchema = `
 // EnrollWebhook starts a changed receiver at today's audit tail without backfill.
 func (s *Store) EnrollWebhook(ctx context.Context, receiver string) error {
 	if receiver == "" {
-		_, err := s.db.ExecContext(ctx, "DELETE FROM webhook_cursor WHERE id=1")
+		_, err := s.db.ExecContext(ctx, "DELETE FROM webhook_cursor WHERE id=1; DELETE FROM webhook_outbox;")
 		if err != nil {
 			return fmt.Errorf("remove webhook enrollment: %w", err)
 		}
@@ -28,8 +28,9 @@ func (s *Store) EnrollWebhook(ctx context.Context, receiver string) error {
 	_, err := s.db.ExecContext(ctx, `
  INSERT INTO webhook_cursor(id,receiver,cursor) SELECT 1,?,coalesce(max(id),0) FROM audit_history WHERE true
  ON CONFLICT(id) DO UPDATE SET receiver=excluded.receiver,cursor=excluded.cursor,last_outcome='none'
- WHERE webhook_cursor.receiver!=excluded.receiver
- `, receiver)
+ WHERE webhook_cursor.receiver!=excluded.receiver;
+ DELETE FROM webhook_outbox WHERE receiver != ?;
+ `, receiver, receiver)
 	if err != nil {
 		return fmt.Errorf("enroll webhook: %w", err)
 	}
@@ -84,23 +85,161 @@ func (s *Store) ConfirmWebhookNotice(ctx context.Context, receiver string, id in
 	return nil
 }
 
+// WebhookOutboxItem represents one queued notification event in webhook_outbox (M-12).
+type WebhookOutboxItem struct {
+	Entry
+	Attempts int
+}
+
+// TakeWebhookBatch claims up to limit due outbox notifications for receiver,
+// incrementing attempts and marking them inflight before network I/O (M-12).
+func (s *Store) TakeWebhookBatch(ctx context.Context, receiver string, nowUnix int64, limit int) (_ []WebhookOutboxItem, resultErr error) {
+	if receiver == "" || limit <= 0 {
+		return nil, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin webhook batch claim: %w", err)
+	}
+	defer finishTx(tx, &resultErr)
+
+	// Sync any eligible audit rows appended directly beyond cursor (e.g. legacy callers).
+	if _, err := tx.ExecContext(ctx, `
+	 INSERT OR IGNORE INTO webhook_outbox (audit_id, receiver, occurred_at, action, subject, attempts, next_attempt_at, status)
+	 SELECT a.id, ?, a.occurred_at, a.action, a.subject, 0, 0, 'pending'
+	 FROM audit_history a
+	 JOIN webhook_cursor w ON w.id = 1 AND w.receiver = ?
+	 WHERE a.id > w.cursor AND a.action IN (
+	  'backup_sealed','backup_unconfirmed','backup_interrupted',
+	  'scheduled_backup_sealed','scheduled_backup_unconfirmed','scheduled_backup_skipped','backup_stale',
+	  'archive_quarantined','quarantine_deleted','recovery_receipt_recorded','rescue_stage_approved',
+	  'schedule_paused','schedule_resumed','release_update_available','release_check_unavailable'
+	 )
+	`, receiver, receiver); err != nil {
+		return nil, fmt.Errorf("sync webhook outbox: %w", err)
+	}
+
+	rows, err := tx.QueryContext(ctx, `
+	 SELECT audit_id, occurred_at, action, subject, attempts
+	 FROM webhook_outbox
+	 WHERE receiver = ? AND (
+	  (status = 'pending' AND next_attempt_at <= ?) OR
+	  (status = 'inflight' AND next_attempt_at > 0 AND next_attempt_at <= ?)
+	 )
+	 ORDER BY audit_id ASC LIMIT ?
+	`, receiver, nowUnix, nowUnix, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query webhook outbox batch: %w", err)
+	}
+	var items []WebhookOutboxItem
+	for rows.Next() {
+		var item WebhookOutboxItem
+		if err := rows.Scan(&item.ID, &item.At, &item.Action, &item.Subject, &item.Attempts); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+	var maxID int64
+	for i := range items {
+		items[i].Attempts++
+		if items[i].ID > maxID {
+			maxID = items[i].ID
+		}
+		if _, err := tx.ExecContext(ctx, `
+		 UPDATE webhook_outbox SET status = 'inflight', attempts = ?, next_attempt_at = ?
+		 WHERE audit_id = ? AND receiver = ?
+		`, items[i].Attempts, nowUnix+60, items[i].ID, receiver); err != nil {
+			return nil, fmt.Errorf("mark webhook outbox inflight: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `
+	 UPDATE webhook_cursor
+	 SET cursor = max(cursor, ?), last_outcome = 'unconfirmed'
+	 WHERE id = 1 AND receiver = ?
+	`, maxID, receiver); err != nil {
+		return nil, fmt.Errorf("advance webhook cursor for batch: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit webhook batch claim: %w", err)
+	}
+	return items, nil
+}
+
+// ConfirmWebhookOutbox marks an outbox notification delivered and updates cursor status.
+func (s *Store) ConfirmWebhookOutbox(ctx context.Context, receiver string, auditID int64) (resultErr error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin webhook outbox confirm: %w", err)
+	}
+	defer finishTx(tx, &resultErr)
+	if _, err := tx.ExecContext(ctx, `
+	 UPDATE webhook_outbox SET status = 'delivered', next_attempt_at = 0 WHERE audit_id = ? AND receiver = ?
+	`, auditID, receiver); err != nil {
+		return fmt.Errorf("confirm webhook outbox item: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+	 UPDATE webhook_cursor SET last_outcome = 'delivered', cursor = max(cursor, ?)
+	 WHERE id = 1 AND receiver = ? AND NOT EXISTS (
+	  SELECT 1 FROM webhook_outbox WHERE receiver = ? AND status IN ('pending', 'inflight', 'failed') AND audit_id >= ?
+	 )
+	`, auditID, receiver, receiver, auditID); err != nil {
+		return fmt.Errorf("update webhook cursor delivered state: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit webhook outbox confirm: %w", err)
+	}
+	return nil
+}
+
+// RetryWebhookOutbox schedules a failed delivery for retry or marks it terminally failed.
+func (s *Store) RetryWebhookOutbox(ctx context.Context, receiver string, auditID int64, nextAttemptAt int64, maxAttempts int) error {
+	if maxAttempts <= 0 {
+		maxAttempts = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+	 UPDATE webhook_outbox
+	 SET status = CASE WHEN attempts >= ? THEN 'failed' ELSE 'pending' END,
+	     next_attempt_at = CASE WHEN attempts >= ? THEN 0 ELSE ? END
+	 WHERE audit_id = ? AND receiver = ?
+	`, maxAttempts, maxAttempts, nextAttemptAt, auditID, receiver)
+	if err != nil {
+		return fmt.Errorf("schedule webhook retry: %w", err)
+	}
+	return nil
+}
+
 // WebhookStatus is a display-safe projection of the latest persisted attempt.
 // The timestamp belongs to the audit event, not the transport attempt or receipt.
 type WebhookStatus struct {
 	Outcome string `json:"outcome"`
 	Event   string `json:"event,omitempty"`
 	EventAt string `json:"eventAt,omitempty"`
+	Pending int    `json:"pending,omitempty"`
 }
 
 func (s *Store) ReadWebhookStatus(ctx context.Context, receiver string) (WebhookStatus, error) {
 	var status WebhookStatus
 	var event, at sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-	 SELECT w.last_outcome, a.action, a.occurred_at FROM webhook_cursor w
+	 SELECT w.last_outcome, a.action, a.occurred_at,
+	  (SELECT count(*) FROM webhook_outbox o WHERE o.receiver = w.receiver AND o.status IN ('pending', 'inflight'))
+	 FROM webhook_cursor w
 	 LEFT JOIN audit_history a ON w.last_outcome != 'none' AND a.id=w.cursor
-	   AND a.action IN ('backup_sealed','backup_unconfirmed','scheduled_backup_sealed','scheduled_backup_unconfirmed','release_update_available','release_check_unavailable')
+	   AND a.action IN (
+	    'backup_sealed','backup_unconfirmed','backup_interrupted',
+	    'scheduled_backup_sealed','scheduled_backup_unconfirmed','scheduled_backup_skipped','backup_stale',
+	    'archive_quarantined','quarantine_deleted','recovery_receipt_recorded','rescue_stage_approved',
+	    'schedule_paused','schedule_resumed','release_update_available','release_check_unavailable'
+	   )
 	 WHERE w.id=1 AND w.receiver=?
-	`, receiver).Scan(&status.Outcome, &event, &at)
+	`, receiver).Scan(&status.Outcome, &event, &at, &status.Pending)
 	if err != nil {
 		return WebhookStatus{}, fmt.Errorf("read notification delivery state: %w", err)
 	}

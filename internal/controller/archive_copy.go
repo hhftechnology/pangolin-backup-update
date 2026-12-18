@@ -55,7 +55,7 @@ func (e *stagedArchiveEndpoints) checkCopy(w http.ResponseWriter, r *http.Reques
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	status, err := checkVaultCopy(ctx, e.config.VaultDirectory, id+".age", item.CiphertextSHA256)
+	status, err := checkVaultCopyWithLimit(ctx, e.config.VaultDirectory, id+".age", item.CiphertextSHA256, e.maxCiphertextBytes())
 	if err != nil {
 		status = "unavailable"
 	}
@@ -66,12 +66,19 @@ func (e *stagedArchiveEndpoints) checkCopy(w http.ResponseWriter, r *http.Reques
 }
 
 func checkVaultCopy(ctx context.Context, vault, name, expected string) (string, error) {
-	return readVaultCopy(ctx, vault, name, expected, nil)
+	return checkVaultCopyWithLimit(ctx, vault, name, expected, maxVaultCiphertext)
 }
 
-// The optional buffer receives the same bytes as the verifier, never a
+func checkVaultCopyWithLimit(ctx context.Context, vault, name, expected string, maxBytes int64) (string, error) {
+	return readVaultCopyWithLimit(ctx, vault, name, expected, maxBytes, nil)
+}
+
+// The optional output writer receives the same bytes as the verifier, never a
 // reopened file. Do not use it until the returned state is "matches".
-func readVaultCopy(ctx context.Context, vault, name, expected string, output io.Writer) (_ string, resultErr error) {
+func readVaultCopyWithLimit(ctx context.Context, vault, name, expected string, maxBytes int64, output io.Writer) (_ string, resultErr error) {
+	if maxBytes <= 0 {
+		maxBytes = maxVaultCiphertext
+	}
 	if _, ok := canonicalArchiveDirectory(vault, true); !ok {
 		return "", errors.New("archive vault is not a canonical private directory")
 	}
@@ -96,12 +103,12 @@ func readVaultCopy(ctx context.Context, vault, name, expected string, output io.
 	}
 	defer func() { resultErr = errors.Join(resultErr, f.Close()) }()
 	before, err := f.Stat()
-	if err != nil || !before.Mode().IsRegular() || !os.SameFile(entry, before) || before.Size() <= 0 || before.Size() > maxVaultCiphertext {
+	if err != nil || !before.Mode().IsRegular() || !os.SameFile(entry, before) || before.Size() <= 0 || before.Size() > maxBytes {
 		return "", errors.New("vault copy is not a bounded regular file")
 	}
 	sum := sha256.New()
 	var writer io.Writer = sum
-	limit := int64(maxVaultCiphertext + 1)
+	limit := maxBytes + 1
 	if output != nil {
 		if before.Mode().Perm()&0077 != 0 {
 			return "", errors.New("vault copy is not private")
@@ -127,6 +134,67 @@ func readVaultCopy(ctx context.Context, vault, name, expected string, output io.
 		return "changed", nil
 	}
 	return "matches", nil
+}
+
+// openVerifiedVaultStream verifies the exact open file descriptor against its
+// recorded SHA-256 digest and rewinds that same descriptor to offset 0 so large
+// downloads can stream directly without buffering 72 MiB in memory or reopening
+// by path (H-2).
+func openVerifiedVaultStream(ctx context.Context, vault, name, expected string, maxBytes int64) (_ *os.File, _ int64, _ string, resultErr error) {
+	if maxBytes <= 0 {
+		maxBytes = maxVaultCiphertext
+	}
+	if _, ok := canonicalArchiveDirectory(vault, true); !ok {
+		return nil, 0, "", errors.New("archive vault is not a canonical private directory")
+	}
+	root, err := os.OpenRoot(vault)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	defer func() { resultErr = errors.Join(resultErr, root.Close()) }()
+	entry, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, 0, "missing", nil
+	}
+	if err != nil {
+		return nil, 0, "", err
+	}
+	if !entry.Mode().IsRegular() {
+		return nil, 0, "", errors.New("vault copy is not a regular file")
+	}
+	f, err := openVaultCopy(root, name)
+	if err != nil {
+		return nil, 0, "", err
+	}
+	keepOpen := false
+	defer func() {
+		if !keepOpen {
+			resultErr = errors.Join(resultErr, f.Close())
+		}
+	}()
+	before, err := f.Stat()
+	if err != nil || !before.Mode().IsRegular() || !os.SameFile(entry, before) ||
+		before.Mode().Perm()&0077 != 0 || before.Size() <= 0 || before.Size() > maxBytes {
+		return nil, 0, "", errors.New("vault copy is not a bounded private regular file")
+	}
+	sum := sha256.New()
+	n, err := io.Copy(sum, io.LimitReader(vaultCheckReader{ctx, f}, before.Size()+1))
+	if err != nil || n != before.Size() {
+		return nil, 0, "", errors.New("could not read a stable vault copy")
+	}
+	after, err := root.Lstat(name)
+	if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) || after.Size() != n ||
+		!after.ModTime().Equal(before.ModTime()) || ctx.Err() != nil {
+		return nil, 0, "", errors.New("vault copy changed during its check")
+	}
+	if hex.EncodeToString(sum.Sum(nil)) != expected {
+		return nil, 0, "changed", nil
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, 0, "", errors.New("could not rewind verified vault copy")
+	}
+	keepOpen = true
+	return f, n, "matches", nil
 }
 
 type vaultCheckReader struct {

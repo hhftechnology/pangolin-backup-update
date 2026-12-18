@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -62,7 +64,7 @@ type Manifest struct {
 func newManifest() Manifest { return Manifest{Version: 1, Entries: []Entry{}} }
 
 func safeName(name string) bool {
-	if name == "." || name == manifestPath || len(name) > 255 || !fs.ValidPath(name) ||
+	if name == "." || name == manifestPath || len(name) > 254 || !fs.ValidPath(name) ||
 		!utf8.ValidString(name) || strings.ContainsAny(name, "\\:") {
 		return false
 	}
@@ -98,6 +100,7 @@ func Create(dst io.Writer, stagedDir string, limits Limits) (m Manifest, err err
 	defer func() { err = errors.Join(err, root.Close()) }()
 
 	gz := gzip.NewWriter(dst)
+	gz.ModTime = time.Unix(0, 0).UTC()
 	tw := tar.NewWriter(gz)
 	defer func() { err = errors.Join(err, tw.Close(), gz.Close()) }()
 
@@ -125,7 +128,17 @@ func Create(dst io.Writer, stagedDir string, limits Limits) (m Manifest, err err
 			return fmt.Errorf("inspect staged entry: %w", err)
 		}
 		entry := Entry{Path: name, Mode: uint32(info.Mode().Perm()), Directory: info.IsDir()}
-		header := tar.Header{Name: name, Mode: int64(entry.Mode), Typeflag: tar.TypeDir, Format: tar.FormatUSTAR}
+		tarName := name
+		if entry.Directory {
+			tarName = name + "/"
+		}
+		header := tar.Header{
+			Name:     tarName,
+			Mode:     int64(entry.Mode),
+			ModTime:  time.Unix(0, 0).UTC(),
+			Typeflag: tar.TypeDir,
+			Format:   tar.FormatUSTAR,
+		}
 		if !entry.Directory {
 			if !info.Mode().IsRegular() {
 				return errors.New("staging contains a link or special file")
@@ -162,7 +175,7 @@ func Create(dst io.Writer, stagedDir string, limits Limits) (m Manifest, err err
 	if len(payload) > maxManifest {
 		return Manifest{}, errors.New("backup manifest limit exceeded")
 	}
-	if err := tw.WriteHeader(&tar.Header{Name: manifestPath, Typeflag: tar.TypeReg, Mode: 0600, Size: int64(len(payload)), Format: tar.FormatUSTAR}); err != nil {
+	if err := tw.WriteHeader(&tar.Header{Name: manifestPath, Typeflag: tar.TypeReg, Mode: 0600, ModTime: time.Unix(0, 0).UTC(), Size: int64(len(payload)), Format: tar.FormatUSTAR}); err != nil {
 		return Manifest{}, fmt.Errorf("write manifest header: %w", err)
 	}
 	if _, err := tw.Write(payload); err != nil {
@@ -328,16 +341,20 @@ func read(src io.Reader, limits Limits, root *os.Root) (_ Manifest, err error) {
 			return m, nil
 		}
 
-		if len(m.Entries) >= limits.MaxFiles || !safeName(header.Name) {
+		entryName := header.Name
+		if header.Typeflag == tar.TypeDir {
+			entryName = strings.TrimSuffix(entryName, "/")
+		}
+		if len(m.Entries) >= limits.MaxFiles || !safeName(entryName) {
 			return Manifest{}, errors.New("invalid backup path or too many entries")
 		}
-		if _, ok := seen[header.Name]; ok {
+		if _, ok := seen[entryName]; ok {
 			return Manifest{}, errors.New("duplicate backup path")
 		}
-		if parent := path.Dir(header.Name); parent != "." && !seen[parent] {
+		if parent := path.Dir(entryName); parent != "." && !seen[parent] {
 			return Manifest{}, errors.New("backup parent directory is missing")
 		}
-		entry := Entry{Path: header.Name, Size: header.Size, Mode: uint32(header.Mode)}
+		entry := Entry{Path: entryName, Size: header.Size, Mode: uint32(header.Mode)}
 		switch header.Typeflag {
 		case tar.TypeDir:
 			if entry.Size != 0 {
@@ -417,4 +434,76 @@ func verifyFinalManifest(m Manifest, tr *tar.Reader, size int64, inflated *io.Li
 		return errors.New("gzip contains extra members, trailing data, or exceeds its size limit")
 	}
 	return nil
+}
+
+// scanTreeManifest computes the verified manifest of stagedDir directly without
+// allocating a tar/gzip encoder pipeline (B-19).
+func scanTreeManifest(ctx context.Context, stagedDir string, limits Limits) (m Manifest, err error) {
+	if err := limits.validate(); err != nil {
+		return Manifest{}, err
+	}
+	info, err := os.Lstat(stagedDir)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("inspect staging tree: %w", err)
+	}
+	if !info.IsDir() {
+		return Manifest{}, errors.New("staging tree must be a real directory")
+	}
+	root, err := os.OpenRoot(stagedDir)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("open staging tree: %w", err)
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+
+	m = newManifest()
+	var total int64
+	err = fs.WalkDir(root.FS(), ".", func(name string, _ fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if name == "." {
+			return nil
+		}
+		if !safeName(name) {
+			return errors.New("invalid staging path")
+		}
+		if len(m.Entries) >= limits.MaxFiles {
+			return errors.New("backup entry limit exceeded")
+		}
+		native, err := filepath.Localize(name)
+		if err != nil {
+			return err
+		}
+		info, err := root.Lstat(native)
+		if err != nil {
+			return err
+		}
+		entry := Entry{Path: name, Mode: uint32(info.Mode().Perm()), Directory: info.IsDir()}
+		if !entry.Directory {
+			if !info.Mode().IsRegular() {
+				return errors.New("staging contains a link or special file")
+			}
+			entry.Size = info.Size()
+			if entry.Size < 0 || entry.Size > limits.MaxBytes-total {
+				return errors.New("backup byte limit exceeded")
+			}
+			total += entry.Size
+			entry.SHA256, err = copyStaged(cancelWriter{ctx, io.Discard}, root, native, info)
+			if err != nil {
+				return err
+			}
+		}
+		m.Entries = append(m.Entries, entry)
+		return nil
+	})
+	if err != nil {
+		return Manifest{}, err
+	}
+	if len(m.Entries) == 0 {
+		return Manifest{}, errors.New("staging tree has no entries")
+	}
+	return m, nil
 }

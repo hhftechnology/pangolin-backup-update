@@ -1,21 +1,26 @@
 // Package notices delivers a small allowlisted audit projection to an
-// explicitly configured receiver without relying on DNS or proxies.
+// explicitly configured receiver without leaking controller internals (M-11, M-12, R-11, R-14).
 package notices
 
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,8 +34,27 @@ type Store interface {
 	ReadWebhookStatus(context.Context, string) (state.WebhookStatus, error)
 }
 
+type OutboxStore interface {
+	TakeWebhookBatch(context.Context, string, int64, int) ([]state.WebhookOutboxItem, error)
+	ConfirmWebhookOutbox(context.Context, string, int64) error
+	RetryWebhookOutbox(context.Context, string, int64, int64, int) error
+}
+
+type Options struct {
+	Endpoint     string
+	EndpointFile string
+	Address      string
+	Secret       string
+	SecretFile   string
+	Preset       string // standard|slack|discord|ntfy|healthchecks
+	AllowDNS     bool   // Resolve host at send time rejecting non-public IPs when Address==""
+	EgressProxy  string // Optional explicit HTTPS/HTTP proxy URL (R-11)
+}
+
 type Webhook struct {
 	endpoint, receiver string
+	secret             []byte
+	preset             string
 	client             *http.Client
 	store              Store
 }
@@ -69,6 +93,11 @@ var nonPublic = []netip.Prefix{
 	netip.MustParsePrefix("192.88.99.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/128"), netip.MustParsePrefix("::1/128"),
+	netip.MustParsePrefix("fc00::/7"), netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("fec0::/10"), netip.MustParsePrefix("ff00::/8"),
+	netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("3fff::/20"),
 }
 
 func publicIPv4(s string) (netip.Addr, bool) {
@@ -84,23 +113,135 @@ func publicIPv4(s string) (netip.Addr, bool) {
 	return ip, true
 }
 
+func publicIP(ip netip.Addr) bool {
+	if !ip.IsValid() || ip.Is4In6() || ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return false
+	}
+	for _, prefix := range nonPublic {
+		if prefix.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+func ReadSecretFile(path string, maxBytes int64) (string, error) {
+	clean := filepath.Clean(path)
+	if !filepath.IsAbs(clean) || clean != path || controlChar(clean) {
+		return "", errors.New("secret file path must be an absolute clean path")
+	}
+	info, err := os.Lstat(clean)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() <= 0 || info.Size() > maxBytes {
+		return "", errors.New("secret file must be a bounded regular 0600/0400 file")
+	}
+	f, err := os.Open(clean)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return "", errors.New("secret file changed during open")
+	}
+	raw, err := os.ReadFile(clean)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(raw)), nil
+}
+
+func controlChar(s string) bool {
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 func Configure(ctx context.Context, endpoint, address string, store Store) (*Webhook, error) {
+	return ConfigureWithOptions(ctx, Options{Endpoint: endpoint, Address: address}, store)
+}
+
+func ConfigureWithOptions(ctx context.Context, opts Options, store Store) (*Webhook, error) {
 	if store == nil {
 		return nil, errors.New("notification delivery requires durable state")
 	}
-	if endpoint == "" && address == "" {
+	endpoint := strings.TrimSpace(opts.Endpoint)
+	if opts.EndpointFile != "" {
+		if endpoint != "" {
+			return nil, errors.New("set either PABU_NOTIFICATION_HTTPS_URL or PABU_NOTIFICATION_HTTPS_URL_FILE, not both")
+		}
+		var err error
+		endpoint, err = ReadSecretFile(opts.EndpointFile, 1024)
+		if err != nil {
+			return nil, fmt.Errorf("read PABU_NOTIFICATION_HTTPS_URL_FILE: %w", err)
+		}
+	}
+	if endpoint == "" && opts.Address == "" {
 		return nil, store.EnrollWebhook(ctx, "")
 	}
 	host, err := endpointHost(endpoint)
 	if err != nil {
 		return nil, err
 	}
-	ip, ok := publicIPv4(address)
-	if !ok {
-		return nil, errors.New("notification receiver requires a pinned public IPv4 literal")
+	preset := strings.ToLower(strings.TrimSpace(opts.Preset))
+	switch preset {
+	case "", "standard":
+		preset = "standard"
+	case "slack", "discord", "ntfy", "healthchecks":
+	default:
+		return nil, errors.New("PABU_NOTIFICATION_PRESET must be standard, slack, discord, ntfy, or healthchecks")
 	}
-	sha := sha256.Sum256([]byte(endpoint + "\x00" + ip.String()))
-	w := &Webhook{endpoint: endpoint, receiver: hex.EncodeToString(sha[:]), client: pinnedClient(host, net.JoinHostPort(ip.String(), "443"), nil), store: store}
+	secret := strings.TrimSpace(opts.Secret)
+	if opts.SecretFile != "" {
+		if secret != "" {
+			return nil, errors.New("set either notification secret or PABU_NOTIFICATION_SECRET_FILE, not both")
+		}
+		secret, err = ReadSecretFile(opts.SecretFile, 1024)
+		if err != nil {
+			return nil, fmt.Errorf("read PABU_NOTIFICATION_SECRET_FILE: %w", err)
+		}
+		if len(secret) < 16 {
+			return nil, errors.New("PABU_NOTIFICATION_SECRET_FILE must contain at least 16 bytes")
+		}
+	}
+	var proxyURL *url.URL
+	if strings.TrimSpace(opts.EgressProxy) != "" {
+		proxyURL, err = url.Parse(strings.TrimSpace(opts.EgressProxy))
+		if err != nil || (proxyURL.Scheme != "http" && proxyURL.Scheme != "https") || proxyURL.Hostname() == "" {
+			return nil, errors.New("PABU_EGRESS_PROXY must be a valid HTTP or HTTPS proxy URL")
+		}
+	}
+	var client *http.Client
+	receiverSeed := endpoint
+	if opts.Address != "" {
+		ip, ok := publicIPv4(opts.Address)
+		if !ok {
+			ipAddr, parseErr := netip.ParseAddr(opts.Address)
+			if parseErr != nil || !publicIP(ipAddr) {
+				return nil, errors.New("notification receiver requires a pinned public IPv4 or IPv6 literal")
+			}
+			ip = ipAddr
+		}
+		receiverSeed += "\x00" + ip.String()
+		client = pinnedClientWithProxy(host, net.JoinHostPort(ip.String(), "443"), nil, proxyURL)
+	} else {
+		if !opts.AllowDNS {
+			return nil, errors.New("notification receiver requires a pinned public IP (PABU_NOTIFICATION_PINNED_IP) unless PABU_NOTIFICATION_ALLOW_DNS=1")
+		}
+		receiverSeed += "\x00dns"
+		client = dnsValidatedClient(host, nil, proxyURL)
+	}
+	sha := sha256.Sum256([]byte(receiverSeed))
+	w := &Webhook{
+		endpoint: endpoint,
+		receiver: hex.EncodeToString(sha[:]),
+		secret:   []byte(secret),
+		preset:   preset,
+		client:   client,
+		store:    store,
+	}
 	if err := store.EnrollWebhook(ctx, w.receiver); err != nil {
 		return nil, err
 	}
@@ -117,6 +258,10 @@ func (w *Webhook) Status(ctx context.Context) (state.WebhookStatus, error) {
 }
 
 func pinnedClient(host, address string, roots *tls.Config) *http.Client {
+	return pinnedClientWithProxy(host, address, roots, nil)
+}
+
+func pinnedClientWithProxy(host, address string, roots *tls.Config, proxyURL *url.URL) *http.Client {
 	if roots == nil {
 		roots = &tls.Config{MinVersion: tls.VersionTLS12}
 	} else {
@@ -125,19 +270,113 @@ func pinnedClient(host, address string, roots *tls.Config) *http.Client {
 	roots.ServerName = host
 	hosts := net.JoinHostPort(host, "443")
 	dialer := &net.Dialer{Timeout: 3 * time.Second}
-	transport := &http.Transport{TLSClientConfig: roots, TLSHandshakeTimeout: 3 * time.Second,
-		ResponseHeaderTimeout: 4 * time.Second, MaxResponseHeaderBytes: 4096, DisableKeepAlives: true,
+	transport := &http.Transport{
+		TLSClientConfig:        roots,
+		TLSHandshakeTimeout:    3 * time.Second,
+		ResponseHeaderTimeout:  4 * time.Second,
+		MaxResponseHeaderBytes: 4096,
+		DisableKeepAlives:      true,
 		DialContext: func(ctx context.Context, network, target string) (net.Conn, error) {
 			if network != "tcp" || target != hosts {
 				return nil, errors.New("unapproved notification transport target")
 			}
-			return dialer.DialContext(ctx, "tcp4", address)
+			netFamily := "tcp4"
+			if hostPart, _, err := net.SplitHostPort(address); err == nil {
+				if addr, parseErr := netip.ParseAddr(hostPart); parseErr == nil && addr.Is6() {
+					netFamily = "tcp6"
+				}
+			}
+			return dialer.DialContext(ctx, netFamily, address)
 		},
+	}
+	if proxyURL != nil {
+		transport.Proxy = http.ProxyURL(proxyURL)
 	}
 	return &http.Client{Transport: transport, Timeout: 7 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
+func dnsValidatedClient(host string, roots *tls.Config, proxyURL *url.URL) *http.Client {
+	if roots == nil {
+		roots = &tls.Config{MinVersion: tls.VersionTLS12}
+	} else {
+		roots = roots.Clone()
+	}
+	roots.ServerName = host
+	expectedTarget := net.JoinHostPort(host, "443")
+	dialer := &net.Dialer{Timeout: 3 * time.Second}
+	transport := &http.Transport{
+		TLSClientConfig:        roots,
+		TLSHandshakeTimeout:    3 * time.Second,
+		ResponseHeaderTimeout:  4 * time.Second,
+		MaxResponseHeaderBytes: 4096,
+		DisableKeepAlives:      true,
+		DialContext: func(ctx context.Context, network, target string) (net.Conn, error) {
+			if network != "tcp" || target != expectedTarget {
+				return nil, errors.New("unapproved notification transport target")
+			}
+			ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+			if err != nil || len(ips) == 0 {
+				return nil, errors.New("notification receiver DNS resolution failed")
+			}
+			for _, ip := range ips {
+				if publicIP(ip) {
+					return dialer.DialContext(ctx, "tcp", netip.AddrPortFrom(ip, 443).String())
+				}
+			}
+			return nil, errors.New("notification receiver DNS resolved only non-public addresses")
+		},
+	}
+	if proxyURL != nil {
+		transport.Proxy = http.ProxyURL(proxyURL)
+	}
+	return &http.Client{Transport: transport, Timeout: 7 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// SendTest dispatches a signed synthetic test notification on explicit operator request (M-12).
+func (w *Webhook) SendTest(ctx context.Context) state.WebhookStatus {
+	if w == nil {
+		return state.WebhookStatus{Outcome: "off"}
+	}
+	now := time.Now().UTC()
+	entry := state.Entry{
+		ID:      0,
+		At:      now.Format(time.RFC3339Nano),
+		Action:  "webhook_test",
+		Subject: "manual-test",
+	}
+	if err := w.sendAt(ctx, entry, now); err != nil {
+		return state.WebhookStatus{Outcome: "unconfirmed", Event: "webhook_test", EventAt: entry.At}
+	}
+	return state.WebhookStatus{Outcome: "delivered", Event: "webhook_test", EventAt: entry.At}
+}
+
 func (w *Webhook) take(ctx context.Context) error {
+	now := time.Now()
+	if outbox, ok := w.store.(OutboxStore); ok {
+		batch, err := outbox.TakeWebhookBatch(ctx, w.receiver, now.Unix(), 10)
+		if err != nil {
+			return err
+		}
+		for _, item := range batch {
+			if err := w.sendAt(ctx, item.Entry, now); err != nil {
+				backoff := min(time.Duration(1<<min(item.Attempts, 5))*time.Minute, 30*time.Minute)
+				slog.Warn("configured webhook delivery was not confirmed; will retry with backoff", "attempts", item.Attempts)
+				retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+				_ = outbox.RetryWebhookOutbox(retryCtx, w.receiver, item.ID, now.Add(backoff).Unix(), 5)
+				cancel()
+				continue
+			}
+			doneCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			confirmErr := outbox.ConfirmWebhookOutbox(doneCtx, w.receiver, item.ID)
+			done()
+			if confirmErr != nil {
+				return confirmErr
+			}
+		}
+		if len(batch) > 0 {
+			return nil
+		}
+	}
 	reserve, cancel := context.WithTimeout(ctx, 2*time.Second)
 	entry, err := w.store.TakeWebhookNotice(reserve, w.receiver)
 	cancel()
@@ -153,8 +392,47 @@ func (w *Webhook) take(ctx context.Context) error {
 	return w.store.ConfirmWebhookNotice(finish, w.receiver, entry.ID)
 }
 
+func (w *Webhook) encodePayload(entry state.Entry) ([]byte, error) {
+	summary := fmt.Sprintf("Pangolin Backup event: %s (%s)", entry.Action, entry.At)
+	if entry.Subject != "" {
+		summary = fmt.Sprintf("Pangolin Backup event: %s [%s] (%s)", entry.Action, entry.Subject, entry.At)
+	}
+	switch w.preset {
+	case "slack":
+		return json.Marshal(struct {
+			Text  string      `json:"text"`
+			Event state.Entry `json:"event"`
+		}{Text: summary, Event: entry})
+	case "discord":
+		return json.Marshal(struct {
+			Content string      `json:"content"`
+			Event   state.Entry `json:"event"`
+		}{Content: summary, Event: entry})
+	case "ntfy":
+		return json.Marshal(struct {
+			Topic   string `json:"topic,omitempty"`
+			Title   string `json:"title"`
+			Message string `json:"message"`
+			Action  string `json:"action"`
+			At      string `json:"at"`
+		}{Title: "Pangolin Backup", Message: summary, Action: entry.Action, At: entry.At})
+	case "healthchecks":
+		return json.Marshal(struct {
+			Status string `json:"status"`
+			Action string `json:"action"`
+			At     string `json:"at"`
+		}{Status: entry.Action, Action: entry.Action, At: entry.At})
+	default:
+		return json.Marshal(entry)
+	}
+}
+
 func (w *Webhook) send(ctx context.Context, entry state.Entry) error {
-	body, err := json.Marshal(entry)
+	return w.sendAt(ctx, entry, time.Now())
+}
+
+func (w *Webhook) sendAt(ctx context.Context, entry state.Entry, now time.Time) error {
+	body, err := w.encodePayload(entry)
 	if err != nil {
 		return errors.New("could not encode notification")
 	}
@@ -163,6 +441,15 @@ func (w *Webhook) send(ctx context.Context, entry state.Entry) error {
 		return errors.New("could not construct notification")
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if len(w.secret) > 0 {
+		ts := strconv.FormatInt(now.Unix(), 10)
+		mac := hmac.New(sha256.New, w.secret)
+		mac.Write([]byte(ts))
+		mac.Write([]byte{'.'})
+		mac.Write(body)
+		req.Header.Set("X-PABU-Timestamp", ts)
+		req.Header.Set("X-PABU-Signature", "v1="+hex.EncodeToString(mac.Sum(nil)))
+	}
 	res, err := w.client.Do(req)
 	if err != nil {
 		return errors.New("notification transport failed")

@@ -11,6 +11,11 @@ import tempfile
 import threading
 
 
+def check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
 def main():
     binary = str(pathlib.Path(sys.argv[1]).resolve())
     with tempfile.TemporaryDirectory(prefix="pabu-route-parity-") as temp:
@@ -76,26 +81,26 @@ def main():
 
             good = subprocess.run(args, check=True, capture_output=True, text=True, timeout=12)
             passed = json.loads(good.stdout)
-            assert passed["allListedMarkersVerified"] and not passed["canCutOver"]
-            assert len(requests) == 4
-            assert set(server_names) == {"app.fixture.test", "route.fixture.test"}
-            assert all(path == "/marker" for _, _, path in requests)
+            check(passed["allListedMarkersVerified"] and not passed["canCutOver"], "expected verified markers and canCutOver=false")
+            check(len(requests) == 4, f"expected 4 requests, got {len(requests)}")
+            check(set(server_names) == {"app.fixture.test", "route.fixture.test"}, "unexpected SNI names")
+            check(all(path == "/marker" for _, _, path in requests), "unexpected request path")
             print("PASS: exact markers verified on both live TLS listeners using the original SNI names. No traffic moved.")
 
             target_changed.set()
             bad = subprocess.run(args, capture_output=True, text=True, timeout=12)
-            assert bad.returncode == 1
+            check(bad.returncode == 1, f"expected exit 1 when target differs, got {bad.returncode}")
             blocked = json.loads(bad.stdout)
-            assert not blocked["allListedMarkersVerified"] and not blocked["canCutOver"]
-            assert blocked["results"][1]["source"] == "verified"
-            assert blocked["results"][1]["destination"] == "not_verified"
+            check(not blocked["allListedMarkersVerified"] and not blocked["canCutOver"], "expected blocked parity")
+            check(blocked["results"][1]["source"] == "verified", "expected source verified")
+            check(blocked["results"][1]["destination"] == "not_verified", "expected destination not_verified")
             print("PASS: changed destination marker was blocked; the matching source was still reported separately.")
 
             count = len(requests)
             markers[-1]["hostname"] = "*.fixture.test"
             roster.write_text(json.dumps({"routes": markers}))
             rejected = subprocess.run(args, capture_output=True, text=True, timeout=12)
-            assert rejected.returncode == 1 and not rejected.stdout and len(requests) == count
+            check(rejected.returncode == 1 and not rejected.stdout and len(requests) == count, "expected wildcard rejection before TLS")
             print("PASS: a wildcard in the roster rejected the entire request before any HTTPS connection.")
         finally:
             for server in servers:

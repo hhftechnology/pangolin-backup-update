@@ -37,20 +37,47 @@ var ErrRecoveryChallengeChanged = errors.New("recovery challenge expired, change
 // IssueRecoveryChallenge keeps one current challenge, replacing an expired
 // challenge or one from an old enrollment. It never changes a backup file.
 func (s *Store) IssueRecoveryChallenge(ctx context.Context, id, verifier string, c rescueproof.Challenge, now time.Time) error {
+	return s.issueRecoveryChallenge(ctx, id, verifier, c, now, false)
+}
+
+// ReplaceRecoveryChallenge explicitly replaces an unused active recovery
+// challenge when the operator changes backup or CrowdSec profile (C-13).
+func (s *Store) ReplaceRecoveryChallenge(ctx context.Context, id, verifier string, c rescueproof.Challenge, now time.Time) error {
+	return s.issueRecoveryChallenge(ctx, id, verifier, c, now, true)
+}
+
+func (s *Store) issueRecoveryChallenge(ctx context.Context, id, verifier string, c rescueproof.Challenge, now time.Time, forceReplace bool) error {
 	if !ValidStageID(id) || !archiveDigestPattern.MatchString(verifier) || !c.ValidAt(now) {
 		return ErrRecoveryChallengeChanged
+	}
+	whereClause := `WHERE pending_recovery_challenge.expires <= ? OR pending_recovery_challenge.scope != excluded.scope`
+	args := []any{pendingRecoveryVerifier(verifier, c), c.Nonce, c.IssuedAt, c.ExpiresAt, id, c.Scope, c.ArchiveSHA256, now.Unix()}
+	if forceReplace {
+		whereClause = ""
+		args = args[:len(args)-1]
 	}
 	result, err := s.db.ExecContext(ctx, `
 	 INSERT INTO pending_recovery_challenge (singleton, stage_id, verifier, nonce, scope, digest, issued, expires)
 	 SELECT 1, a.stage_id, ?, ?, a.retention_scope, a.ciphertext_sha256, ?, ?
 	   FROM stage_archive a
-	  WHERE a.stage_id = ? AND a.status = 'sealed' AND a.retention_scope = ? AND a.ciphertext_sha256 = ?
+	  WHERE a.stage_id = ? AND a.status = 'sealed' AND a.substatus != 'retired' AND a.retention_scope = ? AND a.ciphertext_sha256 = ?
 	 ON CONFLICT(singleton) DO UPDATE SET
 	  stage_id = excluded.stage_id, verifier = excluded.verifier, nonce = excluded.nonce, scope = excluded.scope,
 	  digest = excluded.digest, issued = excluded.issued, expires = excluded.expires
-	 WHERE pending_recovery_challenge.expires <= ? OR pending_recovery_challenge.scope != excluded.scope
-	`, pendingRecoveryVerifier(verifier, c), c.Nonce, c.IssuedAt, c.ExpiresAt, id, c.Scope, c.ArchiveSHA256, now.Unix())
+	 `+whereClause, args...)
 	return recoveryWriteResult(result, err)
+}
+
+// CancelRecoveryChallenge removes an unused pending recovery challenge (C-13).
+func (s *Store) CancelRecoveryChallenge(ctx context.Context, id, scope string) error {
+	if (id != "" && !ValidStageID(id)) || (scope != "" && !archiveDigestPattern.MatchString(scope)) {
+		return ErrRecoveryChallengeChanged
+	}
+	_, err := s.db.ExecContext(ctx, `
+	 DELETE FROM pending_recovery_challenge
+	 WHERE singleton = 1 AND (? = '' OR stage_id = ?) AND (? = '' OR scope = ?)
+	`, id, id, scope, scope)
+	return err
 }
 
 // PendingRecoveryChallenge returns the exact active challenge for this
@@ -115,6 +142,9 @@ func (s *Store) RecordRecoveryReceipt(ctx context.Context, id, verifier string, 
 	 ON CONFLICT(singleton) DO UPDATE SET stage_id = excluded.stage_id, verifier = excluded.verifier, receipt = excluded.receipt
 	`, id, verifier, string(data)); err != nil {
 		return fmt.Errorf("record recovery receipt: %w", err)
+	}
+	if err := s.writeAuditSubjectAt(ctx, tx, "recovery_receipt_recorded", "", now); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit recovery receipt: %w", err)

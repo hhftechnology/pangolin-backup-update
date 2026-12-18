@@ -18,7 +18,7 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
-var approvedRescueLimits = backup.Limits{MaxBytes: 128 << 20, MaxFiles: 1000}
+var approvedRescueLimits = backup.DefaultLimits()
 
 type rescueEnrollment struct {
 	DestinationID string `json:"destinationId"`

@@ -86,6 +86,24 @@ func AuthorizeCutover(now time.Time, proof Evidence, approval Approval) error {
 	return nil
 }
 
+// CutoverApprovalStore validates and atomically consumes a single-use approval
+// persisted in SQLite so process restarts cannot replay an expired token (R-17).
+type CutoverApprovalStore interface {
+	ConsumeCutoverApproval(approvalID string, draftRevision int64, planSHA256, archiveSHA256 string) error
+}
+
+// AuthorizeCutoverWithStore enforces all rehearsal checks AND consumes a persisted
+// single-use SQLite approval row atomically (R-17).
+func AuthorizeCutoverWithStore(now time.Time, proof Evidence, approval Approval, approvalID string, draftRevision int64, store CutoverApprovalStore) error {
+	if err := AuthorizeCutover(now, proof, approval); err != nil {
+		return err
+	}
+	if store == nil || approvalID == "" || draftRevision <= 0 {
+		return errors.New("single-use approval store and draft revision are required")
+	}
+	return store.ConsumeCutoverApproval(approvalID, draftRevision, proof.PlanDigest, proof.ArchiveDigest)
+}
+
 type RecoveryAction string
 
 const (

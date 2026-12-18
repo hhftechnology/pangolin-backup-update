@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -140,6 +141,12 @@ func (e *inventoryEndpoints) checkHost(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusConflict, "Host or Compose project changed during preflight; run it again")
 		return
 	}
+	if ext, ok := e.db.(inventoryExtendedStore); ok {
+		if encoded, err := json.Marshal(report); err == nil {
+			fp := state.HostObservationFingerprint(current, project)
+			_ = ext.SaveObservation(r.Context(), "preflight", current.ID, fp, "ok", string(encoded), report.ObservedAt)
+		}
+	}
 	respondJSON(w, http.StatusOK, report)
 }
 
@@ -276,8 +283,15 @@ func (e *inventoryEndpoints) checkDomain(w http.ResponseWriter, r *http.Request)
 		problem(w, http.StatusConflict, "Domain settings changed during the check; run it again")
 		return
 	}
-	respondJSON(w, http.StatusOK, struct {
+	out := struct {
 		dnsobserve.Observation
 		ObservedAt time.Time `json:"observedAt"`
-	}{Observation: result, ObservedAt: time.Now().UTC()})
+	}{Observation: result, ObservedAt: time.Now().UTC()}
+	if ext, ok := e.db.(inventoryExtendedStore); ok {
+		if encoded, err := json.Marshal(out); err == nil {
+			fp := state.DomainObservationFingerprint(current)
+			_ = ext.SaveObservation(r.Context(), "dns", current.ID, fp, result.Status, string(encoded), out.ObservedAt)
+		}
+	}
+	respondJSON(w, http.StatusOK, out)
 }

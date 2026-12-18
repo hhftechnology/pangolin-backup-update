@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 
@@ -11,7 +12,13 @@ import (
 )
 
 func main() {
-	report, err := hostprobe.EnrolledReport(os.Getenv("SSH_ORIGINAL_COMMAND"))
+	check := flag.Bool("check", false, "run a local read-only enrollment self-check")
+	flag.Parse()
+	req := os.Getenv("SSH_ORIGINAL_COMMAND")
+	if *check {
+		req = hostprobe.Protocol
+	}
+	report, err := hostprobe.EnrolledReport(req)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Host preflight could not run:", err)
 		os.Exit(1)

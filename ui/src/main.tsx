@@ -1,6 +1,9 @@
-import { lazy, StrictMode, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { StrictMode, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Archive, BookOpen, History, LayoutDashboard, LockKeyhole, Moon, RefreshCw, Server, Settings as SettingsIcon, Sun, Waypoints } from 'lucide-react'
+import {
+  Archive, BookOpen, Download, History, LayoutDashboard, LockKeyhole, LogOut,
+  Moon, RefreshCw, Server, Settings as SettingsIcon, ShieldAlert, Sun, Waypoints,
+} from 'lucide-react'
 import '@fontsource/inter/400.css'
 import '@fontsource/inter/600.css'
 import '@fontsource/inter/700.css'
@@ -8,6 +11,7 @@ import '@fontsource-variable/geist-mono'
 import './theme.css'
 import { AppShell } from './yads/components/AppShell'
 import { DashboardSetup } from './DashboardSetup'
+import { RecoveryReadiness } from './RecoveryReadiness'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
@@ -19,14 +23,16 @@ import { Heading, Text } from './yads/components/Text'
 import { TopBar } from './yads/components/TopBar'
 import { Settings } from './Settings'
 import { Activity } from './Activity'
+import { ErrorBoundary, lazyWithRetry } from './ErrorBoundary'
+import { logoutSession, subscribeUnauthorized } from './api'
 import { readOverview, type ControllerOverview } from './controller'
 
-const BackupSchedule = lazy(() => import('./BackupSchedule').then(module => ({ default: module.BackupSchedule })))
-const HostsDns = lazy(() => import('./HostsDns').then(module => ({ default: module.HostsDns })))
-
-const Rehearsal = lazy(() => import('./Rehearsal').then(module => ({ default: module.Rehearsal })))
-
-const StagedBackup = lazy(() => import('./StagedBackup').then(module => ({ default: module.StagedBackup })))
+const BackupSchedule = lazyWithRetry(() => import('./BackupSchedule').then(module => ({ default: module.BackupSchedule })))
+const HostsDns = lazyWithRetry(() => import('./HostsDns').then(module => ({ default: module.HostsDns })))
+const Rehearsal = lazyWithRetry(() => import('./Rehearsal').then(module => ({ default: module.Rehearsal })))
+const StagedBackup = lazyWithRetry(() => import('./StagedBackup').then(module => ({ default: module.StagedBackup })))
+const UpdatesPage = lazyWithRetry(() => import('./UpdatesPage').then(module => ({ default: module.UpdatesPage })))
+const IncidentMode = lazyWithRetry(() => import('./IncidentMode').then(module => ({ default: module.IncidentMode })))
 
 type Theme = 'light' | 'dark'
 const themeKey = 'pangolin-backup-move-theme'
@@ -34,7 +40,9 @@ const routeList = [
   { hash: '#overview', title: 'Overview', icon: LayoutDashboard },
   { hash: '#hosts', title: 'Hosts & DNS', icon: Server },
   { hash: '#backups', title: 'Backups', icon: Archive },
-  { hash: '#rehearsal', title: 'Rehearsal', icon: Waypoints },
+  { hash: '#rehearsal', title: 'DNS move plan', icon: Waypoints },
+  { hash: '#updates', title: 'Updates', icon: Download },
+  { hash: '#incident', title: 'Incident triage', icon: ShieldAlert },
   { hash: '#activity', title: 'Activity', icon: History },
   { hash: '#settings', title: 'Settings', icon: SettingsIcon },
   { hash: '#guide', title: 'Do’s & Don’ts', icon: BookOpen },
@@ -101,18 +109,21 @@ function useController() {
 }
 
 function Overview({ pending, error, snapshot, refresh }: OverviewState & { refresh: () => void }) {
-  const values = snapshot ? [
+  const values: [string, string, boolean][] = snapshot ? [
     ['Controller version', snapshot.version, false],
     ['Compose project', snapshot.project, snapshot.projectLocked],
     ['Backup directory', snapshot.backupDirectory, snapshot.backupDirectoryLocked],
-  ] as const : []
+    ...(snapshot.vaultDirectory ? [['Encrypted vault', snapshot.vaultDirectory, true] as [string, string, boolean]] : []),
+    ...(snapshot.stageDirectory ? [['Staging workspace', snapshot.stageDirectory, true] as [string, string, boolean]] : []),
+    ...(snapshot.secondaryVaultDirectory ? [['Secondary vault', snapshot.secondaryVaultDirectory, true] as [string, string, boolean]] : []),
+  ] : []
 
   return (
     <section className="flex max-w-240 flex-col gap-4" aria-labelledby="controller-status">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
           <Heading id="controller-status" level={2} size="lg">Controller status</Heading>
-          <Text color="subtle">Check the controller version, Compose project, and backup location.</Text>
+          <Text color="subtle">Check the controller version, Compose project, and enrolled storage paths.</Text>
         </div>
         <Button startIcon={RefreshCw} appearance="secondary" disabled={pending} onClick={refresh}>
           {pending ? 'Refreshing…' : error ? 'Retry' : 'Refresh'}
@@ -169,6 +180,14 @@ const advice = [
   },
 ]
 
+const glossary = [
+  ['Sealed archive', 'An age ML-KEM-768+X25519 encrypted file written safely without overwriting existing files and matched by SHA-256. Does not guarantee runtime recoverability.'],
+  ['Verified rehearsal', 'A cryptographically signed receipt emitted after booting the backup against an isolated test destination with a matching challenge nonce.'],
+  ['Quarantine', 'A reversible staging folder inside the vault where older sealed copies await 24+ hours before optional deletion, still restorable without data loss.'],
+  ['Rescue copy preparation', 'An explicit worker job ("Prepare a rescue copy") that verifies and decrypts an archive onto an enrolled recovery directory without starting Docker services or touching DNS.'],
+  ['DNS move plan', 'The saved draft selecting source VPS, destination VPS, public destination IPv4, and A records. Saving never edits DNS.'],
+] as const
+
 function Guide() {
   return (
     <div className="flex max-w-240 flex-col gap-4">
@@ -183,6 +202,17 @@ function Guide() {
           </Card>
         ))}
       </div>
+      <Card padding={4} className="gap-3">
+        <Heading level={2} size="lg">Terminology glossary</Heading>
+        <dl className="flex flex-col gap-2">
+          {glossary.map(([term, def]) => (
+            <div key={term}>
+              <dt className="font-semibold">{term}</dt>
+              <dd className="text-content-subtle">{def}</dd>
+            </div>
+          ))}
+        </dl>
+      </Card>
       <div className="flex flex-wrap gap-x-4 gap-y-2">
         <Link href="https://github.com/hhftechnology/pangolin-backup-update/releases" external>GitHub releases</Link>
         <Link href="https://forum.hhf.technology/" external>HHF community forum</Link>
@@ -199,7 +229,23 @@ function App() {
   const route = getRoute()
   const controller = useController()
   const [theme, setTheme] = useState(firstTheme)
-  useEffect(() => { document.title = route.title + " | Pangolin Backup & Move" }, [route])
+  const [sessionExpired, setSessionExpired] = useState(false)
+  const pageHeading = useRef<HTMLHeadingElement>(null)
+  const firstRender = useRef(true)
+
+  useEffect(() => {
+    document.title = route.title + ' | Pangolin Backup & Move'
+    if (firstRender.current) {
+      firstRender.current = false
+      return
+    }
+    if (!hash.includes('/')) {
+      requestAnimationFrame(() => pageHeading.current?.focus())
+    }
+  }, [route, hash])
+
+  useEffect(() => subscribeUnauthorized(() => setSessionExpired(true)), [])
+
   const themeLabel = theme === 'dark' ? 'Light mode' : 'Dark mode'
   const themeIcon = theme === 'dark' ? Sun : Moon
   const logo = <img src="/logo.svg" alt="HHF Technology" className="h-auto w-9" />
@@ -225,55 +271,100 @@ function App() {
   }
 
   return (
-    <AppShell mode="contained">
-      <SideNav aria-label="Main navigation" logo={logo}
-        utilities={<NavItem startIcon={themeIcon} onClick={toggleTheme}>{themeLabel}</NavItem>}>
-        {items}
-      </SideNav>
-      <AppShell.Page>
-        <TopBar start={<Heading level={1} size="base" weight="semibold">{route.title}</Heading>} />
-        <AppShell.Content>
-          {route.hash === '#overview' && <div className="flex max-w-300 flex-col gap-6">
-            <DashboardSetup />
-            <Overview {...controller} />
-          </div>}
-          <div hidden={route.hash !== '#settings'}>
-            {controller.snapshot ? (
-              <Settings snapshot={controller.snapshot} onSaved={controller.remember} />
-            ) : (
-              <div className="flex max-w-160 flex-col gap-4">
-                {controller.error ? (
-                  <>
-                    <Banner type="danger" title="Couldn’t load settings">Check the connection and retry.</Banner>
-                    <div><Button onClick={controller.refresh}>Retry</Button></div>
-                  </>
-                ) : (
-                  <>
-                    <span className="sr-only" role="status">Loading settings</span>
-                    <Card aria-hidden="true"><Skeleton className="h-5 w-32" /><Skeleton className="h-8 w-64 max-w-full" /></Card>
-                  </>
-                )}
+    <>
+      <a href="#main-content" className="skip-link">Skip to main content</a>
+      <AppShell mode="contained">
+        <SideNav
+          aria-label="Main navigation"
+          logo={logo}
+          utilities={(
+            <>
+              <NavItem startIcon={themeIcon} onClick={toggleTheme}>{themeLabel}</NavItem>
+              <NavItem startIcon={LogOut} onClick={() => { void logoutSession() }}>Sign out</NavItem>
+            </>
+          )}
+        >
+          {items}
+        </SideNav>
+        <AppShell.Page>
+          <TopBar start={<Heading ref={pageHeading} tabIndex={-1} level={1} size="base" weight="semibold">{route.title}</Heading>} />
+          <AppShell.Content id="main-content" tabIndex={-1}>
+            {sessionExpired && (
+              <div className="mb-4 max-w-240">
+                <Banner type="danger" title="Operator session expired or signed out">
+                  Reload the page to authenticate again before making changes.
+                  <div className="pt-2">
+                    <Button type="button" onClick={() => location.reload()}>Reload and sign in</Button>
+                  </div>
+                </Banner>
               </div>
             )}
-          </div>
-          {route.hash === '#hosts' && <Suspense fallback={<div className="flex max-w-200 flex-col gap-3" role="status"><span className="sr-only">Loading host and DNS setup</span><Skeleton className="h-6 w-40" /><Skeleton className="h-12 w-full" /></div>}>
-            <div className="motion-safe:animate-fade-in"><HostsDns section={hash === '#hosts/vps' ? 'vps' : hash === '#hosts/domains' ? 'domains' : undefined} /></div>
-          </Suspense>}
-          {route.hash === '#backups' && <Suspense fallback={<Text role="status">Loading backups…</Text>}>
-            <div className="flex flex-col gap-4"><StagedBackup /><BackupSchedule /></div>
-          </Suspense>}
-          {route.hash === '#rehearsal' && <Suspense fallback={<Text role="status">Loading rehearsal…</Text>}>
-            <Rehearsal />
-          </Suspense>}
-          {route.hash === '#activity' && <div className="motion-safe:animate-fade-in"><Activity /></div>}
-          {route.hash === '#guide' && <div className="motion-safe:animate-fade-in"><Guide /></div>}
-        </AppShell.Content>
-      </AppShell.Page>
-      <MobileNav aria-label="Mobile navigation" logo={logo}
-        utilities={<NavItem startIcon={themeIcon} aria-label={themeLabel} onClick={toggleTheme} />}>
-        {items}
-      </MobileNav>
-    </AppShell>
+            {controller.snapshot?.readOnly && (
+              <div className="mb-4 max-w-240">
+                <Banner type="warning" title="Controller is in read-only mode (PABU_READ_ONLY=1)">
+                  Write actions are disabled until read-only mode is turned off.
+                </Banner>
+              </div>
+            )}
+            <ErrorBoundary routeKey={route.hash}>
+              {route.hash === '#overview' && <div className="flex max-w-300 flex-col gap-6">
+                <RecoveryReadiness />
+                <DashboardSetup />
+                <Overview {...controller} />
+              </div>}
+              <div hidden={route.hash !== '#settings'}>
+                {controller.snapshot ? (
+                  <Settings snapshot={controller.snapshot} onSaved={controller.remember} />
+                ) : (
+                  <div className="flex max-w-160 flex-col gap-4">
+                    {controller.error ? (
+                      <>
+                        <Banner type="danger" title="Couldn’t load settings">Check the connection and retry.</Banner>
+                        <div><Button onClick={controller.refresh}>Retry</Button></div>
+                      </>
+                    ) : (
+                      <>
+                        <span className="sr-only" role="status">Loading settings</span>
+                        <Card aria-hidden="true"><Skeleton className="h-5 w-32" /><Skeleton className="h-8 w-64 max-w-full" /></Card>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+              {route.hash === '#hosts' && <Suspense fallback={<div className="flex max-w-200 flex-col gap-3" role="status"><span className="sr-only">Loading host and DNS setup</span><Skeleton className="h-6 w-40" /><Skeleton className="h-12 w-full" /></div>}>
+                <div className="motion-safe:animate-fade-in"><HostsDns section={hash === '#hosts/vps' ? 'vps' : hash === '#hosts/domains' ? 'domains' : undefined} /></div>
+              </Suspense>}
+              {route.hash === '#backups' && <Suspense fallback={<Text role="status">Loading backups…</Text>}>
+                <div className="flex flex-col gap-4"><StagedBackup /><BackupSchedule /></div>
+              </Suspense>}
+              {route.hash === '#rehearsal' && <Suspense fallback={<Text role="status">Loading DNS move plan…</Text>}>
+                <Rehearsal />
+              </Suspense>}
+              {route.hash === '#updates' && <Suspense fallback={<Text role="status">Loading updates…</Text>}>
+                <UpdatesPage />
+              </Suspense>}
+              {route.hash === '#incident' && <Suspense fallback={<Text role="status">Loading incident triage…</Text>}>
+                <IncidentMode />
+              </Suspense>}
+              {route.hash === '#activity' && <div className="motion-safe:animate-fade-in"><Activity /></div>}
+              {route.hash === '#guide' && <div className="motion-safe:animate-fade-in"><Guide /></div>}
+            </ErrorBoundary>
+          </AppShell.Content>
+        </AppShell.Page>
+        <MobileNav
+          aria-label="Mobile navigation"
+          logo={logo}
+          utilities={(
+            <>
+              <NavItem startIcon={themeIcon} aria-label={themeLabel} onClick={toggleTheme} />
+              <NavItem startIcon={LogOut} aria-label="Sign out" onClick={() => { void logoutSession() }} />
+            </>
+          )}
+        >
+          {items}
+        </MobileNav>
+      </AppShell>
+    </>
   )
 }
 

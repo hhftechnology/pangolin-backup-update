@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/rescueproof"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
+
+const maxRetentionKeepRecent = 90
 
 type archiveHistoryEntry struct {
 	state.StageArchiveEntry
@@ -21,6 +24,7 @@ type archiveHistoryEntry struct {
 	RecoveryEvidenceAvailable   bool       `json:"recoveryEvidenceAvailable,omitempty"`
 	RecoveryProfile             string     `json:"recoveryProfile,omitempty"`
 	Quarantined                 bool       `json:"quarantined,omitempty"`
+	QuarantineFault             bool       `json:"quarantineFault,omitempty"`
 	OfflineRescueAvailable      bool       `json:"offlineRescueAvailable,omitempty"`
 	RescueStageAvailable        bool       `json:"rescueStageAvailable,omitempty"`
 	EncryptedExportAvailable    bool       `json:"encryptedExportAvailable,omitempty"`
@@ -42,8 +46,8 @@ func retentionScope(opts StageArchiveOptions) (string, int, error) {
 	keep := 7
 	if opts.RetentionKeep != "" {
 		n, err := strconv.Atoi(opts.RetentionKeep)
-		if err != nil || n < 1 || n > state.StageArchiveHistoryLimit || strconv.Itoa(n) != opts.RetentionKeep {
-			return "", 0, errors.New("PABU_ARCHIVE_KEEP_RECENT must be a whole number from 1 to 30")
+		if err != nil || n < 1 || n > maxRetentionKeepRecent || strconv.Itoa(n) != opts.RetentionKeep {
+			return "", 0, errors.New("PABU_ARCHIVE_KEEP_RECENT must be a whole number from 1 to 90")
 		}
 		keep = n
 	}
@@ -57,23 +61,47 @@ func retentionScope(opts StageArchiveOptions) (string, int, error) {
 	return hex.EncodeToString(scope[:]), keep, nil
 }
 
+func parseRetiredScopes(raw, activeScope string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	if len(parts) > 16 {
+		return nil, errors.New("PABU_ARCHIVE_RETIRED_SCOPES accepts at most 16 lowercase hexadecimal scope digests")
+	}
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		item := strings.TrimSpace(p)
+		if !isRetentionDigest(item) || item == activeScope || slices.Contains(out, item) {
+			return nil, errors.New("PABU_ARCHIVE_RETIRED_SCOPES requires distinct 64-character lowercase hexadecimal digests different from the active scope")
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
 // previewRetention is intentionally a hold-only policy. A sealed archive or
 // verified ciphertext is not authenticated evidence of complete recovery.
-func previewRetention(history []state.StageArchiveEntry, scope string, keep int) []archiveHistoryEntry {
+func previewRetention(history []state.StageArchiveEntry, scope string, keep int, retiredScopes ...string) []archiveHistoryEntry {
 	entries := make([]archiveHistoryEntry, 0, len(history))
 	recent := 0
 	for _, in := range history {
 		entry := archiveHistoryEntry{StageArchiveEntry: in}
 		if scope != "" {
-			current := in.RetentionScope == scope && in.Status == "sealed" && in.CiphertextSHA256 != ""
+			retiredRow := in.Substatus == "retired"
+			current := !retiredRow && in.RetentionScope == scope && in.Status == "sealed" && in.CiphertextSHA256 != ""
 			if current {
 				recent++
 			}
 			switch {
+			case retiredRow:
+				entry.Retention = "retired"
 			case in.Protected:
 				entry.Retention = "protected"
 			case in.Status != "sealed" || in.CiphertextSHA256 == "":
 				entry.Retention = "unconfirmed"
+			case !current && slices.Contains(retiredScopes, in.RetentionScope):
+				entry.Retention = "retired-scope"
 			case !current:
 				entry.Retention = "unscoped"
 			case recent <= keep:

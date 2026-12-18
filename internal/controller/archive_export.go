@@ -1,10 +1,12 @@
 package controller
 
 import (
-	"bytes"
 	"context"
+	"errors"
+	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -12,8 +14,45 @@ import (
 )
 
 func (e *stagedArchiveEndpoints) enrolledSealedEntry(entry archiveHistoryEntry) bool {
-	return e.scope != "" && entry.RetentionScope == e.scope && !entry.Quarantined &&
-		entry.Status == "sealed" && isRetentionDigest(entry.CiphertextSHA256) && state.ValidStageID(entry.ID)
+	return e.scope != "" && entry.RetentionScope == e.scope && !entry.Quarantined && !entry.QuarantineFault &&
+		entry.Status == "sealed" && entry.Substatus != "retired" &&
+		isRetentionDigest(entry.CiphertextSHA256) && state.ValidStageID(entry.ID)
+}
+
+func (e *stagedArchiveEndpoints) exportableSealedEntry(entry archiveHistoryEntry) bool {
+	if e.enrolledSealedEntry(entry) {
+		return true
+	}
+	return len(e.retiredScopes) > 0 && slices.Contains(e.retiredScopes, entry.RetentionScope) &&
+		!entry.Quarantined && !entry.QuarantineFault && entry.Status == "sealed" && entry.Substatus != "retired" &&
+		isRetentionDigest(entry.CiphertextSHA256) && state.ValidStageID(entry.ID)
+}
+
+func exportWriteTimeout(size int64) time.Duration {
+	// Support slow operator WAN links down to 128 KiB/s plus a 2-minute floor (H-2).
+	const minBandwidth = 128 << 10
+	scaled := time.Duration(size/minBandwidth+1) * time.Second
+	if scaled < 2*time.Minute {
+		return 2 * time.Minute
+	}
+	return scaled + 30*time.Second
+}
+
+func (e *stagedArchiveEndpoints) lookupArchiveEntry(ctx context.Context, id string) (*state.StageArchiveEntry, error) {
+	if ext := e.extDB(); ext != nil {
+		return ext.StageArchiveEntryByID(ctx, id)
+	}
+	history, err := e.db.StageArchiveHistory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range history {
+		if history[i].ID == id {
+			item := history[i]
+			return &item, nil
+		}
+	}
+	return nil, nil
 }
 
 func (e *stagedArchiveEndpoints) exportEncrypted(w http.ResponseWriter, r *http.Request) {
@@ -43,21 +82,23 @@ func (e *stagedArchiveEndpoints) exportEncrypted(w http.ResponseWriter, r *http.
 		problem(w, http.StatusConflict, "A backup or vault operation is already running")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	verifyTimeout := 12 * time.Second
+	if extra := time.Duration(e.maxCiphertextBytes()/(32<<20)) * 4 * time.Second; extra > verifyTimeout {
+		verifyTimeout = extra
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), verifyTimeout)
 	defer cancel()
-	history, err := e.db.StageArchiveHistory(ctx)
+	found, err := e.lookupArchiveEntry(ctx, id)
 	if err != nil {
 		problem(w, http.StatusServiceUnavailable, "Could not check the backup enrollment")
 		return
 	}
-	var rows []archiveHistoryEntry
-	for _, item := range history {
-		if item.ID == id && item.CiphertextSHA256 == input.CiphertextSHA256 {
-			rows = append(rows, archiveHistoryEntry{StageArchiveEntry: item})
-			break
-		}
+	if found == nil || found.CiphertextSHA256 != input.CiphertextSHA256 {
+		problem(w, http.StatusConflict, "The selected sealed backup is not available in this enrollment")
+		return
 	}
-	if len(rows) != 1 || !e.enrolledSealedEntry(rows[0]) {
+	rows := []archiveHistoryEntry{{StageArchiveEntry: *found}}
+	if !e.exportableSealedEntry(rows[0]) {
 		problem(w, http.StatusConflict, "The selected sealed backup is not available in this enrollment")
 		return
 	}
@@ -65,26 +106,38 @@ func (e *stagedArchiveEndpoints) exportEncrypted(w http.ResponseWriter, r *http.
 		problem(w, http.StatusServiceUnavailable, "Could not confirm the private vault location")
 		return
 	}
-	if !e.enrolledSealedEntry(rows[0]) {
+	if !e.exportableSealedEntry(rows[0]) {
 		problem(w, http.StatusConflict, "The selected sealed backup is not available in this enrollment")
 		return
 	}
-	var ciphertext bytes.Buffer
 	name := id + ".age"
-	status, err := readVaultCopy(ctx, e.config.VaultDirectory, name, input.CiphertextSHA256, &ciphertext)
+	stream, size, status, err := openVerifiedVaultStream(ctx, e.config.VaultDirectory, name, input.CiphertextSHA256, e.maxCiphertextBytes())
 	if err != nil || ctx.Err() != nil {
 		problem(w, http.StatusServiceUnavailable, "Could not verify the encrypted file")
 		return
 	}
-	if status != "matches" {
+	if status != "matches" || stream == nil {
 		problem(w, http.StatusConflict, "The encrypted file no longer matches its recorded fingerprint or is missing")
+		return
+	}
+	defer func() { _ = stream.Close() }()
+
+	rc := http.NewResponseController(w)
+	if err := rc.SetWriteDeadline(time.Now().Add(exportWriteTimeout(size))); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		problem(w, http.StatusServiceUnavailable, "Could not extend download deadline")
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
-	w.Header().Set("Content-Length", strconv.Itoa(ciphertext.Len()))
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.WriteHeader(http.StatusOK)
-	if _, err := ciphertext.WriteTo(w); err != nil {
+	written, copyErr := io.CopyN(w, stream, size)
+	if copyErr != nil || written != size {
 		return // An incomplete download is reported by the client.
+	}
+	if ext := e.extDB(); ext != nil {
+		auditCtx, done := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
+		_ = ext.RecordAudit(auditCtx, "backup_exported", "", time.Now())
+		done()
 	}
 }

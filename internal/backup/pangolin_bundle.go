@@ -18,7 +18,7 @@ func StagePangolinBundle(ctx context.Context, sqliteSource, prepared, workspace 
 		return "", err
 	}
 	snapshot := filepath.Join(workspace, "sqlite")
-	if err := StagePangolinSQLite(ctx, sqliteSource, snapshot); err != nil {
+	if err := StagePangolinSQLiteWithLimit(ctx, sqliteSource, snapshot, limits.MaxBytes); err != nil {
 		return "", fmt.Errorf("capture Pangolin database: %w", err)
 	}
 	native := filepath.FromSlash(pangolinSQLiteRelative)
@@ -97,4 +97,33 @@ func checkComposeFiles(m Manifest) error {
 		return errors.New("recovery files require exactly one Compose file and config/config.yml")
 	}
 	return nil
+}
+
+// SweepStageWorkspaces removes leftover private temporary capture or restore
+// workspaces in stageDir from a prior crashed controller or worker process (B-8).
+func SweepStageWorkspaces(stageDir string) (int, error) {
+	if stageDir == "" {
+		return 0, nil
+	}
+	if _, err := canonicalDirectory(stageDir, true); err != nil {
+		return 0, nil
+	}
+	entries, err := os.ReadDir(stageDir)
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".pabu-capture-") ||
+			strings.HasPrefix(name, ".pabu-sqlite-") ||
+			strings.HasPrefix(name, ".pabu-restore-") ||
+			strings.HasPrefix(name, ".pabu-rescue-") {
+			if err := os.RemoveAll(filepath.Join(stageDir, name)); err != nil {
+				return removed, err
+			}
+			removed++
+		}
+	}
+	return removed, nil
 }

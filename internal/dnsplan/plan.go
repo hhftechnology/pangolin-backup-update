@@ -101,13 +101,14 @@ func Build(expected Authority, snapshot Snapshot, changes []Change) (Plan, error
 	seen := make(map[string]bool, len(changes))
 	owners := make(map[string]bool, len(changes))
 	for i, c := range changes {
+		cType := strings.ToUpper(strings.TrimSpace(c.Type))
 		name, valid := hostname(c.Name, true)
 		current, found := records[c.ID]
-		if !valid || !found || current.Name != name || current.Type != c.Type || seen[c.ID] {
+		if !valid || !found || current.Name != name || current.Type != cType || seen[c.ID] {
 			return Plan{}, fmt.Errorf("%w: record identity for change %d", ErrInvalid, i+1)
 		}
-		from, f := address(c.Type, c.From)
-		to, t := address(c.Type, c.To)
+		from, f := address(cType, c.From)
+		to, t := address(cType, c.To)
 		if !f || !t || from == to {
 			return Plan{}, fmt.Errorf("%w: addresses for change %d", ErrInvalid, i+1)
 		}
@@ -207,11 +208,13 @@ func normalize(s Snapshot) (Authority, map[string]Record, error) {
 	}
 	records := make(map[string]Record, len(s.Records))
 	for _, r := range s.Records {
+		rType := strings.ToUpper(strings.TrimSpace(r.Type))
 		name, ok := hostname(r.Name, true)
 		if !ok || (name != a.Zone && !strings.HasSuffix(name, "."+a.Zone)) ||
-			!identifier(r.ID, 256) || !identifier(r.Type, 16) || r.Type != strings.ToUpper(r.Type) || len(r.Target) > 4096 || len(r.Revision) > 256 {
+			!identifier(r.ID, 256) || !identifier(rType, 16) || len(r.Target) > 4096 || len(r.Revision) > 256 {
 			return Authority{}, nil, invalid("record metadata")
 		}
+		r.Type = rType
 		if _, duplicate := records[r.ID]; duplicate {
 			return Authority{}, nil, invalid("duplicate record ID")
 		}
@@ -287,15 +290,26 @@ func hostname(s string, owner bool) (string, bool) {
 	return s, true
 }
 
+var nonPublicAddressRanges = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+}
+
 func address(kind, s string) (string, bool) {
 	if len(s) > 45 {
 		return "", false
 	}
 	ip, err := netip.ParseAddr(s)
 	if err != nil || ip.Zone() != "" || ip.Is4In6() || ip.IsUnspecified() ||
-		ip.IsMulticast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
+		ip.IsMulticast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsPrivate() ||
 		(kind != "A" || !ip.Is4()) && (kind != "AAAA" || !ip.Is6()) {
 		return "", false
+	}
+	for _, prefix := range nonPublicAddressRanges {
+		if prefix.Contains(ip) {
+			return "", false
+		}
 	}
 	return ip.String(), true
 }

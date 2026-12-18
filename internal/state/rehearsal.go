@@ -59,6 +59,93 @@ type RehearsalSnapshot struct {
 	RecoveryReference *RehearsalRecoveryReference `json:"recoveryReference,omitempty"`
 }
 
+type rehearsalHostIdentityV1 struct {
+	ID                 int64  `json:"id"`
+	Name               string `json:"name"`
+	Role               string `json:"role"`
+	IP                 string `json:"ip"`
+	SSHPort            uint16 `json:"sshPort"`
+	SSHUser            string `json:"sshUser"`
+	HostKeyFingerprint string `json:"hostKeyFingerprint"`
+	CredentialRef      string `json:"credentialRef"`
+}
+
+type rehearsalDomainIdentityV1 struct {
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Provider   string `json:"provider"`
+	ZoneID     string `json:"zoneId"`
+	HostID     int64  `json:"hostId"`
+	RecordType string `json:"recordType"`
+	ExpectedIP string `json:"expectedIp"`
+}
+
+// ComputeRehearsalIdentityV1 hashes an explicit versioned projection rather
+// than raw Go inventory structs so non-identity columns like revision can
+// evolve without silently invalidating saved drafts (F-27).
+func ComputeRehearsalIdentityV1(src, dst Host, relevant []Domain, selection RehearsalSelection) ([32]byte, error) {
+	hosts := [2]rehearsalHostIdentityV1{
+		{ID: src.ID, Name: src.Name, Role: src.Role, IP: src.IP, SSHPort: src.SSHPort, SSHUser: src.SSHUser, HostKeyFingerprint: src.HostKeyFingerprint, CredentialRef: src.CredentialRef},
+		{ID: dst.ID, Name: dst.Name, Role: dst.Role, IP: dst.IP, SSHPort: dst.SSHPort, SSHUser: dst.SSHUser, HostKeyFingerprint: dst.HostKeyFingerprint, CredentialRef: dst.CredentialRef},
+	}
+	records := make([]rehearsalDomainIdentityV1, 0, len(relevant))
+	for _, d := range relevant {
+		records = append(records, rehearsalDomainIdentityV1{
+			ID: d.ID, Name: d.Name, Provider: d.Provider, ZoneID: d.ZoneID,
+			HostID: d.HostID, RecordType: d.RecordType, ExpectedIP: d.ExpectedIP,
+		})
+	}
+	sel := selection
+	sel.DomainIDs = slices.Clone(sel.DomainIDs)
+	slices.Sort(sel.DomainIDs)
+	encoded, err := json.Marshal(struct {
+		Schema    string                      `json:"schema"`
+		Hosts     [2]rehearsalHostIdentityV1  `json:"hosts"`
+		Records   []rehearsalDomainIdentityV1 `json:"records"`
+		Selection RehearsalSelection          `json:"selection"`
+	}{"pabu:rehearsal-identity:v1", hosts, records, sel})
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(encoded), nil
+}
+
+func computeLegacyRehearsalIdentity(src, dst Host, relevant []Domain, selection RehearsalSelection) [32]byte {
+	type legacyHost struct {
+		ID                 int64  `json:"id"`
+		Name               string `json:"name"`
+		Role               string `json:"role"`
+		IP                 string `json:"ip"`
+		SSHPort            uint16 `json:"sshPort"`
+		SSHUser            string `json:"sshUser"`
+		HostKeyFingerprint string `json:"hostKeyFingerprint"`
+		CredentialRef      string `json:"credentialRef"`
+	}
+	type legacyDomain struct {
+		ID         int64  `json:"id"`
+		Name       string `json:"name"`
+		Provider   string `json:"provider"`
+		ZoneID     string `json:"zoneId"`
+		HostID     int64  `json:"hostId"`
+		RecordType string `json:"recordType"`
+		ExpectedIP string `json:"expectedIp"`
+	}
+	hosts := [2]legacyHost{
+		{src.ID, src.Name, src.Role, src.IP, src.SSHPort, src.SSHUser, src.HostKeyFingerprint, src.CredentialRef},
+		{dst.ID, dst.Name, dst.Role, dst.IP, dst.SSHPort, dst.SSHUser, dst.HostKeyFingerprint, dst.CredentialRef},
+	}
+	records := make([]legacyDomain, 0, len(relevant))
+	for _, d := range relevant {
+		records = append(records, legacyDomain{d.ID, d.Name, d.Provider, d.ZoneID, d.HostID, d.RecordType, d.ExpectedIP})
+	}
+	encoded, _ := json.Marshal(struct {
+		Hosts     [2]legacyHost
+		Records   []legacyDomain
+		Selection RehearsalSelection
+	}{hosts, records, selection})
+	return sha256.Sum256(encoded)
+}
+
 type RehearsalDraft struct {
 	RehearsalSnapshot
 	Revision int64  `json:"revision"`
@@ -66,38 +153,38 @@ type RehearsalDraft struct {
 	Stale    bool   `json:"stale"`
 }
 
-func rehearsalSnapshot(ctx context.Context, tx *sql.Tx, selection RehearsalSelection) (RehearsalSnapshot, [32]byte, error) {
+func rehearsalSnapshot(ctx context.Context, tx *sql.Tx, selection RehearsalSelection) (RehearsalSnapshot, [32]byte, [32]byte, error) {
 	var empty [32]byte
 	if selection.SourceID <= 0 || selection.DestinationID <= 0 || selection.SourceID == selection.DestinationID ||
 		len(selection.DomainIDs) == 0 || len(selection.DomainIDs) > maxDomains {
-		return RehearsalSnapshot{}, empty, ErrRehearsalSelection
+		return RehearsalSnapshot{}, empty, empty, ErrRehearsalSelection
 	}
 	selected := make(map[int64]bool, len(selection.DomainIDs))
 	for _, id := range selection.DomainIDs {
 		if id <= 0 || selected[id] {
-			return RehearsalSnapshot{}, empty, ErrRehearsalSelection
+			return RehearsalSnapshot{}, empty, empty, ErrRehearsalSelection
 		}
 		selected[id] = true
 	}
 	src, err := host(ctx, tx, selection.SourceID)
 	if err != nil {
-		return RehearsalSnapshot{}, empty, err
+		return RehearsalSnapshot{}, empty, empty, err
 	}
 	dst, err := host(ctx, tx, selection.DestinationID)
 	if err != nil {
-		return RehearsalSnapshot{}, empty, err
+		return RehearsalSnapshot{}, empty, empty, err
 	}
 	if src.Role == "destination" || dst.Role == "source" || src.IP == dst.IP ||
 		src.HostKeyFingerprint == dst.HostKeyFingerprint {
-		return RehearsalSnapshot{}, empty, ErrRehearsalSelection
+		return RehearsalSnapshot{}, empty, empty, ErrRehearsalSelection
 	}
 	domains, err := listInventory(ctx, tx, "SELECT "+domainFields+" FROM domains ORDER BY name, record_type, id LIMIT ?", scanDomain, maxDomains)
 	if err != nil {
-		return RehearsalSnapshot{}, empty, err
+		return RehearsalSnapshot{}, empty, empty, err
 	}
 	destIP, err := netip.ParseAddr(selection.DestinationIPv4)
 	if err != nil || !destIP.Is4() || !destIP.IsGlobalUnicast() || destIP.IsPrivate() {
-		return RehearsalSnapshot{}, empty, ErrRehearsalSelection
+		return RehearsalSnapshot{}, empty, empty, ErrRehearsalSelection
 	}
 	selection.DomainIDs = slices.Clone(selection.DomainIDs)
 	slices.Sort(selection.DomainIDs)
@@ -113,10 +200,10 @@ func rehearsalSnapshot(ctx context.Context, tx *sql.Tx, selection RehearsalSelec
 			continue
 		}
 		if d.HostID != src.ID {
-			return RehearsalSnapshot{}, empty, ErrRehearsalSelection
+			return RehearsalSnapshot{}, empty, empty, ErrRehearsalSelection
 		}
 		if d.RecordType != "A" {
-			return RehearsalSnapshot{}, empty, ErrRehearsalRecordType
+			return RehearsalSnapshot{}, empty, empty, ErrRehearsalRecordType
 		}
 		names[d.Name] = true
 		item := RehearsalRecord{ID: d.ID, Name: d.Name, RecordType: d.RecordType, Provider: d.Provider, SourceIP: d.ExpectedIP}
@@ -129,7 +216,7 @@ func rehearsalSnapshot(ctx context.Context, tx *sql.Tx, selection RehearsalSelec
 		view.Records = append(view.Records, item)
 	}
 	if len(view.Records) != len(selected) {
-		return RehearsalSnapshot{}, empty, ErrInventoryMissing
+		return RehearsalSnapshot{}, empty, empty, ErrInventoryMissing
 	}
 	if sameAddress {
 		view.Blockers = append(view.Blockers, "record_already_points_to_candidate")
@@ -151,15 +238,38 @@ func rehearsalSnapshot(ctx context.Context, tx *sql.Tx, selection RehearsalSelec
 	if omitted {
 		view.Blockers = append(view.Blockers, "sibling_address_record_not_selected")
 	}
-	encoded, err := json.Marshal(struct {
-		Hosts     [2]Host
-		Records   []Domain
-		Selection RehearsalSelection
-	}{[2]Host{src, dst}, relevant, selection})
+	identity, err := ComputeRehearsalIdentityV1(src, dst, relevant, selection)
 	if err != nil {
-		return RehearsalSnapshot{}, empty, fmt.Errorf("encode inventory identity: %w", err)
+		return RehearsalSnapshot{}, empty, empty, fmt.Errorf("encode inventory identity: %w", err)
 	}
-	return view, sha256.Sum256(encoded), nil
+	legacy := computeLegacyRehearsalIdentity(src, dst, relevant, selection)
+	return view, identity, legacy, nil
+}
+
+// EligibleDestinationHosts returns candidate destination hosts for sourceID
+// enforcing distinct ID, non-source role, distinct IP, and distinct SSH key fingerprint (F-10).
+func EligibleDestinationHosts(hosts []Host, sourceID int64) []Host {
+	var src *Host
+	for i := range hosts {
+		if hosts[i].ID == sourceID {
+			src = &hosts[i]
+			break
+		}
+	}
+	out := make([]Host, 0, len(hosts))
+	for _, candidate := range hosts {
+		if candidate.Role == "source" {
+			continue
+		}
+		if src != nil {
+			if src.Role == "destination" || candidate.ID == src.ID || candidate.IP == src.IP ||
+				candidate.HostKeyFingerprint == src.HostKeyFingerprint {
+				continue
+			}
+		}
+		out = append(out, candidate)
+	}
+	return out
 }
 
 func (s *Store) SaveRehearsal(ctx context.Context, expected int64, selection RehearsalSelection) (result RehearsalDraft, resultErr error) {
@@ -176,7 +286,7 @@ func (s *Store) SaveRehearsal(ctx context.Context, expected int64, selection Reh
 	if expected != previous || previous >= 1<<53-1 {
 		return result, ErrRehearsalRevision
 	}
-	snapshot, identity, err := rehearsalSnapshot(ctx, tx, selection)
+	snapshot, identity, _, err := rehearsalSnapshot(ctx, tx, selection)
 	if err != nil {
 		return result, err
 	}
@@ -184,13 +294,17 @@ func (s *Store) SaveRehearsal(ctx context.Context, expected int64, selection Reh
 	if err != nil {
 		return result, fmt.Errorf("encode rehearsal draft: %w", err)
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	nowTime := time.Now().UTC()
+	now := nowTime.Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `
 	 INSERT INTO rehearsal_draft (id, revision, snapshot, identity, saved_at) VALUES (1, ?, ?, ?, ?)
 	 ON CONFLICT(id) DO UPDATE SET revision = excluded.revision, snapshot = excluded.snapshot,
 	  identity = excluded.identity, saved_at = excluded.saved_at
 	`, previous+1, payload, identity[:], now); err != nil {
 		return result, fmt.Errorf("save rehearsal draft: %w", err)
+	}
+	if err := s.writeAuditSubjectAt(ctx, tx, "rehearsal_saved", fmt.Sprintf("revision:%d", previous+1), nowTime); err != nil {
+		return result, err
 	}
 	if err := tx.Commit(); err != nil {
 		return result, fmt.Errorf("commit rehearsal draft: %w", err)
@@ -221,10 +335,10 @@ func readRehearsal(ctx context.Context, tx *sql.Tx) (*RehearsalDraft, error) {
 	if err := json.Unmarshal(payload, &draft.RehearsalSnapshot); err != nil {
 		return nil, fmt.Errorf("decode rehearsal draft: %w", err)
 	}
-	_, current, err := rehearsalSnapshot(ctx, tx, draft.Selection)
+	_, current, legacy, err := rehearsalSnapshot(ctx, tx, draft.Selection)
 	switch {
 	case err == nil:
-		draft.Stale = !slices.Equal(inventoryIdentity, current[:])
+		draft.Stale = !slices.Equal(inventoryIdentity, current[:]) && !slices.Equal(inventoryIdentity, legacy[:])
 	case errors.Is(err, ErrInventoryMissing), errors.Is(err, ErrRehearsalSelection), errors.Is(err, ErrRehearsalRecordType):
 		draft.Stale = true
 	default:

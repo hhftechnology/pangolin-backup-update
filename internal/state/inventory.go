@@ -5,7 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
+
+	sqlite "modernc.org/sqlite"
 )
 
 const maxHosts = 64
@@ -17,6 +20,8 @@ var (
 	ErrInventoryInUse    = errors.New("host is still assigned to a domain")
 	ErrInventoryLimit    = errors.New("inventory limit reached")
 	ErrInventoryHost     = errors.New("assigned host does not exist")
+	ErrInventoryRevision = errors.New("inventory record changed; reload before saving")
+	ErrInventoryInvalid  = errors.New("inventory record failed validation constraints")
 )
 
 type Host struct {
@@ -28,6 +33,7 @@ type Host struct {
 	SSHUser            string `json:"sshUser"`
 	HostKeyFingerprint string `json:"hostKeyFingerprint"`
 	CredentialRef      string `json:"credentialRef"`
+	Revision           int64  `json:"revision"`
 }
 
 type Domain struct {
@@ -38,6 +44,7 @@ type Domain struct {
 	HostID     int64  `json:"hostId"`
 	RecordType string `json:"recordType"`
 	ExpectedIP string `json:"expectedIp"`
+	Revision   int64  `json:"revision"`
 }
 
 const inventorySchema = `
@@ -76,17 +83,17 @@ const inventorySchema = `
 
 type scanner interface{ Scan(...any) error }
 
-const hostFields = "id, name, role, ip, ssh_port, ssh_user, fingerprint, credential_ref"
-const domainFields = "id, name, provider, zone_id, host_id, record_type, expected_ip"
+const hostFields = "id, name, role, ip, ssh_port, ssh_user, fingerprint, credential_ref, revision"
+const domainFields = "id, name, provider, zone_id, host_id, record_type, expected_ip, revision"
 
 func scanHost(row scanner) (Host, error) {
 	var h Host
-	err := row.Scan(&h.ID, &h.Name, &h.Role, &h.IP, &h.SSHPort, &h.SSHUser, &h.HostKeyFingerprint, &h.CredentialRef)
+	err := row.Scan(&h.ID, &h.Name, &h.Role, &h.IP, &h.SSHPort, &h.SSHUser, &h.HostKeyFingerprint, &h.CredentialRef, &h.Revision)
 	return h, err
 }
 func scanDomain(row scanner) (Domain, error) {
 	var d Domain
-	err := row.Scan(&d.ID, &d.Name, &d.Provider, &d.ZoneID, &d.HostID, &d.RecordType, &d.ExpectedIP)
+	err := row.Scan(&d.ID, &d.Name, &d.Provider, &d.ZoneID, &d.HostID, &d.RecordType, &d.ExpectedIP, &d.Revision)
 	return d, err
 }
 
@@ -156,18 +163,18 @@ func domain(ctx context.Context, q rowQuerier, id int64) (Domain, error) {
 
 func (s *Store) Domain(ctx context.Context, id int64) (Domain, error) { return domain(ctx, s.db, id) }
 
-func (s *Store) inventoryChange(ctx context.Context, action string, change func(*sql.Tx) (bool, error)) (resultErr error) {
+func (s *Store) inventoryChange(ctx context.Context, action string, change func(*sql.Tx) (string, bool, error)) (resultErr error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin inventory update: %w", err)
 	}
 	defer finishTx(tx, &resultErr)
-	modified, err := change(tx)
+	subject, modified, err := change(tx)
 	if err != nil {
-		return err
+		return mapInventoryConstraint(err)
 	}
 	if modified {
-		if err := writeAudit(ctx, tx, action); err != nil {
+		if err := s.writeAuditSubjectAt(ctx, tx, action, subject, time.Now()); err != nil {
 			return err
 		}
 	}
@@ -177,15 +184,42 @@ func (s *Store) inventoryChange(ctx context.Context, action string, change func(
 	return nil
 }
 
-func writeAudit(ctx context.Context, tx *sql.Tx, action string) error {
-	return writeAuditAt(ctx, tx, action, time.Now())
+func mapInventoryConstraint(err error) error {
+	var sqErr *sqlite.Error
+	if errors.As(err, &sqErr) && sqErr.Code()&0xff == 19 { // SQLITE_CONSTRAINT
+		return ErrInventoryInvalid
+	}
+	return err
 }
 
-func writeAuditAt(ctx context.Context, tx *sql.Tx, action string, at time.Time) error {
-	if _, err := tx.ExecContext(ctx, "INSERT INTO audit_history (occurred_at, action) VALUES (?, ?)", at.UTC().Format(time.RFC3339Nano), action); err != nil {
+func (s *Store) writeAudit(ctx context.Context, tx *sql.Tx, action string) error {
+	return s.writeAuditSubjectAt(ctx, tx, action, "", time.Now())
+}
+
+func (s *Store) writeAuditSubjectAt(ctx context.Context, tx *sql.Tx, action, subject string, at time.Time) error {
+	stamp := at.UTC().Format(time.RFC3339Nano)
+	res, err := tx.ExecContext(ctx, "INSERT INTO audit_history (occurred_at, action, subject) VALUES (?, ?, ?)", stamp, action, subject)
+	if err != nil {
 		return fmt.Errorf("write audit event: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM audit_history WHERE id <= (SELECT id FROM audit_history ORDER BY id DESC LIMIT 1 OFFSET ?)", maxHistory); err != nil {
+	if webhookNotifyActions[action] {
+		auditID, idErr := res.LastInsertId()
+		if idErr == nil && auditID > 0 {
+			if _, err := tx.ExecContext(ctx, `
+			 INSERT INTO webhook_outbox (audit_id, receiver, occurred_at, action, subject, attempts, next_attempt_at, status)
+			 SELECT ?, receiver, ?, ?, ?, 0, 0, 'pending'
+			 FROM webhook_cursor WHERE id = 1 AND receiver != ''
+			`, auditID, stamp, action, subject); err != nil {
+				return fmt.Errorf("enqueue webhook outbox event: %w", err)
+			}
+			_, _ = tx.ExecContext(ctx, `
+			 DELETE FROM webhook_outbox WHERE audit_id <= (
+			  SELECT audit_id FROM webhook_outbox ORDER BY audit_id DESC LIMIT 1 OFFSET 500
+			 )
+			`)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM audit_history WHERE id <= (SELECT id FROM audit_history ORDER BY id DESC LIMIT 1 OFFSET ?)", s.auditLimit()); err != nil {
 		return fmt.Errorf("prune audit history: %w", err)
 	}
 	return nil
@@ -204,7 +238,7 @@ func inventoryCapacity(ctx context.Context, tx *sql.Tx, query string, limit int)
 
 func requireRow(result sql.Result, err error) (bool, error) {
 	if err != nil {
-		return false, fmt.Errorf("change inventory: %w", err)
+		return false, mapInventoryConstraint(err)
 	}
 	n, err := result.RowsAffected()
 	if err != nil {
@@ -221,34 +255,47 @@ func (s *Store) PutHost(ctx context.Context, h Host) (Host, error) {
 	if h.ID == 0 {
 		action = "host_added"
 	}
-	err := s.inventoryChange(ctx, action, func(tx *sql.Tx) (bool, error) {
+	err := s.inventoryChange(ctx, action, func(tx *sql.Tx) (string, bool, error) {
 		args := []any{h.Name, h.Role, h.IP, h.SSHPort, h.SSHUser, h.HostKeyFingerprint, h.CredentialRef}
 		if h.ID == 0 {
 			if err := inventoryCapacity(ctx, tx, "SELECT count(*) FROM (SELECT id FROM hosts LIMIT ?)", maxHosts); err != nil {
-				return false, err
+				return "", false, err
 			}
-			result, err := tx.ExecContext(ctx, "INSERT INTO hosts (name,role,ip,ssh_port,ssh_user,fingerprint,credential_ref) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING", args...)
+			result, err := tx.ExecContext(ctx, "INSERT INTO hosts (name,role,ip,ssh_port,ssh_user,fingerprint,credential_ref,revision) VALUES (?,?,?,?,?,?,?,1) ON CONFLICT DO NOTHING", args...)
 			if _, err := requireRow(result, err); err != nil {
-				return false, err
+				return "", false, err
 			}
 			h.ID, err = result.LastInsertId()
 			if err != nil {
-				return false, fmt.Errorf("read new host ID: %w", err)
+				return "", false, fmt.Errorf("read new host ID: %w", err)
 			}
-			return true, nil
+			h.Revision = 1
+			return fmt.Sprintf("host:%d", h.ID), true, nil
 		}
 		previous, err := host(ctx, tx, h.ID)
 		if err != nil {
-			return false, err
+			return "", false, err
 		}
-		if previous == h {
-			return false, nil
+		if h.Revision < 0 || (h.Revision > 0 && h.Revision != previous.Revision) {
+			return "", false, ErrInventoryRevision
 		}
-		args = append(args, h.ID, h.ID, h.Name, h.IP, h.SSHPort)
+		compare := h
+		compare.Revision = previous.Revision
+		if previous == compare {
+			h.Revision = previous.Revision
+			return "", false, nil
+		}
+		nextRevision := previous.Revision + 1
+		args = append(args, nextRevision, h.ID, previous.Revision, h.ID, h.Name, h.IP, h.SSHPort)
 		// The transaction serializes comparison and mutation. Unique constraints
 		// additionally protect against invalid writes from another connection.
-		return requireRow(tx.ExecContext(ctx, `UPDATE hosts SET name=?,role=?,ip=?,ssh_port=?,ssh_user=?,fingerprint=?,credential_ref=?
-   WHERE id=? AND NOT EXISTS (SELECT 1 FROM hosts peer WHERE peer.id<>? AND (peer.name=? OR (peer.ip=? AND peer.ssh_port=?)))`, args...))
+		changed, err := requireRow(tx.ExecContext(ctx, `UPDATE hosts SET name=?,role=?,ip=?,ssh_port=?,ssh_user=?,fingerprint=?,credential_ref=?,revision=?
+   WHERE id=? AND revision=? AND NOT EXISTS (SELECT 1 FROM hosts peer WHERE peer.id<>? AND (peer.name=? OR (peer.ip=? AND peer.ssh_port=?)))`, args...))
+		if err != nil {
+			return "", false, err
+		}
+		h.Revision = nextRevision
+		return fmt.Sprintf("host:%d", h.ID), changed, nil
 	})
 	if err != nil {
 		return Host{}, err
@@ -261,39 +308,52 @@ func (s *Store) PutDomain(ctx context.Context, d Domain) (Domain, error) {
 	if d.ID == 0 {
 		action = "domain_added"
 	}
-	err := s.inventoryChange(ctx, action, func(tx *sql.Tx) (bool, error) {
+	err := s.inventoryChange(ctx, action, func(tx *sql.Tx) (string, bool, error) {
 		var targetExists bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM hosts WHERE id=?)", d.HostID).Scan(&targetExists); err != nil {
-			return false, fmt.Errorf("read assigned host: %w", err)
+			return "", false, fmt.Errorf("read assigned host: %w", err)
 		}
 		if !targetExists {
-			return false, ErrInventoryHost
+			return "", false, ErrInventoryHost
 		}
 		args := []any{d.Name, d.Provider, d.ZoneID, d.HostID, d.RecordType, d.ExpectedIP}
 		if d.ID == 0 {
 			if err := inventoryCapacity(ctx, tx, "SELECT count(*) FROM (SELECT id FROM domains LIMIT ?)", maxDomains); err != nil {
-				return false, err
+				return "", false, err
 			}
-			result, err := tx.ExecContext(ctx, "INSERT INTO domains (name,provider,zone_id,host_id,record_type,expected_ip) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING", args...)
+			result, err := tx.ExecContext(ctx, "INSERT INTO domains (name,provider,zone_id,host_id,record_type,expected_ip,revision) VALUES (?,?,?,?,?,?,1) ON CONFLICT DO NOTHING", args...)
 			if _, err := requireRow(result, err); err != nil {
-				return false, err
+				return "", false, err
 			}
 			d.ID, err = result.LastInsertId()
 			if err != nil {
-				return false, fmt.Errorf("read new domain ID: %w", err)
+				return "", false, fmt.Errorf("read new domain ID: %w", err)
 			}
-			return true, nil
+			d.Revision = 1
+			return fmt.Sprintf("domain:%d", d.ID), true, nil
 		}
 		previous, err := domain(ctx, tx, d.ID)
 		if err != nil {
-			return false, err
+			return "", false, err
 		}
-		if previous == d {
-			return false, nil
+		if d.Revision < 0 || (d.Revision > 0 && d.Revision != previous.Revision) {
+			return "", false, ErrInventoryRevision
 		}
-		args = append(args, d.ID, d.ID, d.Name, d.RecordType)
-		return requireRow(tx.ExecContext(ctx, `UPDATE domains SET name=?,provider=?,zone_id=?,host_id=?,record_type=?,expected_ip=?
-   WHERE id=? AND NOT EXISTS (SELECT 1 FROM domains peer WHERE peer.id<>? AND peer.name=? AND peer.record_type=?)`, args...))
+		compare := d
+		compare.Revision = previous.Revision
+		if previous == compare {
+			d.Revision = previous.Revision
+			return "", false, nil
+		}
+		nextRevision := previous.Revision + 1
+		args = append(args, nextRevision, d.ID, previous.Revision, d.ID, d.Name, d.RecordType)
+		changed, err := requireRow(tx.ExecContext(ctx, `UPDATE domains SET name=?,provider=?,zone_id=?,host_id=?,record_type=?,expected_ip=?,revision=?
+   WHERE id=? AND revision=? AND NOT EXISTS (SELECT 1 FROM domains peer WHERE peer.id<>? AND peer.name=? AND peer.record_type=?)`, args...))
+		if err != nil {
+			return "", false, err
+		}
+		d.Revision = nextRevision
+		return fmt.Sprintf("domain:%d", d.ID), changed, nil
 	})
 	if err != nil {
 		return Domain{}, err
@@ -302,26 +362,52 @@ func (s *Store) PutDomain(ctx context.Context, d Domain) (Domain, error) {
 }
 
 func (s *Store) DeleteHost(ctx context.Context, id int64) error {
-	return s.inventoryChange(ctx, "host_deleted", func(tx *sql.Tx) (bool, error) {
-		if _, err := host(ctx, tx, id); err != nil {
-			return false, err
+	return s.DeleteHostAtRevision(ctx, id, 0)
+}
+
+func (s *Store) DeleteHostAtRevision(ctx context.Context, id, expectedRevision int64) error {
+	if expectedRevision < 0 {
+		return ErrInventoryRevision
+	}
+	return s.inventoryChange(ctx, "host_deleted", func(tx *sql.Tx) (string, bool, error) {
+		current, err := host(ctx, tx, id)
+		if err != nil {
+			return "", false, err
+		}
+		if expectedRevision > 0 && current.Revision != expectedRevision {
+			return "", false, ErrInventoryRevision
 		}
 		var assigned bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM domains WHERE host_id=?)", id).Scan(&assigned); err != nil {
-			return false, fmt.Errorf("check host assignments: %w", err)
+			return "", false, fmt.Errorf("check host assignments: %w", err)
 		}
 		if assigned {
-			return false, ErrInventoryInUse
+			return "", false, ErrInventoryInUse
 		}
-		return requireRow(tx.ExecContext(ctx, "DELETE FROM hosts WHERE id=?", id))
+		_, _ = tx.ExecContext(ctx, "DELETE FROM observations WHERE kind IN ('preflight') AND target_id=?", id)
+		changed, err := requireRow(tx.ExecContext(ctx, "DELETE FROM hosts WHERE id=?", id))
+		return "host:" + strconv.FormatInt(id, 10), changed, err
 	})
 }
 
 func (s *Store) DeleteDomain(ctx context.Context, id int64) error {
-	return s.inventoryChange(ctx, "domain_deleted", func(tx *sql.Tx) (bool, error) {
-		if _, err := domain(ctx, tx, id); err != nil {
-			return false, err
+	return s.DeleteDomainAtRevision(ctx, id, 0)
+}
+
+func (s *Store) DeleteDomainAtRevision(ctx context.Context, id, expectedRevision int64) error {
+	if expectedRevision < 0 {
+		return ErrInventoryRevision
+	}
+	return s.inventoryChange(ctx, "domain_deleted", func(tx *sql.Tx) (string, bool, error) {
+		current, err := domain(ctx, tx, id)
+		if err != nil {
+			return "", false, err
 		}
-		return requireRow(tx.ExecContext(ctx, "DELETE FROM domains WHERE id=?", id))
+		if expectedRevision > 0 && current.Revision != expectedRevision {
+			return "", false, ErrInventoryRevision
+		}
+		_, _ = tx.ExecContext(ctx, "DELETE FROM observations WHERE kind IN ('dns', 'provider') AND target_id=?", id)
+		changed, err := requireRow(tx.ExecContext(ctx, "DELETE FROM domains WHERE id=?", id))
+		return "domain:" + strconv.FormatInt(id, 10), changed, err
 	})
 }

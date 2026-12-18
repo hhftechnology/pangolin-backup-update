@@ -1,3 +1,5 @@
+import { ApiError, isRecord, parseProblem } from './api'
+
 export type HostRole = 'source' | 'destination' | 'either'
 export type Provider = 'cloudflare' | 'porkbun' | 'manual'
 
@@ -15,6 +17,15 @@ export type DomainValues = { name: string; provider: Provider; zoneId: string; h
 type ObservationStatus = 'match' | 'different' | 'multiple' | 'not_found'
 export type DNSObservation = { status: ObservationStatus; expectedIp: string; answers: string[]; observedAt: string }
 export type ProviderObservation = { status: ObservationStatus; proxied: boolean; providerWarning: boolean; observedAt: string }
+export type PersistedObservation = {
+  kind: string
+  targetId: number
+  observedAt: string
+  fingerprint: string
+  status: string
+  summary?: string
+  fresh: boolean
+}
 
 export function observationRecent(stamp: string, now: number): boolean {
   const age = now - Date.parse(stamp)
@@ -28,51 +39,69 @@ function timestamp(value: unknown): value is string {
 function observationStatus(value: unknown): value is ObservationStatus {
   return value === 'match' || value === 'different' || value === 'multiple' || value === 'not_found'
 }
-export type HostPreflight = { version: 1; project: string; freeBytes: number; observedAt: string; ports: { protocol: 'tcp' | 'udp'; port: number; busy: boolean }[] }
-export type Host = HostValues & { id: number }
-export type Domain = DomainValues & { id: number }
-export type Inventory = { hosts: Host[]; domains: Domain[]; credentialRefs: string[] }
-
-export class InventoryError extends Error {
-  constructor(message: string, readonly status: number) { super(message) }
+export type PortState = 'listener_seen' | 'no_listener_seen' | 'unknown_forwarding'
+export type HostPreflightPort = { protocol: 'tcp' | 'udp'; port: number; busy: boolean; state?: PortState }
+export type HostPreflight = { version: 1; project: string; freeBytes: number; observedAt: string; ports: HostPreflightPort[] }
+export type Host = HostValues & { id: number; revision?: number }
+export type Domain = DomainValues & { id: number; revision?: number; hostIpMismatch?: boolean }
+export type Inventory = {
+  hosts: Host[]
+  domains: Domain[]
+  credentialRefs: string[]
+  hostObservations?: PersistedObservation[]
+  domainObservations?: PersistedObservation[]
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+export class InventoryError extends ApiError {
+  constructor(message: string, status: number) { super(message, status) }
 }
+
+const record = isRecord
+
 function positiveId(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 }
 function isHost(value: unknown): value is Host {
-  return record(value) && positiveId(value.id) && typeof value.name === 'string' &&
+  return isRecord(value) && positiveId(value.id) && typeof value.name === 'string' &&
     (value.role === 'source' || value.role === 'destination' || value.role === 'either') &&
     typeof value.ip === 'string' && positiveId(value.sshPort) && value.sshPort <= 65535 &&
     typeof value.sshUser === 'string' && typeof value.hostKeyFingerprint === 'string' &&
-    typeof value.credentialRef === 'string'
+    typeof value.credentialRef === 'string' &&
+    (value.revision === undefined || positiveId(value.revision))
 }
 function isDomain(value: unknown): value is Domain {
-  return record(value) && positiveId(value.id) && typeof value.name === 'string' &&
+  return isRecord(value) && positiveId(value.id) && typeof value.name === 'string' &&
     (value.provider === 'cloudflare' || value.provider === 'porkbun' || value.provider === 'manual') &&
     typeof value.zoneId === 'string' && positiveId(value.hostId) &&
-    (value.recordType === 'A' || value.recordType === 'AAAA') && typeof value.expectedIp === 'string'
+    (value.recordType === 'A' || value.recordType === 'AAAA') && typeof value.expectedIp === 'string' &&
+    (value.revision === undefined || positiveId(value.revision)) &&
+    (value.hostIpMismatch === undefined || typeof value.hostIpMismatch === 'boolean')
+}
+function isPersistedObservation(value: unknown): value is PersistedObservation {
+  return isRecord(value) && typeof value.kind === 'string' && positiveId(value.targetId) &&
+    typeof value.observedAt === 'string' && typeof value.fingerprint === 'string' &&
+    typeof value.status === 'string' && typeof value.fresh === 'boolean' &&
+    (value.summary === undefined || typeof value.summary === 'string')
 }
 
 async function api(
   resource: 'hosts' | 'domains' | 'rehearsal-draft', method: 'GET' | 'POST' | 'PUT' | 'DELETE',
-  id?: number, body?: HostValues | DomainValues | RehearsalSelection | { revision: number } | (Omit<RehearsalRecoveryReference, 'profile'> & { revision: number }), signal?: AbortSignal, operation?: 'check' | 'preflight' | 'provider-check' | 'recovery-reference',
+  id?: number,
+  body?: (HostValues & { expectedRevision?: number }) | (DomainValues & { expectedRevision?: number }) | RehearsalSelection | { revision: number } | (Omit<RehearsalRecoveryReference, 'profile'> & { revision: number }),
+  signal?: AbortSignal,
+  operation?: 'check' | 'preflight' | 'provider-check' | 'recovery-reference',
+  query?: string,
 ): Promise<Response> {
   const timeout = AbortSignal.timeout(operation === 'preflight' || operation === 'recovery-reference' ? 16000 : 8000)
-  const response = await fetch('/api/v1/' + resource + (id === undefined ? '' : '/' + id) + (operation ? '/' + operation : ''), {
+  const response = await fetch('/api/v1/' + resource + (id === undefined ? '' : '/' + id) + (operation ? '/' + operation : '') + (query ?? ''), {
     method, credentials: 'same-origin', cache: 'no-store',
     headers: body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   })
   if (!response.ok) {
-    const failure: unknown = await response.json().catch(() => null)
-    const message = record(failure) && typeof failure.error === 'string' && failure.error.length <= 240
-      ? failure.error : 'The controller rejected the request.'
-    throw new InventoryError(message, response.status)
+    const failure = await parseProblem(response, 'The controller rejected the request.')
+    throw new InventoryError(failure.message, response.status)
   }
   return response
 }
@@ -83,23 +112,53 @@ export async function readInventory(signal: AbortSignal): Promise<Inventory> {
   ])
   const hosts: unknown = await hostsReply.json()
   const domains: unknown = await domainsReply.json()
-  if (!record(hosts) || !Array.isArray(hosts.hosts) || !hosts.hosts.every(isHost) ||
+  if (!isRecord(hosts) || !Array.isArray(hosts.hosts) || !hosts.hosts.every(isHost) ||
       !Array.isArray(hosts.credentialRefs) ||
       !hosts.credentialRefs.every((value: unknown): value is string => typeof value === 'string') ||
-      !record(domains) || !Array.isArray(domains.domains) || !domains.domains.every(isDomain)) {
+      !isRecord(domains) || !Array.isArray(domains.domains) || !domains.domains.every(isDomain)) {
     throw new Error('Invalid host or domain inventory response')
   }
-  return { hosts: hosts.hosts, domains: domains.domains, credentialRefs: hosts.credentialRefs }
+  const hostObservations = Array.isArray(hosts.observations) ? hosts.observations.filter(isPersistedObservation) : undefined
+  const domainObservations = Array.isArray(domains.observations) ? domains.observations.filter(isPersistedObservation) : undefined
+  return {
+    hosts: hosts.hosts,
+    domains: domains.domains,
+    credentialRefs: hosts.credentialRefs,
+    hostObservations,
+    domainObservations,
+  }
 }
 
-export async function storeHost(values: HostValues, id?: number) {
+export async function storeHost(values: HostValues & { expectedRevision?: number }, id?: number) {
   await api('hosts', id === undefined ? 'POST' : 'PUT', id, values)
 }
-export async function storeDomain(values: DomainValues, id?: number) {
+export async function storeDomain(values: DomainValues & { expectedRevision?: number }, id?: number) {
   await api('domains', id === undefined ? 'POST' : 'PUT', id, values)
 }
-export async function removeInventory(kind: 'hosts' | 'domains', id: number) {
-  await api(kind, 'DELETE', id)
+export async function removeInventory(kind: 'hosts' | 'domains', id: number, revision?: number) {
+  const query = revision && revision > 0 ? `?revision=${revision}` : ''
+  await api(kind, 'DELETE', id, undefined, undefined, undefined, query)
+}
+
+export async function exportInventoryJson(signal?: AbortSignal): Promise<{ filename: string; text: string }> {
+  const timeout = AbortSignal.timeout(8000)
+  const response = await fetch('/api/v1/export-inventory', {
+    method: 'GET',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { Accept: 'application/json' },
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  })
+  if (!response.ok) {
+    const failure = await parseProblem(response, 'Could not export hosts and DNS inventory.')
+    throw new InventoryError(failure.message, response.status)
+  }
+  const disposition = response.headers.get('Content-Disposition') ?? ''
+  const match = /filename="?([A-Za-z0-9._-]+)"?/i.exec(disposition)
+  return {
+    filename: match?.[1] ?? 'pabu-inventory.json',
+    text: await response.text(),
+  }
 }
 
 export function literalAddress(value: string) {

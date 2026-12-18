@@ -2,6 +2,9 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"io"
@@ -13,6 +16,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/dnsobserve"
 	"github.com/hhftechnology/pangolin-backup-update/internal/dnsprovider"
@@ -25,10 +30,14 @@ const maxInventoryBody = 16 << 10
 
 type InventoryOptions struct {
 	NotificationStatus func(context.Context) (state.WebhookStatus, error)
+	NotificationTest   func(context.Context) state.WebhookStatus
 	StageArchive       StageArchiveOptions
 	BackupSchedule     *BackupSchedule
 	AutomaticUpdate    *AutomaticUpdate
 	UpdateSnapshotPath string
+	ReadOnly           bool
+	Draining           *atomic.Bool
+	TrustedProxies     []netip.Prefix
 	// EnrollmentsJSON maps key names to operator-provisioned SSH peer identities.
 	// This environment-provided mapping cannot be extended through the UI.
 	EnrollmentsJSON        string
@@ -48,6 +57,13 @@ type inventoryStore interface {
 	DeleteDomain(context.Context, int64) error
 	Rehearsal(context.Context) (*state.RehearsalDraft, error)
 	SaveRehearsal(context.Context, int64, state.RehearsalSelection) (state.RehearsalDraft, error)
+}
+
+type inventoryExtendedStore interface {
+	DeleteHostAtRevision(context.Context, int64, int64) error
+	DeleteDomainAtRevision(context.Context, int64, int64) error
+	SaveObservation(context.Context, string, int64, string, string, string, time.Time) error
+	AllObservations(context.Context, string, time.Time, time.Duration) ([]state.Observation, error)
 }
 
 type inventoryEndpoints struct {
@@ -142,20 +158,28 @@ func (e *inventoryEndpoints) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/staged-archive", e.archive.status)
 	mux.HandleFunc("GET /api/v1/staged-archive/preflight", e.archive.reviewArchive)
 	mux.HandleFunc("POST /api/v1/staged-archive", e.archive.create)
+	mux.HandleFunc("POST /api/v1/staged-archive/allocate", e.archive.allocateManualStage)
+	mux.HandleFunc("POST /api/v1/staged-archives/{id}/acknowledge", e.archive.acknowledgeAttempt)
 	mux.HandleFunc("PUT /api/v1/staged-archives/{id}/protection", e.archive.protect)
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/check-copy", e.archive.checkCopy)
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/export", e.archive.exportEncrypted)
 	mux.HandleFunc("POST /api/v1/retention-plan", e.archive.retentionPlan)
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/quarantine", e.archive.quarantineArchive)
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/quarantine-review", e.archive.reviewQuarantine)
+	mux.HandleFunc("POST /api/v1/staged-archives/{id}/quarantine-delete", e.archive.deleteQuarantine)
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/return-from-quarantine", e.archive.returnArchive)
+	mux.HandleFunc("POST /api/v1/staged-archives/{id}/retire-missing", e.archive.retireMissingArchive)
+	mux.HandleFunc("GET /api/v1/staged-archives/{id}/rescue-stage", e.archive.rescueJobStatus)
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/rescue-stage", e.archive.rescueStageRequest)
+	mux.HandleFunc("DELETE /api/v1/staged-archives/{id}/rescue-stage", e.archive.abandonRescueJob)
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/recovery-challenge", e.archive.issueRecoveryChallenge)
+	mux.HandleFunc("DELETE /api/v1/staged-archives/{id}/recovery-challenge", e.archive.cancelRecoveryChallenge)
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/recovery-receipt", e.archive.acceptRecoveryReceipt)
 	mux.HandleFunc("GET /api/v1/rehearsal-draft", e.readRehearsal)
 	mux.HandleFunc("PUT /api/v1/rehearsal-draft", e.saveRehearsal)
 	mux.HandleFunc("POST /api/v1/rehearsal-draft/preflight", e.checkRehearsalHosts)
 	mux.HandleFunc("POST /api/v1/rehearsal-draft/recovery-reference", e.bindRehearsalRecovery)
+	mux.HandleFunc("GET /api/v1/export-inventory", e.exportInventory)
 	mux.HandleFunc("GET /api/v1/hosts", e.hosts)
 	mux.HandleFunc("POST /api/v1/hosts", e.putHost)
 	mux.HandleFunc("PUT /api/v1/hosts/{id}", e.putHost)
@@ -183,10 +207,17 @@ func (e *inventoryEndpoints) hosts(w http.ResponseWriter, r *http.Request) {
 		refs = append(refs, ref)
 	}
 	slices.Sort(refs)
+	var obs []state.Observation
+	if ext, ok := e.db.(inventoryExtendedStore); ok {
+		if saved, err := ext.AllObservations(r.Context(), "preflight", time.Now(), 15*time.Minute); err == nil {
+			obs = saved
+		}
+	}
 	respondJSON(w, http.StatusOK, struct {
-		Hosts []state.Host `json:"hosts"`
-		Refs  []string     `json:"credentialRefs"`
-	}{hosts, refs})
+		Hosts        []state.Host        `json:"hosts"`
+		Refs         []string            `json:"credentialRefs"`
+		Observations []state.Observation `json:"observations,omitempty"`
+	}{hosts, refs, obs})
 }
 
 func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {
@@ -198,12 +229,88 @@ func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {
 	if domains == nil {
 		domains = []state.Domain{}
 	}
+	hosts, hostErr := e.db.Hosts(r.Context())
+	hostIPs := make(map[int64]string, len(hosts))
+	if hostErr == nil {
+		for _, h := range hosts {
+			hostIPs[h.ID] = h.IP
+		}
+	}
+	type domainResponse struct {
+		state.Domain
+		HostIPMismatch bool `json:"hostIpMismatch,omitempty"`
+	}
+	var out any = domains
+	anyMismatch := false
+	for _, d := range domains {
+		if ip := hostIPs[d.HostID]; ip != "" && ip != d.ExpectedIP {
+			anyMismatch = true
+			break
+		}
+	}
+	var obs []state.Observation
+	if ext, ok := e.db.(inventoryExtendedStore); ok {
+		if saved, err := ext.AllObservations(r.Context(), "dns", time.Now(), 15*time.Minute); err == nil {
+			obs = saved
+		}
+	}
+	if anyMismatch {
+		annotated := make([]domainResponse, len(domains))
+		for i, d := range domains {
+			annotated[i] = domainResponse{
+				Domain:         d,
+				HostIPMismatch: hostIPs[d.HostID] != "" && hostIPs[d.HostID] != d.ExpectedIP,
+			}
+		}
+		out = annotated
+	}
+	if len(obs) > 0 {
+		respondJSON(w, http.StatusOK, struct {
+			Domains      any                 `json:"domains"`
+			Observations []state.Observation `json:"observations,omitempty"`
+		}{out, obs})
+		return
+	}
 	respondJSON(w, http.StatusOK, struct {
-		Domains []state.Domain `json:"domains"`
-	}{domains})
+		Domains any `json:"domains"`
+	}{out})
+}
+
+func (e *inventoryEndpoints) exportInventory(w http.ResponseWriter, r *http.Request) {
+	hosts, err := e.db.Hosts(r.Context())
+	if err != nil {
+		inventoryProblem(w, err)
+		return
+	}
+	domains, err := e.db.Domains(r.Context())
+	if err != nil {
+		inventoryProblem(w, err)
+		return
+	}
+	payload := struct {
+		ExportedAt string         `json:"exportedAt"`
+		Hosts      []state.Host   `json:"hosts"`
+		Domains    []state.Domain `json:"domains"`
+	}{
+		ExportedAt: time.Now().UTC().Format(time.RFC3339),
+		Hosts:      hosts,
+		Domains:    domains,
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		problem(w, http.StatusInternalServerError, "Could not encode inventory snapshot")
+		return
+	}
+	sum := sha256.Sum256(data)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="pabu-inventory-export.json"`)
+	w.Header().Set("X-PABU-Content-SHA256", hex.EncodeToString(sum[:]))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 type hostPayload struct {
+	ExpectedRevision   int64  `json:"expectedRevision,omitempty"`
 	Name               string `json:"name"`
 	Role               string `json:"role"`
 	IP                 string `json:"ip"`
@@ -225,6 +332,10 @@ func (e *inventoryEndpoints) putHost(w http.ResponseWriter, r *http.Request) {
 	if !decodeInventory(w, r, &p) {
 		return
 	}
+	if p.ExpectedRevision < 0 || (id == 0 && p.ExpectedRevision != 0) {
+		problem(w, http.StatusBadRequest, "Invalid host revision")
+		return
+	}
 	ip, err := netip.ParseAddr(p.IP)
 	p.Name = strings.TrimSpace(p.Name)
 	if err != nil || !allowedSSHAddress(ip) || !hostLabel.MatchString(p.Name) || p.SSHPort == 0 ||
@@ -233,7 +344,7 @@ func (e *inventoryEndpoints) putHost(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "Use a host name, source/destination role, literal IP, SSH port, dedicated username and SHA256 host key fingerprint")
 		return
 	}
-	h := state.Host{ID: id, Name: p.Name, Role: p.Role, IP: ip.String(), SSHPort: p.SSHPort, SSHUser: p.SSHUser,
+	h := state.Host{ID: id, Revision: p.ExpectedRevision, Name: p.Name, Role: p.Role, IP: ip.String(), SSHPort: p.SSHPort, SSHUser: p.SSHUser,
 		HostKeyFingerprint: p.HostKeyFingerprint, CredentialRef: p.CredentialRef}
 	trusted, found := e.enrollments[p.CredentialRef]
 	if p.CredentialRef != "" && (!found || !trusted.matches(h, ip)) {
@@ -253,12 +364,13 @@ func (e *inventoryEndpoints) putHost(w http.ResponseWriter, r *http.Request) {
 }
 
 type domainPayload struct {
-	Name       string `json:"name"`
-	Provider   string `json:"provider"`
-	ZoneID     string `json:"zoneId"`
-	HostID     int64  `json:"hostId"`
-	RecordType string `json:"recordType"`
-	ExpectedIP string `json:"expectedIp"`
+	ExpectedRevision int64  `json:"expectedRevision,omitempty"`
+	Name             string `json:"name"`
+	Provider         string `json:"provider"`
+	ZoneID           string `json:"zoneId"`
+	HostID           int64  `json:"hostId"`
+	RecordType       string `json:"recordType"`
+	ExpectedIP       string `json:"expectedIp"`
 }
 
 func (e *inventoryEndpoints) putDomain(w http.ResponseWriter, r *http.Request) {
@@ -271,6 +383,10 @@ func (e *inventoryEndpoints) putDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	var p domainPayload
 	if !decodeInventory(w, r, &p) {
+		return
+	}
+	if p.ExpectedRevision < 0 || (id == 0 && p.ExpectedRevision != 0) {
+		problem(w, http.StatusBadRequest, "Invalid domain revision")
 		return
 	}
 	name, valid := canonicalDomain(p.Name)
@@ -300,7 +416,7 @@ func (e *inventoryEndpoints) putDomain(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "Select Cloudflare, Porkbun or Manual DNS")
 		return
 	}
-	d, err := e.db.PutDomain(r.Context(), state.Domain{ID: id, Name: name, Provider: p.Provider, ZoneID: p.ZoneID, HostID: p.HostID,
+	d, err := e.db.PutDomain(r.Context(), state.Domain{ID: id, Revision: p.ExpectedRevision, Name: name, Provider: p.Provider, ZoneID: p.ZoneID, HostID: p.HostID,
 		RecordType: p.RecordType, ExpectedIP: ip.String()})
 	if err != nil {
 		inventoryProblem(w, err)
@@ -310,11 +426,47 @@ func (e *inventoryEndpoints) putDomain(w http.ResponseWriter, r *http.Request) {
 }
 
 func (e *inventoryEndpoints) deleteHost(w http.ResponseWriter, r *http.Request) {
+	if ext, ok := e.db.(inventoryExtendedStore); ok {
+		e.deleteAtRevision(w, r, e.db.DeleteHost, ext.DeleteHostAtRevision)
+		return
+	}
 	e.delete(w, r, e.db.DeleteHost)
 }
 
 func (e *inventoryEndpoints) deleteDomain(w http.ResponseWriter, r *http.Request) {
+	if ext, ok := e.db.(inventoryExtendedStore); ok {
+		e.deleteAtRevision(w, r, e.db.DeleteDomain, ext.DeleteDomainAtRevision)
+		return
+	}
 	e.delete(w, r, e.db.DeleteDomain)
+}
+
+func (e *inventoryEndpoints) deleteAtRevision(w http.ResponseWriter, r *http.Request, remove func(context.Context, int64) error, removeRev func(context.Context, int64, int64) error) {
+	if !e.requireOrigin(w, r) || !noRequestBody(w, r) {
+		return
+	}
+	id, ok := requestID(w, r)
+	if !ok {
+		return
+	}
+	if revRaw := strings.TrimSpace(r.URL.Query().Get("revision")); revRaw != "" {
+		rev, err := strconv.ParseInt(revRaw, 10, 64)
+		if err != nil || !validID(rev) {
+			problem(w, http.StatusBadRequest, "Invalid expected revision")
+			return
+		}
+		if err := removeRev(r.Context(), id, rev); err != nil {
+			inventoryProblem(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err := remove(r.Context(), id); err != nil {
+		inventoryProblem(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (e *inventoryEndpoints) delete(w http.ResponseWriter, r *http.Request, remove func(context.Context, int64) error) {
@@ -396,6 +548,10 @@ func inventoryProblem(w http.ResponseWriter, err error) {
 		problem(w, http.StatusConflict, "The assigned host no longer exists")
 	case errors.Is(err, state.ErrInventoryConflict):
 		problem(w, http.StatusConflict, state.ErrInventoryConflict.Error())
+	case errors.Is(err, state.ErrInventoryRevision):
+		problem(w, http.StatusConflict, "The record was modified by another session; reload before saving or deleting.")
+	case errors.Is(err, state.ErrInventoryInvalid):
+		problem(w, http.StatusBadRequest, "Inventory value violates schema constraints")
 	case errors.Is(err, state.ErrInventoryLimit):
 		problem(w, http.StatusConflict, state.ErrInventoryLimit.Error())
 	default:

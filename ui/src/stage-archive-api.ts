@@ -1,100 +1,180 @@
+import { ApiError, isRecord, isValidDateStamp, isValidSha256, isValidStageId, parseProblem, requestJson } from './api'
+
 export type ArchiveAttempt = {
   status: 'reserved' | 'sealed' | 'unconfirmed'
+  substatus?: string
   startedAt: string
   finishedAt?: string
+  reviewedAt?: string
   ciphertextSHA256?: string
 }
 
-export type RetentionHold = 'protected' | 'unconfirmed' | 'unscoped' | 'recent' | 'needs-recovery-proof'
+export type RetentionHold =
+  | 'protected'
+  | 'unconfirmed'
+  | 'unscoped'
+  | 'retired'
+  | 'retired-scope'
+  | 'recent'
+  | 'needs-recovery-proof'
 
 export const crowdSecRecoveryProfile = 'pabu-isolated-https-gerbil-newt-crowdsec-v1'
 export const transportRecoveryProfile = 'pabu-isolated-https-gerbil-newt-no-crowdsec-v1'
 export type RecoveryProfile = typeof crowdSecRecoveryProfile | typeof transportRecoveryProfile
 
-export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string; protected?: boolean; retention?: RetentionHold; recoveryVerifiedAt?: string; recoveryVerifiedStageJob?: string; recoveryVerifiedStageReview?: string; recoveryEvidenceAvailable?: boolean; recoveryProfile?: RecoveryProfile; quarantined?: boolean; encryptedExportAvailable?: boolean; offlineRescueAvailable?: boolean; rescueStageAvailable?: boolean }
-
-export type StageArchive = ({ enabled: false; attempt: null; history: ArchiveHistoryEntry[] } |
-  { enabled: true; history: ArchiveHistoryEntry[]; source: 'staged' | 'pangolin-sqlite' | 'pangolin-bundle'; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }) & { retentionKeep?: number; retentionReviewAvailable?: boolean; retentionQuarantineAvailable?: boolean }
-
-function object(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+export type ArchiveHistoryEntry = ArchiveAttempt & {
+  stageId: string
+  protected?: boolean
+  retention?: RetentionHold
+  recoveryVerifiedAt?: string
+  recoveryVerifiedStageJob?: string
+  recoveryVerifiedStageReview?: string
+  recoveryEvidenceAvailable?: boolean
+  recoveryProfile?: RecoveryProfile
+  quarantined?: boolean
+  quarantineFault?: boolean
+  encryptedExportAvailable?: boolean
+  offlineRescueAvailable?: boolean
+  rescueStageAvailable?: boolean
 }
 
-const stagePattern = /^[a-z0-9][a-z0-9_-]{0,62}$/
+export type StageArchive = ({ enabled: false; attempt: null; history: ArchiveHistoryEntry[] } | {
+  enabled: true
+  history: ArchiveHistoryEntry[]
+  source: 'staged' | 'pangolin-sqlite' | 'pangolin-bundle'
+  stageId: string
+  activeManualStageId?: string
+  archiveName: string
+  attempt: ArchiveAttempt | null
+}) & {
+  retentionKeep?: number
+  retentionReviewAvailable?: boolean
+  retentionQuarantineAvailable?: boolean
+  quarantineDeleteAvailable?: boolean
+  canAllocateNext?: boolean
+  maxArchiveBytes?: number
+}
 
-function validDate(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 35 && Number.isFinite(Date.parse(value))
+function isRetentionHold(value: unknown): value is RetentionHold {
+  return value === 'protected' || value === 'unconfirmed' || value === 'unscoped' ||
+    value === 'retired' || value === 'retired-scope' || value === 'recent' || value === 'needs-recovery-proof'
 }
 
 function isHistoryEntry(value: unknown): value is ArchiveHistoryEntry {
-  return object(value) && typeof value.stageId === 'string' && stagePattern.test(value.stageId) &&
+  return isRecord(value) && isValidStageId(value.stageId) &&
     (value.protected === undefined || typeof value.protected === 'boolean') &&
-    (value.retention === undefined || value.retention === 'protected' || value.retention === 'unconfirmed' ||
-      value.retention === 'unscoped' || value.retention === 'recent' || value.retention === 'needs-recovery-proof') &&
+    (value.retention === undefined || isRetentionHold(value.retention)) &&
     (value.quarantined === undefined || (value.quarantined === true && value.status === 'sealed' &&
       typeof value.ciphertextSHA256 === 'string')) &&
+    (value.quarantineFault === undefined || typeof value.quarantineFault === 'boolean') &&
     (value.encryptedExportAvailable === undefined || (value.encryptedExportAvailable === true && value.status === 'sealed' &&
       typeof value.ciphertextSHA256 === 'string' && value.quarantined !== true)) &&
     (value.offlineRescueAvailable === undefined || (value.offlineRescueAvailable === true && value.status === 'sealed' &&
       typeof value.ciphertextSHA256 === 'string' && value.quarantined !== true)) &&
     (value.rescueStageAvailable === undefined || (value.rescueStageAvailable === true && value.offlineRescueAvailable === true)) &&
-    (value.recoveryProfile === undefined || ((value.recoveryProfile === crowdSecRecoveryProfile ||
-      value.recoveryProfile === transportRecoveryProfile) && value.recoveryEvidenceAvailable === true)) &&
+    (value.recoveryProfile === undefined || value.recoveryProfile === crowdSecRecoveryProfile ||
+      value.recoveryProfile === transportRecoveryProfile) &&
     (value.recoveryEvidenceAvailable === undefined || (value.recoveryEvidenceAvailable === true &&
       value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string')) &&
     ((value.recoveryVerifiedStageJob === undefined && value.recoveryVerifiedStageReview === undefined) ||
-      (typeof value.recoveryVerifiedStageJob === 'string' && stagePattern.test(value.recoveryVerifiedStageJob) &&
-       typeof value.recoveryVerifiedStageReview === 'string' && /^[0-9a-f]{64}$/.test(value.recoveryVerifiedStageReview) && validDate(value.recoveryVerifiedAt))) &&
-    (value.recoveryVerifiedAt === undefined || (validDate(value.recoveryVerifiedAt) &&
+      (isValidStageId(value.recoveryVerifiedStageJob) &&
+       isValidSha256(value.recoveryVerifiedStageReview) && isValidDateStamp(value.recoveryVerifiedAt))) &&
+    (value.recoveryVerifiedAt === undefined || (isValidDateStamp(value.recoveryVerifiedAt) &&
       value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string')) &&
-    (value.protected !== true || (value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string')) && attempt(value)
+    (value.protected !== true || (value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string')) &&
+    attempt(value)
 }
 
 function attempt(value: unknown): value is ArchiveAttempt {
-  return object(value) && (value.status === 'reserved' || value.status === 'sealed' || value.status === 'unconfirmed') &&
-    validDate(value.startedAt) && (value.status === 'reserved' ? value.finishedAt === undefined : validDate(value.finishedAt)) &&
-    (value.ciphertextSHA256 === undefined || (value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string' && /^[0-9a-f]{64}$/.test(value.ciphertextSHA256)))
+  return isRecord(value) && (value.status === 'reserved' || value.status === 'sealed' || value.status === 'unconfirmed') &&
+    isValidDateStamp(value.startedAt) &&
+    (value.substatus === undefined || typeof value.substatus === 'string') &&
+    (value.reviewedAt === undefined || isValidDateStamp(value.reviewedAt)) &&
+    (value.status === 'reserved' ? value.finishedAt === undefined : isValidDateStamp(value.finishedAt)) &&
+    (value.ciphertextSHA256 === undefined || (value.status === 'sealed' && isValidSha256(value.ciphertextSHA256)))
 }
 
 export async function fetchStageArchive(method: 'GET' | 'POST', abort?: AbortSignal): Promise<StageArchive> {
-  const timeout = AbortSignal.timeout(method === 'POST' ? 16000 : 8000)
-  const response = await fetch('/api/v1/staged-archive', {
-    method, credentials: 'same-origin', cache: 'no-store',
-    headers: { Accept: 'application/json' }, signal: abort ? AbortSignal.any([abort, timeout]) : timeout,
+  const json = await requestJson('/api/v1/staged-archive', {
+    method,
+    signal: abort,
+    timeoutMs: method === 'POST' ? 35_000 : 8000,
+    fallbackError: 'The controller did not confirm the request.',
   })
-  return readStageArchiveResponse(response)
+  return parseStageArchiveResponse(json)
+}
+
+export async function allocateManualStage(): Promise<StageArchive> {
+  const json = await requestJson('/api/v1/staged-archive/allocate', {
+    method: 'POST',
+    fallbackError: 'Could not prepare a new manual backup slot.',
+  })
+  return parseStageArchiveResponse(json)
+}
+
+export async function acknowledgeStageAttempt(id: string): Promise<StageArchive> {
+  const json = await requestJson(`/api/v1/staged-archives/${encodeURIComponent(id)}/acknowledge`, {
+    method: 'POST',
+    fallbackError: 'Could not mark the unconfirmed attempt reviewed.',
+  })
+  return parseStageArchiveResponse(json)
 }
 
 export async function setArchiveProtection(entry: ArchiveHistoryEntry, protect: boolean): Promise<StageArchive> {
-  const response = await fetch(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/protection`, {
-    method: 'PUT', credentials: 'same-origin', cache: 'no-store',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ciphertextSHA256: entry.ciphertextSHA256, protect }),
-    signal: AbortSignal.timeout(8000),
+  const json = await requestJson(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/protection`, {
+    method: 'PUT',
+    body: { ciphertextSHA256: entry.ciphertextSHA256, protect },
+    fallbackError: 'Could not update archive protection.',
   })
-  return readStageArchiveResponse(response)
+  return parseStageArchiveResponse(json)
 }
 
-async function readStageArchiveResponse(response: Response): Promise<StageArchive> {
-  const json: unknown = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(object(json) && typeof json.error === 'string' && json.error.length <= 240 ? json.error : 'The controller did not confirm the request.')
-  if (!object(json)) throw new Error('The controller returned an invalid archive status.')
+export function parseStageArchiveResponse(json: unknown): StageArchive {
+  if (!isRecord(json)) throw new Error('The controller returned an invalid archive status.')
   const history = json.history ?? []
-  if (!Array.isArray(history) || history.length > 30 || !history.every(isHistoryEntry)) throw new Error('The controller returned invalid backup history.')
+  if (!Array.isArray(history) || history.length > 500 || !history.every(isHistoryEntry)) {
+    throw new Error('The controller returned invalid backup history.')
+  }
   const retentionKeep = json.retentionKeep
   const retentionReviewAvailable = json.retentionReviewAvailable
   const retentionQuarantineAvailable = json.retentionQuarantineAvailable
+  const quarantineDeleteAvailable = json.quarantineDeleteAvailable
+  const canAllocateNext = json.canAllocateNext
+  const maxArchiveBytes = json.maxArchiveBytes
   if (retentionQuarantineAvailable !== undefined && typeof retentionQuarantineAvailable !== 'boolean') throw new Error('Invalid retention quarantine status.')
+  if (quarantineDeleteAvailable !== undefined && typeof quarantineDeleteAvailable !== 'boolean') throw new Error('Invalid quarantine deletion status.')
   if (retentionReviewAvailable !== undefined && typeof retentionReviewAvailable !== 'boolean') throw new Error('Invalid retention review status.')
-  if (retentionKeep !== undefined && (typeof retentionKeep !== 'number' || !Number.isInteger(retentionKeep) || retentionKeep < 1 || retentionKeep > 30)) {
+  if (canAllocateNext !== undefined && typeof canAllocateNext !== 'boolean') throw new Error('Invalid allocation flag.')
+  if (maxArchiveBytes !== undefined && (typeof maxArchiveBytes !== 'number' || !Number.isSafeInteger(maxArchiveBytes) || maxArchiveBytes < 1)) {
+    throw new Error('Invalid archive ceiling.')
+  }
+  if (retentionKeep !== undefined && (typeof retentionKeep !== 'number' || !Number.isInteger(retentionKeep) || retentionKeep < 1 || retentionKeep > 90)) {
     throw new Error('The controller returned an invalid retention preview.')
   }
-  if (json.enabled === false && json.attempt === null) return { enabled: false, attempt: null, history, retentionKeep }
-  if (json.enabled === true && typeof json.stageId === 'string' &&
-    stagePattern.test(json.stageId) && json.archiveName === json.stageId + '.age' &&
+  if (json.enabled === false && json.attempt === null) {
+    return { enabled: false, attempt: null, history, retentionKeep, maxArchiveBytes }
+  }
+  if (json.enabled === true && isValidStageId(json.stageId) &&
+    json.archiveName === json.stageId + '.age' &&
     (json.attempt === null || attempt(json.attempt))) {
-    if (json.source !== undefined && json.source !== 'staged' && json.source !== 'pangolin-sqlite' && json.source !== 'pangolin-bundle') throw new Error('The controller returned an invalid backup source.')
-    return { enabled: true, source: json.source ?? 'staged', history, retentionKeep, retentionReviewAvailable, retentionQuarantineAvailable, stageId: json.stageId, archiveName: json.archiveName, attempt: json.attempt }
+    if (json.source !== undefined && json.source !== 'staged' && json.source !== 'pangolin-sqlite' && json.source !== 'pangolin-bundle') {
+      throw new Error('The controller returned an invalid backup source.')
+    }
+    return {
+      enabled: true,
+      source: json.source ?? 'staged',
+      history,
+      retentionKeep,
+      retentionReviewAvailable,
+      retentionQuarantineAvailable,
+      quarantineDeleteAvailable,
+      canAllocateNext,
+      maxArchiveBytes,
+      stageId: json.stageId,
+      activeManualStageId: isValidStageId(json.activeManualStageId) ? json.activeManualStageId : json.stageId,
+      archiveName: json.archiveName,
+      attempt: json.attempt,
+    }
   }
   throw new Error('The controller returned an invalid archive status.')
 }
@@ -102,29 +182,48 @@ async function readStageArchiveResponse(response: Response): Promise<StageArchiv
 export type StoredCopyStatus = 'matches' | 'changed' | 'missing' | 'unavailable'
 
 export async function checkStoredCopy(entry: ArchiveHistoryEntry): Promise<StoredCopyStatus> {
-  const response = await fetch(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/check-copy`, {
-    method: 'POST', credentials: 'same-origin', cache: 'no-store',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ciphertextSHA256: entry.ciphertextSHA256 }),
-    signal: AbortSignal.timeout(10_000),
+  const json = await requestJson(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/check-copy`, {
+    method: 'POST',
+    body: { ciphertextSHA256: entry.ciphertextSHA256 },
+    timeoutMs: 12_000,
+    fallbackError: 'Could not check the stored copy.',
   })
-  const json: unknown = await response.json().catch(() => null)
-  if (response.ok && object(json) && validDate(json.checkedAt) &&
+  if (isRecord(json) && isValidDateStamp(json.checkedAt) &&
     (json.status === 'matches' || json.status === 'changed' || json.status === 'missing' || json.status === 'unavailable')) {
     return json.status
   }
-  throw new Error(object(json) && typeof json.error === 'string' && json.error.length <= 240 ? json.error : 'Could not check the stored copy.')
+  throw new Error('Could not check the stored copy.')
 }
 
 export async function relocateRetentionArchive(id: string, digest: string, plan?: string): Promise<StageArchive> {
   const action = plan ? 'quarantine' : 'return-from-quarantine'
-  const response = await fetch(`/api/v1/staged-archives/${encodeURIComponent(id)}/${action}`, {
-    method: 'POST', credentials: 'same-origin', cache: 'no-store',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ciphertextSHA256: digest, confirmArchive: id + '.age', ...(plan && {planSHA256: plan}) }),
-    signal: AbortSignal.timeout(15_000),
+  const json = await requestJson(`/api/v1/staged-archives/${encodeURIComponent(id)}/${action}`, {
+    method: 'POST',
+    body: { ciphertextSHA256: digest, confirmArchive: id + '.age', ...(plan ? { planSHA256: plan } : {}) },
+    timeoutMs: 18_000,
+    fallbackError: 'Could not confirm archive relocation.',
   })
-  return readStageArchiveResponse(response)
+  return parseStageArchiveResponse(json)
+}
+
+export async function retireMissingArchive(id: string, digest: string): Promise<StageArchive> {
+  const json = await requestJson(`/api/v1/staged-archives/${encodeURIComponent(id)}/retire-missing`, {
+    method: 'POST',
+    body: { ciphertextSHA256: digest, confirmArchive: id + '.age' },
+    timeoutMs: 12_000,
+    fallbackError: 'Could not retire missing archive entry.',
+  })
+  return parseStageArchiveResponse(json)
+}
+
+export async function deleteQuarantinedArchive(id: string, digest: string): Promise<StageArchive> {
+  const json = await requestJson(`/api/v1/staged-archives/${encodeURIComponent(id)}/quarantine-delete`, {
+    method: 'POST',
+    body: { ciphertextSHA256: digest, confirmArchive: id + '.age' },
+    timeoutMs: 18_000,
+    fallbackError: 'Could not delete quarantined archive.',
+  })
+  return parseStageArchiveResponse(json)
 }
 
 export const archivePreflightReasons = {
@@ -139,55 +238,136 @@ export const archivePreflightReasons = {
 
 type PreflightReason = keyof typeof archivePreflightReasons
 export type ArchivePreflight = {
-  state: 'reviewed' | 'blocked'; stageId: string; source: Extract<StageArchive, { enabled: true }>['source'];
-  preparedEntries?: number; preparedBytes: number; reason?: PreflightReason;
+  state: 'reviewed' | 'blocked'
+  stageId: string
+  source: Extract<StageArchive, { enabled: true }>['source']
+  preparedEntries?: number
+  preparedBytes: number
+  maxBytes?: number
+  warningBytes?: number
+  sizeWarning?: boolean
+  stackStageStale?: boolean
+  stackUpdatedAt?: string
+  reason?: PreflightReason
 }
 
 export async function fetchArchivePreflight(abort: AbortSignal): Promise<ArchivePreflight> {
-  const response = await fetch('/api/v1/staged-archive/preflight', {
-    signal: AbortSignal.any([abort, AbortSignal.timeout(8000)]),
-    credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' },
+  const value = await requestJson('/api/v1/staged-archive/preflight', {
+    signal: abort,
+    fallbackError: 'Invalid backup review',
   })
-  const value: unknown = response.ok ? await response.json() : null
-  if (!object(value) || (value.state !== 'reviewed' && value.state !== 'blocked') ||
-    typeof value.stageId !== 'string' || !stagePattern.test(value.stageId) ||
+  if (!isRecord(value) || (value.state !== 'reviewed' && value.state !== 'blocked') ||
+    !isValidStageId(value.stageId) ||
     (value.source !== 'staged' && value.source !== 'pangolin-sqlite' && value.source !== 'pangolin-bundle') ||
     typeof value.preparedBytes !== 'number' || !Number.isInteger(value.preparedBytes) ||
-    value.preparedBytes < 0 || value.preparedBytes > 64 * 1024 * 1024 ||
+    value.preparedBytes < 0 ||
     (value.preparedEntries !== undefined && (typeof value.preparedEntries !== 'number' ||
       !Number.isInteger(value.preparedEntries) || value.preparedEntries < 1 || value.preparedEntries > 1000)) ||
     (value.state === 'blocked' && (typeof value.reason !== 'string' || !Object.hasOwn(archivePreflightReasons, value.reason))) ||
-    (value.state === 'reviewed' && value.reason !== undefined)) throw new Error('Invalid backup review')
+    (value.state === 'reviewed' && value.reason !== undefined)) {
+    throw new Error('Invalid backup review')
+  }
   return {
-    state: value.state, stageId: value.stageId, source: value.source, preparedEntries: value.preparedEntries,
-    preparedBytes: value.preparedBytes, reason: value.reason as PreflightReason | undefined,
+    state: value.state,
+    stageId: value.stageId,
+    source: value.source,
+    preparedEntries: value.preparedEntries,
+    preparedBytes: value.preparedBytes,
+    maxBytes: typeof value.maxBytes === 'number' ? value.maxBytes : undefined,
+    warningBytes: typeof value.warningBytes === 'number' ? value.warningBytes : undefined,
+    sizeWarning: value.sizeWarning === true,
+    stackStageStale: value.stackStageStale === true,
+    stackUpdatedAt: typeof value.stackUpdatedAt === 'string' ? value.stackUpdatedAt : undefined,
+    reason: value.reason as PreflightReason | undefined,
   }
 }
 
-// The response is ciphertext only; the decryption identity is never needed here.
-export async function downloadEncryptedBackup(entry: ArchiveHistoryEntry, signal: AbortSignal): Promise<void> {
+export type DownloadProgress = { receivedBytes: number; totalBytes: number }
+
+// The response is ciphertext only; streams via ReadableStream with a per-chunk
+// idle timeout so slow WAN links are never aborted by a flat transfer timer (H-2).
+export async function downloadEncryptedBackup(
+  entry: ArchiveHistoryEntry,
+  signal: AbortSignal,
+  onProgress?: (progress: DownloadProgress) => void,
+): Promise<void> {
   if (!entry.encryptedExportAvailable || !entry.ciphertextSHA256 || !globalThis.crypto?.subtle) {
     throw new Error('Use the private HTTPS controller to download an available encrypted backup.')
   }
+  const headersTimeout = AbortSignal.any([signal, AbortSignal.timeout(20_000)])
   const response = await fetch(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/export`, {
-    method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error', mode: 'same-origin',
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    redirect: 'error',
+    mode: 'same-origin',
     headers: { 'Content-Type': 'application/json', Accept: 'application/octet-stream' },
     body: JSON.stringify({ ciphertextSHA256: entry.ciphertextSHA256 }),
-    signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
+    signal: headersTimeout,
   })
-  const maxBytes = 72 * 1024 * 1024
+  const maxBytes = 2056 * 1024 * 1024
   const length = Number(response.headers.get('Content-Length'))
   if (!response.ok || response.headers.get('Content-Type') !== 'application/octet-stream' ||
     !Number.isSafeInteger(length) || length < 1 || length > maxBytes) {
+    if (!response.ok) {
+      const problem = await parseProblem(response, 'The controller could not verify the encrypted copy. Refresh backup history and try again.')
+      if (response.body) await response.body.cancel().catch(() => undefined)
+      throw problem
+    }
     if (response.body) await response.body.cancel().catch(() => undefined)
     throw new Error('The controller could not verify the encrypted copy. Refresh backup history and try again.')
   }
-  const data = await response.arrayBuffer()
-  if (data.byteLength !== length || signal.aborted) throw new Error('The encrypted copy did not finish downloading.')
-  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)),
+
+  let data: Uint8Array
+  if (response.body) {
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let received = 0
+    onProgress?.({ receivedBytes: 0, totalBytes: length })
+    while (true) {
+      if (signal.aborted) {
+        await reader.cancel().catch(() => undefined)
+        throw new ApiError('Encrypted backup download cancelled.', 0)
+      }
+      let idleTimer: number | undefined
+      const chunkPromise = reader.read()
+      const idlePromise = new Promise<never>((_, reject) => {
+        idleTimer = window.setTimeout(() => reject(new Error('Download stalled without incoming data for 15 seconds.')), 15_000)
+      })
+      let step: ReadableStreamReadResult<Uint8Array>
+      try {
+        step = await Promise.race([chunkPromise, idlePromise])
+      } finally {
+        if (idleTimer !== undefined) window.clearTimeout(idleTimer)
+      }
+      if (step.done) break
+      received += step.value.byteLength
+      if (received > length) {
+        await reader.cancel().catch(() => undefined)
+        throw new Error('The controller sent more bytes than declared.')
+      }
+      chunks.push(step.value)
+      onProgress?.({ receivedBytes: received, totalBytes: length })
+    }
+    if (received !== length || signal.aborted) throw new Error('The encrypted copy did not finish downloading.')
+    data = new Uint8Array(received)
+    let offset = 0
+    for (const part of chunks) {
+      data.set(part, offset)
+      offset += part.byteLength
+    }
+  } else {
+    const buf = await response.arrayBuffer()
+    if (buf.byteLength !== length || signal.aborted) throw new Error('The encrypted copy did not finish downloading.')
+    data = new Uint8Array(buf)
+  }
+
+  const copyBuffer = new ArrayBuffer(data.byteLength)
+  new Uint8Array(copyBuffer).set(data)
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', copyBuffer)),
     byte => byte.toString(16).padStart(2, '0')).join('')
   if (digest !== entry.ciphertextSHA256 || signal.aborted) throw new Error('The encrypted copy did not match the recorded fingerprint.')
-  const url = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }))
+  const url = URL.createObjectURL(new Blob([copyBuffer], { type: 'application/octet-stream' }))
   const link = document.createElement('a')
   link.href = url
   link.download = `${entry.stageId}.age`

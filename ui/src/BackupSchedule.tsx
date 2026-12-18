@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
+import { isRecord, requestJson } from './api'
+import { formatDateTime, formatDateTimeInZone, formatElapsedSince } from './format'
 import { Input } from './yads/components/Input/Input'
 import { Badge } from './yads/components/Badge'
+import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
 import { Heading, Text } from './yads/components/Text'
@@ -9,18 +12,40 @@ import { focusRing } from './yads/lib/focus'
 type Attempt = { stageId: string; status: 'reserved' | 'unconfirmed' | 'sealed'; startedAt: string }
 type Pause = { revision: number; paused: boolean }
 type Replica = { status: 'verified' | 'unconfirmed'; checkedAt?: string }
-type Schedule = { enabled: false } | { enabled: true; time: string; timezone: string; nextUtc?: string; unrecordedSlotUtc?: string; days: string[]; latest?: Attempt; pause?: Pause; canPause: boolean; canEdit: boolean; autoQuarantine: boolean; secondaryVault: boolean; latestReplica?: Replica }
+type Schedule = { enabled: false } | {
+  enabled: true
+  time: string
+  timezone: string
+  nextUtc?: string
+  unrecordedSlotUtc?: string
+  days: string[]
+  latest?: Attempt
+  pause?: Pause
+  canPause: boolean
+  canEdit: boolean
+  autoQuarantine: boolean
+  secondaryVault: boolean
+  latestReplica?: Replica
+  lastSkipReason?: string
+  freshnessHours?: number
+  stale?: boolean
+}
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
-function record(input: unknown): Record<string, unknown> | undefined {
-  return input !== null && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : undefined
+const skipReasonText: Record<string, string> = {
+  paused: 'Scheduled run skipped because the schedule is paused.',
+  locked: 'Scheduled run skipped because another backup held the lock.',
+  disk_low: 'Scheduled run skipped because controller vault disk space is below the safety threshold.',
+  clock_future: 'Scheduled run skipped because a future-dated entry was clamped until the clock catches up.',
+  backoff: 'Retry deferred during bounded backoff.',
 }
 
 function parseSchedule(input: unknown): Schedule {
-  const value = record(input)
-  if (value?.enabled === false) return { enabled: false }
-  if (value?.enabled !== true) throw new Error('Invalid backup schedule')
+  if (!isRecord(input)) throw new Error('Invalid backup schedule')
+  const value = input
+  if (value.enabled === false) return { enabled: false }
+  if (value.enabled !== true) throw new Error('Invalid backup schedule')
   const time = value.atLocal ?? value.atUtc
   const timezone = value.timezone ?? (value.atLocal === undefined ? 'UTC' : undefined)
   if (typeof time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) ||
@@ -40,7 +65,7 @@ function parseSchedule(input: unknown): Schedule {
   }
   let pause: Pause | undefined
   if (value.pause !== undefined) {
-    const control = record(value.pause)
+    const control = isRecord(value.pause) ? value.pause : undefined
     if (typeof control?.revision !== 'number' || !Number.isSafeInteger(control.revision) || control.revision < 0 ||
       typeof control.paused !== 'boolean') throw new Error('Invalid pause state')
     pause = { revision: control.revision, paused: control.paused }
@@ -52,15 +77,15 @@ function parseSchedule(input: unknown): Schedule {
       (value.canPause === true && !pause) || (pause?.paused && (value.nextUtc !== undefined || value.unrecordedSlotUtc !== undefined))) throw new Error('Invalid schedule control')
   let latest: Attempt | undefined
   if (value.latest !== undefined) {
-    const attempt = record(value.latest)
-    if (typeof attempt?.stageId !== 'string' || !/^scheduled-pangolin-\d{8}$/.test(attempt.stageId) ||
+    const attempt = isRecord(value.latest) ? value.latest : undefined
+    if (typeof attempt?.stageId !== 'string' || !/^scheduled-pangolin-\d{8}(?:-r\d+)?$/.test(attempt.stageId) ||
       typeof attempt.startedAt !== 'string' || !Number.isFinite(Date.parse(attempt.startedAt)) ||
       (attempt.status !== 'reserved' && attempt.status !== 'unconfirmed' && attempt.status !== 'sealed')) throw new Error('Invalid scheduled attempt')
     latest = { stageId: attempt.stageId, status: attempt.status, startedAt: attempt.startedAt }
   }
   let latestReplica: Replica | undefined
   if (value.latestReplica !== undefined) {
-    const copy = record(value.latestReplica)
+    const copy = isRecord(value.latestReplica) ? value.latestReplica : undefined
     if (value.secondaryVault !== true || latest?.status !== 'sealed' ||
         (copy?.status !== 'verified' && copy?.status !== 'unconfirmed')) throw new Error('Invalid secondary vault result')
     const stamp = copy.checkedAt
@@ -68,8 +93,24 @@ function parseSchedule(input: unknown): Schedule {
     if (!checkedAt && (stamp !== undefined || copy.status === 'verified')) throw new Error('Invalid secondary vault time')
     latestReplica = { status: copy.status, checkedAt }
   }
-  return { enabled: true, time, timezone, nextUtc: value.nextUtc, unrecordedSlotUtc: value.unrecordedSlotUtc, days, latest, pause, canPause: value.canPause === true, canEdit: value.canEdit === true, autoQuarantine: value.autoQuarantine === true,
-    secondaryVault: value.secondaryVault === true, latestReplica }
+  return {
+    enabled: true,
+    time,
+    timezone,
+    nextUtc: value.nextUtc,
+    unrecordedSlotUtc: value.unrecordedSlotUtc,
+    days,
+    latest,
+    pause,
+    canPause: value.canPause === true,
+    canEdit: value.canEdit === true,
+    autoQuarantine: value.autoQuarantine === true,
+    secondaryVault: value.secondaryVault === true,
+    latestReplica,
+    lastSkipReason: typeof value.lastSkipReason === 'string' ? value.lastSkipReason : undefined,
+    freshnessHours: typeof value.freshnessHours === 'number' && Number.isFinite(value.freshnessHours) ? value.freshnessHours : undefined,
+    stale: typeof value.stale === 'boolean' ? value.stale : undefined,
+  }
 }
 
 function EditSchedule({ current, onSaved, onStale }: {
@@ -150,6 +191,7 @@ export function BackupSchedule() {
   const [request, setRequest] = useState(0)
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState('')
+  const [now, setNow] = useState(Date.now)
   function refresh() {
     setResult(undefined)
     setRequest(value => value + 1)
@@ -158,18 +200,17 @@ export function BackupSchedule() {
     setSaving(true)
     setFailure('')
     try {
-      const response = await fetch('/api/v1/backup-schedule/pause', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ revision: control.revision, paused: !control.paused }),
-        signal: AbortSignal.timeout(8_000),
+      await requestJson('/api/v1/backup-schedule/pause', {
+        method: 'PUT',
+        body: { revision: control.revision, paused: !control.paused },
+        fallbackError: 'Could not confirm the schedule change. The current setting is shown below.',
       })
-      if (response.status === 412) {
+    } catch (err) {
+      if (err instanceof Error && 'status' in err && err.status === 412) {
         setFailure('The schedule changed in another session. Review the current setting before trying again.')
-      } else if (!response.ok) {
+      } else {
         setFailure('Could not confirm the schedule change. The current setting is shown below.')
       }
-    } catch {
-      setFailure('Could not confirm the schedule change. The current setting is shown below.')
     } finally {
       setSaving(false)
       refresh()
@@ -187,6 +228,19 @@ export function BackupSchedule() {
     })
     return () => controller.abort()
   }, [request])
+
+  const running = Boolean(result && result !== 'unavailable' && result.enabled && result.latest?.status === 'reserved')
+  useEffect(() => {
+    if (!running) return
+    const tick = window.setInterval(() => {
+      setNow(Date.now())
+      if (document.visibilityState === 'visible') {
+        setRequest(value => value + 1)
+      }
+    }, 3000)
+    return () => window.clearInterval(tick)
+  }, [running])
+
   return <section aria-labelledby="backup-schedule-heading">
     <Card padding={4} className="max-w-240 gap-3 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -199,24 +253,46 @@ export function BackupSchedule() {
           result === 'unavailable' ? <Text>Could not read the backup schedule.</Text> :
           !result.enabled ? <><Badge>Off</Badge><Text>An administrator can enable scheduled capture on an enrolled controller.</Text></> : <>
             <Badge>{result.days.length ? `Weekly on ${result.days.join(', ')}` : 'Daily'} at {result.time} {result.timezone}</Badge>
-            {result.pause?.paused ? <><Badge>Paused</Badge><Text>Scheduled capture is paused. Manual backups are still available.</Text></> : result.nextUtc ? <Text>Next regular slot: <time dateTime={result.nextUtc}>{new Date(result.nextUtc).toUTCString()}</time>.</Text>
-              : <Text>Next regular slot is not available.</Text>}
+            {result.stale && (
+              <Banner type="warning" title="Scheduled backups are stale">
+                {result.freshnessHours !== undefined
+                  ? `No sealed backup completed within the ${result.freshnessHours}-hour freshness window.`
+                  : 'No recent sealed backup is within the configured freshness window.'}
+              </Banner>
+            )}
+            {result.pause?.paused ? <><Badge>Paused</Badge><Text>Scheduled capture is paused. Manual backups are still available.</Text></> : result.nextUtc ? (
+              <Text>
+                Next regular slot:{' '}
+                <time dateTime={result.nextUtc}>{formatDateTimeInZone(result.nextUtc, result.timezone)}</time>{' '}
+                ({new Date(result.nextUtc).toUTCString()}).
+              </Text>
+            ) : <Text>Next regular slot is not available.</Text>}
+            {result.lastSkipReason && (
+              <Text color="subtle">
+                {skipReasonText[result.lastSkipReason] ?? `Last skipped run: ${result.lastSkipReason}.`}
+              </Text>
+            )}
             {!result.latest ? <Text>No scheduled attempt recorded yet.</Text> : <>
               <Text>Latest scheduled attempt: {result.latest.stageId}.age</Text>
-              <Badge>{result.latest.status === 'sealed' ? 'Sealed, not restore-tested' : 'Not confirmed'}</Badge>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge>{result.latest.status === 'sealed' ? 'Sealed, not restore-tested' : 'Not confirmed'}</Badge>
+                {result.latest.status === 'reserved' && (
+                  <Text color="subtle">Running (started {formatElapsedSince(result.latest.startedAt, now)})</Text>
+                )}
+              </div>
             </>}
             {result.secondaryVault && <>
               <Badge>Secondary vault on</Badge>
               {result.latestReplica?.status === 'verified'
                 ? <Text>Secondary encrypted copy verified at <time dateTime={result.latestReplica.checkedAt}>
-                    {new Date(result.latestReplica.checkedAt ?? '').toLocaleString()}</time>. This is not a restore test.</Text>
+                    {formatDateTime(result.latestReplica.checkedAt ?? '')}</time>. This is not a restore test.</Text>
                 : result.latest?.status === 'sealed'
                   ? <Text>Secondary encrypted copy not confirmed. The primary backup is still sealed.</Text>
                   : <Text>The secondary copy is attempted only after a scheduled backup is sealed.</Text>}
             </>}
             {result.unrecordedSlotUtc && <Text>No attempt recorded for the last closed slot: <time dateTime={result.unrecordedSlotUtc}>
-              {new Date(result.unrecordedSlotUtc).toUTCString()}</time>.</Text>}
-            <Text color="subtle">Missed windows are not backfilled. Unconfirmed attempts are not retried.</Text>
+              {formatDateTimeInZone(result.unrecordedSlotUtc, result.timezone)}</time>.</Text>}
+            <Text color="subtle">Missed windows are not backfilled automatically. Interrupted attempts retry within bounded backoff.</Text>
             {result.autoQuarantine ? <>
               <Badge>Automatic quarantine on</Badge>
               <Text color="subtle">After a successful scheduled backup{result.secondaryVault ? ' with a verified secondary copy' : ''}, the controller can move one verified older copy into quarantine. No files are deleted.</Text>

@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
-import { Plus, RefreshCw } from 'lucide-react'
+import { Download, Plus, RefreshCw } from 'lucide-react'
+import { CopyButton } from './CopyButton'
+import { formatDateTime } from './format'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
@@ -9,8 +11,8 @@ import { Input } from './yads/components/Input/Input'
 import { Skeleton } from './yads/components/Skeleton'
 import { Heading, Text } from './yads/components/Text'
 import {
-  InventoryError, exactDomain, literalAddress, observationRecent, observeDNS, observeHost, observeProvider, readInventory, removeInventory, storeDomain, storeHost,
-  type DNSObservation, type Domain, type DomainValues, type Host, type HostPreflight, type HostRole, type HostValues, type Inventory, type Provider, type ProviderObservation, type RecordType,
+  InventoryError, exactDomain, exportInventoryJson, literalAddress, observationRecent, observeDNS, observeHost, observeProvider, readInventory, removeInventory, storeDomain, storeHost,
+  type DNSObservation, type Domain, type DomainValues, type Host, type HostPreflight, type HostRole, type HostValues, type Inventory, type PersistedObservation, type Provider, type ProviderObservation, type RecordType,
 } from './hosts-dns-api'
 
 const roleItems: { value: HostRole; label: string }[] = [
@@ -23,7 +25,7 @@ const roleLabel = (role: HostRole) => roleItems.find(item => item.value === role
 const providerLabel = (provider: Provider) => providerItems.find(item => item.value === provider)?.label ?? provider
 
 type Editor = { kind: 'host'; record?: Host } | { kind: 'domain'; record?: Domain } |
-  { kind: 'remove'; resource: 'hosts' | 'domains'; id: number; label: string }
+  { kind: 'remove'; resource: 'hosts' | 'domains'; id: number; revision?: number; label: string }
 
 function Choices<T extends string>({ label, options, value, onChange, disabled }: {
   label: string; options: { value: T; label: string }[]; value: T;
@@ -74,7 +76,7 @@ function Wizard({ heading, done, busy, saveLabel, note, onBack, onCancel, onSubm
 }
 
 function HostWizard({ initial, refs, busy, onSave, onCancel }: {
-  initial?: Host; refs: string[]; busy: boolean; onSave: (host: HostValues) => void; onCancel: () => void;
+  initial?: Host; refs: string[]; busy: boolean; onSave: (host: HostValues & { expectedRevision?: number }) => void; onCancel: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? '')
   const [role, setRole] = useState<HostRole>(initial?.role ?? 'either')
@@ -85,25 +87,56 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
   const [credentialRef, setCredentialRef] = useState(initial?.credentialRef ?? '')
   const [review, setReview] = useState<HostValues>()
   const [problem, setProblem] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const nameRef = useRef<HTMLInputElement>(null)
+  const ipRef = useRef<HTMLInputElement>(null)
+  const portRef = useRef<HTMLInputElement>(null)
+  const userRef = useRef<HTMLInputElement>(null)
+  const fingerprintRef = useRef<HTMLInputElement>(null)
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (review) { onSave(review); return }
+    if (review) {
+      onSave({ ...review, ...(initial?.revision ? { expectedRevision: initial.revision } : {}) })
+      return
+    }
     const host = {
       name: name.trim(), role, ip: ip.trim(), sshPort: Number(port),
       sshUser: user.trim(), hostKeyFingerprint: fingerprint.trim(), credentialRef,
     }
-    if (!host.name || host.name.length > 64) { setProblem('Enter a host label of 1 to 64 characters.'); return }
-    if (!literalAddress(host.ip)) { setProblem('Enter a literal IPv4 or IPv6 address, without brackets or a port.'); return }
+    const nextErrors: Record<string, string> = {}
+    if (!host.name || host.name.length > 64) {
+      nextErrors.name = 'Enter a host label of 1 to 64 characters.'
+    }
+    if (!literalAddress(host.ip)) {
+      nextErrors.ip = 'Enter a literal IPv4 or IPv6 address, without brackets or a port.'
+    }
     if (!/^\d{1,5}$/.test(port) || host.sshPort < 1 || host.sshPort > 65535) {
-      setProblem('SSH port must be an integer from 1 to 65535.'); return
+      nextErrors.port = 'SSH port must be an integer from 1 to 65535.'
     }
     if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(host.sshUser) || host.sshUser === 'root') {
-      setProblem('Enter a dedicated non-root SSH user using lowercase letters, digits, underscores or hyphens.'); return
+      nextErrors.user = 'Enter a dedicated non-root SSH user using lowercase letters, digits, underscores or hyphens.'
     }
     if (!/^SHA256:[A-Za-z0-9+/]{43}$/.test(host.hostKeyFingerprint)) {
-      setProblem('Enter the complete SHA256 fingerprint as shown by OpenSSH. Do not paste the private key.'); return
+      nextErrors.fingerprint = 'Enter the complete SHA256 fingerprint as shown by OpenSSH. Do not paste the private key.'
     }
-    if (credentialRef && !refs.includes(credentialRef)) { setProblem('Select a configured mounted credential reference or choose Not enrolled.'); return }
+    if (credentialRef && !refs.includes(credentialRef)) {
+      nextErrors.credentialRef = 'Select a configured mounted credential reference or choose Not enrolled.'
+    }
+    const orderedKeys = ['name', 'ip', 'port', 'user', 'fingerprint', 'credentialRef'] as const
+    const firstKey = orderedKeys.find(key => Boolean(nextErrors[key]))
+    if (firstKey) {
+      setFieldErrors(nextErrors)
+      setProblem(nextErrors[firstKey] ?? 'Review the highlighted fields before continuing.')
+      const focusTarget = firstKey === 'name' ? nameRef.current
+        : firstKey === 'ip' ? ipRef.current
+        : firstKey === 'port' ? portRef.current
+        : firstKey === 'user' ? userRef.current
+        : firstKey === 'fingerprint' ? fingerprintRef.current
+        : null
+      requestAnimationFrame(() => focusTarget?.focus())
+      return
+    }
+    setFieldErrors({})
     setProblem('')
     setReview(host)
   }
@@ -116,16 +149,17 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
       ['SSH username', review.sshUser], ['Verified host fingerprint', review.hostKeyFingerprint], ['Mounted credential', review.credentialRef || 'Not enrolled'],
     ]}/> : <>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Host label"><Input value={name} maxLength={64} disabled={busy} onChange={event => setName(event.target.value)} /></Field>
-        <Field label="IP address" description="Literal IPv4 or IPv6. Don’t include a port or brackets."><Input value={ip} maxLength={45} autoComplete="off" spellCheck={false} disabled={busy} onChange={event => setIP(event.target.value)} /></Field>
-        <Field label="SSH port"><Input value={port} inputMode="numeric" maxLength={5} disabled={busy} onChange={event => setPort(event.target.value)} /></Field>
-        <Field label="SSH username" description="Use a dedicated non-root account."><Input value={user} maxLength={32} autoComplete="off" spellCheck={false} disabled={busy} onChange={event => setUser(event.target.value)} /></Field>
+        <Field label="Host label" error={fieldErrors.name}><Input ref={nameRef} value={name} maxLength={64} disabled={busy} onChange={event => { setName(event.target.value); setFieldErrors(prev => ({ ...prev, name: '' })) }} /></Field>
+        <Field label="IP address" description="Literal IPv4 or IPv6. Don’t include a port or brackets." error={fieldErrors.ip}><Input ref={ipRef} value={ip} maxLength={45} autoComplete="off" spellCheck={false} disabled={busy} onChange={event => { setIP(event.target.value); setFieldErrors(prev => ({ ...prev, ip: '' })) }} /></Field>
+        <Field label="SSH port" error={fieldErrors.port}><Input ref={portRef} value={port} inputMode="numeric" maxLength={5} disabled={busy} onChange={event => { setPort(event.target.value); setFieldErrors(prev => ({ ...prev, port: '' })) }} /></Field>
+        <Field label="SSH username" description="Use a dedicated non-root account." error={fieldErrors.user}><Input ref={userRef} value={user} maxLength={32} autoComplete="off" spellCheck={false} disabled={busy} onChange={event => { setUser(event.target.value); setFieldErrors(prev => ({ ...prev, user: '' })) }} /></Field>
       </div>
       <Choices label="Host role" value={role} options={roleItems} disabled={busy} onChange={setRole} />
-      <Field label="Verified SHA256 host fingerprint" description="Verify this on the VPS console or another trusted channel before saving.">
-        <Input value={fingerprint} maxLength={50} autoComplete="off" spellCheck={false} placeholder="SHA256:…" disabled={busy} onChange={event => setFingerprint(event.target.value)} />
+      <Field label="Verified SHA256 host fingerprint" description="Verify this on the VPS console or another trusted channel before saving." error={fieldErrors.fingerprint}>
+        <Input ref={fingerprintRef} value={fingerprint} maxLength={50} autoComplete="off" spellCheck={false} placeholder="SHA256:…" disabled={busy} onChange={event => { setFingerprint(event.target.value); setFieldErrors(prev => ({ ...prev, fingerprint: '' })) }} />
       </Field>
-      <Choices label="Mounted SSH credential" options={[{ value: '', label: 'Not enrolled' }, ...refs.map(ref => ({ value: ref, label: ref }))]} value={credentialRef} disabled={busy} onChange={setCredentialRef} />
+      <Choices label="Mounted SSH credential" options={[{ value: '', label: 'Not enrolled' }, ...refs.map(ref => ({ value: ref, label: ref }))]} value={credentialRef} disabled={busy} onChange={value => { setCredentialRef(value); setFieldErrors(prev => ({ ...prev, credentialRef: '' })) }} />
+      {fieldErrors.credentialRef && <Text role="alert" size="sm" color="subtle">{fieldErrors.credentialRef}</Text>}
       <Text size="sm" color="subtle">Only configured references are shown. A reference is bound to the VPS address, SSH user and verified fingerprint. Never paste a private key here.</Text>
       {!refs.length && <Banner type="warning" title="No mounted SSH credentials configured">You can save this profile as not enrolled. Configure a mounted credential before running preflight.</Banner>}
     </>}
@@ -133,7 +167,7 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
 }
 
 function DomainWizard({ initial, hosts, busy, onSave, onCancel }: {
-  initial?: Domain; hosts: Host[]; busy: boolean; onSave: (domain: DomainValues) => void; onCancel: () => void;
+  initial?: Domain; hosts: Host[]; busy: boolean; onSave: (domain: DomainValues & { expectedRevision?: number }) => void; onCancel: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? '')
   const [provider, setProvider] = useState<Provider>(initial?.provider ?? 'manual')
@@ -143,24 +177,47 @@ function DomainWizard({ initial, hosts, busy, onSave, onCancel }: {
   const [hostId, setHostID] = useState(initial ? String(initial.hostId) : '')
   const [review, setReview] = useState<DomainValues>()
   const [problem, setProblem] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const nameRef = useRef<HTMLInputElement>(null)
+  const ipRef = useRef<HTMLInputElement>(null)
+  const zoneRef = useRef<HTMLInputElement>(null)
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (review) { onSave(review); return }
+    if (review) {
+      onSave({ ...review, ...(initial?.revision ? { expectedRevision: initial.revision } : {}) })
+      return
+    }
     const domain = {
       name: name.trim().toLowerCase().replace(/\.$/, ''), provider, hostId: Number(hostId),
       zoneId: provider === 'cloudflare' ? zone.trim().toLowerCase() : '', recordType, expectedIp: expectedIp.trim(),
     }
+    const nextErrors: Record<string, string> = {}
     const wildcard = domain.name.startsWith('*.')
     if (!(wildcard ? domain.recordType === 'A' && domain.name.length <= 253 && exactDomain(domain.name.slice(2)) : exactDomain(domain.name))) {
-      setProblem('Enter an exact DNS hostname or a leading wildcard on an A record, without a URL or IP.'); return
+      nextErrors.name = 'Enter an exact DNS hostname or a leading wildcard on an A record, without a URL or IP.'
     }
     if (provider === 'cloudflare' && !/^[0-9a-f]{32}$/.test(domain.zoneId)) {
-      setProblem('Enter the 32-character Cloudflare zone ID, not an API token.'); return
+      nextErrors.zoneId = 'Enter the 32-character Cloudflare zone ID, not an API token.'
     }
     if (!literalAddress(domain.expectedIp) || (recordType === 'AAAA') !== domain.expectedIp.includes(':')) {
-      setProblem('Enter a public ' + (recordType === 'AAAA' ? 'IPv6' : 'IPv4') + ' address for this DNS record.'); return
+      nextErrors.expectedIp = 'Enter a public ' + (recordType === 'AAAA' ? 'IPv6' : 'IPv4') + ' address for this DNS record.'
     }
-    if (!hosts.some(host => host.id === domain.hostId)) { setProblem('Select the VPS host for this domain.'); return }
+    if (!hosts.some(host => host.id === domain.hostId)) {
+      nextErrors.hostId = 'Select the VPS host for this domain.'
+    }
+    const orderedKeys = ['name', 'expectedIp', 'zoneId', 'hostId'] as const
+    const firstKey = orderedKeys.find(key => Boolean(nextErrors[key]))
+    if (firstKey) {
+      setFieldErrors(nextErrors)
+      setProblem(nextErrors[firstKey] ?? 'Review the highlighted fields before continuing.')
+      const focusTarget = firstKey === 'name' ? nameRef.current
+        : firstKey === 'expectedIp' ? ipRef.current
+        : firstKey === 'zoneId' ? zoneRef.current
+        : null
+      requestAnimationFrame(() => focusTarget?.focus())
+      return
+    }
+    setFieldErrors({})
     setProblem('')
     setReview(domain)
   }
@@ -174,14 +231,15 @@ function DomainWizard({ initial, hosts, busy, onSave, onCancel }: {
       ['Linked VPS host', hosts.find(host => host.id === review.hostId)?.name ?? 'Unavailable'],
       ...(review.zoneId ? [['Cloudflare zone ID', review.zoneId] as const] : []),
     ]}/> : <>
-      <Field label="DNS record name" description="Enter a hostname, or a leading wildcard on an A record such as *.lab.example.com."><Input value={name} maxLength={254} placeholder="gateway.example.com" autoComplete="off" spellCheck={false} disabled={busy} onChange={event => setName(event.target.value)} /></Field>
+      <Field label="DNS record name" description="Enter a hostname, or a leading wildcard on an A record such as *.lab.example.com." error={fieldErrors.name}><Input ref={nameRef} value={name} maxLength={254} placeholder="gateway.example.com" autoComplete="off" spellCheck={false} disabled={busy} onChange={event => { setName(event.target.value); setFieldErrors(prev => ({ ...prev, name: '' })) }} /></Field>
       <Choices label="DNS provider" options={providerItems} value={provider} disabled={busy} onChange={setProvider} />
       <Choices<RecordType> label="DNS record type" options={[{ value: 'A', label: 'A (IPv4)' }, { value: 'AAAA', label: 'AAAA (IPv6)' }]} value={recordType} disabled={busy} onChange={setRecordType} />
-      <Field label="Expected public IP" description="The public address stored in this record, separate from the VPS’s SSH IP. A proxied record may return a different address.">
-        <Input value={expectedIp} maxLength={45} autoComplete="off" spellCheck={false} disabled={busy} onChange={event => setExpectedIP(event.target.value)} />
+      <Field label="Expected public IP" description="The public address stored in this record, separate from the VPS’s SSH IP. A proxied record may return a different address." error={fieldErrors.expectedIp}>
+        <Input ref={ipRef} value={expectedIp} maxLength={45} autoComplete="off" spellCheck={false} disabled={busy} onChange={event => { setExpectedIP(event.target.value); setFieldErrors(prev => ({ ...prev, expectedIp: '' })) }} />
       </Field>
-      {provider === 'cloudflare' && <Field label="Cloudflare zone ID" description="Use the zone identifier from Cloudflare. Do not enter an API token."><Input value={zone} maxLength={32} autoComplete="off" spellCheck={false} disabled={busy} onChange={event => setZone(event.target.value)} /></Field>}
-      <Choices label="Linked VPS host" options={hosts.map(host => ({ value: String(host.id), label: host.name }))} value={hostId} disabled={busy} onChange={setHostID} />
+      {provider === 'cloudflare' && <Field label="Cloudflare zone ID" description="Use the zone identifier from Cloudflare. Do not enter an API token." error={fieldErrors.zoneId}><Input ref={zoneRef} value={zone} maxLength={32} autoComplete="off" spellCheck={false} disabled={busy} onChange={event => { setZone(event.target.value); setFieldErrors(prev => ({ ...prev, zoneId: '' })) }} /></Field>}
+      <Choices label="Linked VPS host" options={hosts.map(host => ({ value: String(host.id), label: host.name }))} value={hostId} disabled={busy} onChange={value => { setHostID(value); setFieldErrors(prev => ({ ...prev, hostId: '' })) }} />
+      {fieldErrors.hostId && <Text role="alert" size="sm" color="subtle">{fieldErrors.hostId}</Text>}
     </>}
   </Wizard>
 }
@@ -222,9 +280,36 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
   }, [hasObservations])
   const [checking, setChecking] = useState<{ resource: 'hosts' | 'domains' | 'provider'; id: number }>()
   const [notice, setNotice] = useState<{ type: 'success' | 'danger'; text: string }>()
+  const [exporting, setExporting] = useState(false)
   const inFlight = useRef(false)
   const opener = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+
+  function latestObservation(list: PersistedObservation[] | undefined, kind: string, targetId: number): PersistedObservation | undefined {
+    return list?.find(obs => obs.kind === kind && obs.targetId === targetId)
+  }
+
+  async function handleExport() {
+    if (exporting) return
+    setExporting(true)
+    setNotice(undefined)
+    try {
+      const exported = await exportInventoryJson()
+      const blob = new Blob([exported.text], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = exported.filename
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      URL.revokeObjectURL(url)
+    } catch (error) {
+      setNotice({ type: 'danger', text: error instanceof InventoryError ? error.message : 'Couldn’t export host and DNS profiles.' })
+    } finally {
+      setExporting(false)
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -333,9 +418,14 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
         <Heading level={2} size="lg" id="inventory-heading" ref={heading} tabIndex={-1}>Host and DNS profiles</Heading>
         <Text color="subtle">Register source and destination VPSs and the exact hostnames they serve. Saving profiles never connects to hosts or changes DNS.</Text>
       </div>
-      <Button type="button" startIcon={RefreshCw} appearance="secondary" disabled={Boolean(editor || checking) || loading || busy} onClick={refresh}>
-        {loading ? 'Refreshing…' : loadError ? 'Retry' : 'Refresh'}
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" startIcon={Download} appearance="secondary" disabled={!data || exporting || busy} onClick={() => { void handleExport() }}>
+          {exporting ? 'Exporting…' : 'Export JSON'}
+        </Button>
+        <Button type="button" startIcon={RefreshCw} appearance="secondary" disabled={Boolean(editor || checking) || loading || busy} onClick={refresh}>
+          {loading ? 'Refreshing…' : loadError ? 'Retry' : 'Refresh'}
+        </Button>
+      </div>
     </div>
     <span className="sr-only" role="status">{loading ? 'Loading host and DNS profiles' : ''}</span>
     {loadError && <Banner type="danger" title={loadError}>{data ? 'Showing the last retrieved profiles. Refresh before making changes.' : 'Check the controller connection and retry.'}</Banner>}
@@ -347,7 +437,7 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
       {editor?.kind === 'domain' && <DomainWizard initial={editor.record} hosts={data.hosts} busy={busy} onCancel={close}
         onSave={values => void mutate(() => storeDomain(values, editor.record?.id), 'Domain profile saved. DNS was not checked or changed.')} />}
       {editor?.kind === 'remove' && <Removal entry={editor} busy={busy} onCancel={close}
-        onConfirm={() => void mutate(() => removeInventory(editor.resource, editor.id), 'Profile removed.')} />}
+        onConfirm={() => void mutate(() => removeInventory(editor.resource, editor.id, editor.revision), 'Profile removed.')} />}
       <section className="flex flex-col gap-3" aria-labelledby="registered-vps">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Heading level={3} size="base" id="registered-vps" tabIndex={-1}>VPS hosts</Heading>
@@ -357,26 +447,39 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
           <ul className="flex flex-col gap-2">{data.hosts.map(host => {
             const linked = data.domains.filter(domain => domain.hostId === host.id).length
             const preflight = hostResults[host.id]
+            const persistedHostObs = latestObservation(data.hostObservations, 'host_preflight', host.id)
             const enrolled = Boolean(host.credentialRef) && data.credentialRefs.includes(host.credentialRef)
             const probing = checking?.resource === 'hosts' && checking.id === host.id
             return <li key={host.id}><Card padding={4}>
               <div className="flex flex-wrap items-center gap-2">
                 <Heading level={4} size="base" className="wrap-anywhere">{host.name}</Heading>
-                <Badge>{roleLabel(host.role)}</Badge><Badge>{!enrolled ? 'Not enrolled' : preflight ? observationRecent(preflight.observedAt, now) ? 'SSH observed' : 'SSH check not current' : 'SSH not checked'}</Badge>
+                <Badge>{roleLabel(host.role)}</Badge><Badge>{!enrolled ? 'Not enrolled' : preflight ? observationRecent(preflight.observedAt, now) ? 'SSH observed' : 'SSH check not current' : persistedHostObs?.fresh ? 'SSH check saved' : 'SSH not checked'}</Badge>
               </div>
               <Text color="subtle" className="wrap-anywhere">{host.sshUser}@{host.ip.includes(':') ? '[' + host.ip + ']' : host.ip}:{host.sshPort}</Text>
-              <Text className="wrap-anywhere" size="sm">Host fingerprint: {host.hostKeyFingerprint}</Text>
+              <div className="flex flex-wrap items-center gap-2">
+                <Text className="wrap-anywhere" size="sm">Host fingerprint: {host.hostKeyFingerprint}</Text>
+                <CopyButton value={host.hostKeyFingerprint} label="Copy fingerprint" ariaLabel={`Copy SSH fingerprint for ${host.name}`} />
+              </div>
+              {persistedHostObs && !preflight && (
+                <Text size="sm" color="subtle">
+                  Last saved check ({formatDateTime(persistedHostObs.observedAt)}): {persistedHostObs.summary ?? persistedHostObs.status}
+                  {!persistedHostObs.fresh ? ' (stale — run preflight again)' : ''}
+                </Text>
+              )}
               {preflight && <Card emphasis="subtle">
                 <Heading level={5} size="base">Host preflight observations</Heading>
                 <Text>Compose project: {preflight.project} · Free space: {Math.floor(preflight.freeBytes / 1048576).toLocaleString()} MiB</Text>
-                <ul className="list-disc ps-5">{preflight.ports.map(port => <li key={port.protocol + ':' + port.port}>{port.protocol.toUpperCase()} {port.port}: {port.busy ? 'Busy on host' : 'Not observed in use'}</li>)}</ul>
-                <Text size="sm" color="subtle">Checked {new Date(preflight.observedAt).toLocaleTimeString()}. A local bind observation does not prove that the port is reachable from outside.</Text>
+                <ul className="list-disc ps-5">{preflight.ports.map(port => <li key={port.protocol + ':' + port.port}>
+                  {port.protocol.toUpperCase()} {port.port}: {port.state === 'unknown_forwarding' ? 'Forwarding / NAT could not be inspected' : port.busy ? 'Busy on host' : 'Not observed in use'}
+                </li>)}</ul>
+                <Text size="sm" color="subtle">Checked {formatDateTime(preflight.observedAt)}. A local bind observation does not prove that the port is reachable from outside.</Text>
               </Card>}
+              {!enrolled && <Text size="sm" color="subtle">Assign a mounted SSH credential in Edit before running SSH preflight.</Text>}
               {linked > 0 && <Text size="sm" color="subtle">Move or remove the {linked === 1 ? 'linked domain' : 'linked domains'} before removing this VPS.</Text>}
               <div className="flex flex-wrap gap-2">
                 <Button type="button" appearance="secondary" disabled={locked} aria-label={'Edit ' + host.name} onClick={event => open(event, { kind: 'host', record: host })}>Edit</Button>
                 <Button type="button" appearance="secondary" disabled={locked || !enrolled} aria-label={'Run SSH preflight for ' + host.name} onClick={() => void check('hosts', host.id)}>{probing ? 'Checking…' : 'Run SSH preflight'}</Button>
-                <Button type="button" appearance="secondary" disabled={locked || linked > 0} aria-label={'Remove ' + host.name} onClick={event => open(event, { kind: 'remove', resource: 'hosts', id: host.id, label: host.name })}>Remove</Button>
+                <Button type="button" appearance="secondary" disabled={locked || linked > 0} aria-label={'Remove ' + host.name} onClick={event => open(event, { kind: 'remove', resource: 'hosts', id: host.id, revision: host.revision, label: host.name })}>Remove</Button>
               </div>
             </Card></li>
           })}</ul>}
@@ -389,14 +492,26 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
         {!data.domains.length ? <Card><Heading level={4} size="base">No domain profiles yet</Heading><Text color="subtle">{data.hosts.length ? 'Add each exact hostname and choose its provider and VPS.' : 'Add a VPS host first, then link a domain to it.'}</Text></Card> :
           <ul className="flex flex-col gap-2">{data.domains.map(domain => {
           const observed = dnsResults[domain.id]
+          const persistedDnsObs = latestObservation(data.domainObservations, 'dns_check', domain.id)
           const probing = checking?.resource === 'domains' && checking.id === domain.id
           const checkingProvider = checking?.resource === 'provider' && checking.id === domain.id
           const providerResult = providerResults[domain.id]
           const name = domain.name + ' ' + domain.recordType
           const wildcard = domain.name.startsWith('*.')
           return <li key={domain.id}><Card padding={4}>
-            <div className="flex flex-wrap items-center gap-2"><Heading level={4} size="base" className="wrap-anywhere">{domain.name}</Heading><Badge>{domain.recordType}</Badge><Badge>{providerLabel(domain.provider)}</Badge><Badge>{observed ? !observationRecent(observed.observedAt, now) ? 'DNS check not current' : observed.status === 'match' ? 'Expected answer observed' : 'Needs review' : 'DNS not checked'}</Badge></div>
+            <div className="flex flex-wrap items-center gap-2"><Heading level={4} size="base" className="wrap-anywhere">{domain.name}</Heading><Badge>{domain.recordType}</Badge><Badge>{providerLabel(domain.provider)}</Badge>{domain.hostIpMismatch && <Badge>IP differs from VPS</Badge>}<Badge>{observed ? !observationRecent(observed.observedAt, now) ? 'DNS check not current' : observed.status === 'match' ? 'Expected answer observed' : 'Needs review' : persistedDnsObs?.fresh ? 'Saved check available' : 'DNS not checked'}</Badge></div>
             <Text color="subtle" className="wrap-anywhere">Linked VPS: {data.hosts.find(host => host.id === domain.hostId)?.name ?? 'Unavailable'} · Expected public IP: {domain.expectedIp}</Text>
+            {domain.hostIpMismatch && (
+              <Banner type="warning" title="Expected DNS IP differs from the linked VPS address">
+                Verify whether a proxy or edge VIP is intentional before rehearsal or cutover.
+              </Banner>
+            )}
+            {persistedDnsObs && !observed && (
+              <Text size="sm" color="subtle">
+                Last saved DNS check ({formatDateTime(persistedDnsObs.observedAt)}): {persistedDnsObs.summary ?? persistedDnsObs.status}
+                {!persistedDnsObs.fresh ? ' (stale — run check again)' : ''}
+              </Text>
+            )}
             {wildcard && <Text color="subtle">{domain.provider === 'cloudflare' ?
               'Provider checks read the wildcard owner. Verify individual hostnames separately.' :
               'Review the wildcard owner in its provider dashboard. Verify individual hostnames separately.'}</Text>}
@@ -404,7 +519,7 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
               <Heading level={5} size="base">{observed.status === 'match' ? 'Expected address returned' :
                 observed.status === 'multiple' ? 'Multiple DNS answers returned' : observed.status === 'not_found' ? 'No DNS answer observed' : 'DNS answer differs from the expected address'}</Heading>
               <Text className="wrap-anywhere">Controller observed: {observed.answers.length ? observed.answers.join(', ') : 'No address'}. Expected: {observed.expectedIp}.</Text>
-              <Text size="sm" color="subtle">Checked {new Date(observed.observedAt).toLocaleTimeString()}. This is the controller’s DNS view, not provider API verification or proof of a safe cutover. Cloudflare proxying can return edge IPs rather than the origin.</Text>
+              <Text size="sm" color="subtle">Checked {formatDateTime(observed.observedAt)}. This is the controller’s DNS view, not provider API verification or proof of a safe cutover. Cloudflare proxying can return edge IPs rather than the origin.</Text>
             </Card>}
             {providerResult && <Card emphasis="subtle">
               <Heading level={5} size="base">{providerLabel(domain.provider)} API observation</Heading>
@@ -417,13 +532,13 @@ export function HostsDns({ section }: { section?: 'vps' | 'domains' }) {
                 providerResult.status === 'not_found' ? 'The record was not found by the provider API.' :
                 'The provider API returned a different record.'}</Text>
               {providerResult.providerWarning && <Text>Review the provider response in its dashboard before planning a cutover.</Text>}
-              <Text size="sm" color="subtle">Checked {new Date(providerResult.observedAt).toLocaleTimeString()}. Provider data is separate from public or authoritative DNS. It does not prove origin reachability or cutover readiness.</Text>
+              <Text size="sm" color="subtle">Checked {formatDateTime(providerResult.observedAt)}. Provider data is separate from public or authoritative DNS. It does not prove origin reachability or cutover readiness.</Text>
             </Card>}
             <div className="flex flex-wrap gap-2">
               <Button type="button" appearance="secondary" disabled={locked} aria-label={'Edit ' + name} onClick={event => open(event, { kind: 'domain', record: domain })}>Edit</Button>
               {!wildcard && <Button type="button" appearance="secondary" disabled={locked} aria-label={'Check DNS for ' + name} onClick={() => void check('domains', domain.id)}>{probing ? 'Checking…' : 'Check DNS'}</Button>}
               {(domain.provider === 'cloudflare' || (!wildcard && domain.provider !== 'manual')) && <Button type="button" appearance="secondary" disabled={locked} aria-label={'Check provider record for ' + name} onClick={() => void check('provider', domain.id)}>{checkingProvider ? 'Checking…' : 'Check provider record'}</Button>}
-              <Button type="button" appearance="secondary" disabled={locked} aria-label={'Remove ' + name} onClick={event => open(event, { kind: 'remove', resource: 'domains', id: domain.id, label: name })}>Remove</Button>
+              <Button type="button" appearance="secondary" disabled={locked} aria-label={'Remove ' + name} onClick={event => open(event, { kind: 'remove', resource: 'domains', id: domain.id, revision: domain.revision, label: name })}>Remove</Button>
             </div>
           </Card></li>})}</ul>}
       </section>

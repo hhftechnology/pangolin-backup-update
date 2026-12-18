@@ -6,6 +6,9 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
+    stop_grace_period: 30s
+    tmpfs:
+      - /tmp:mode=1700,size=128m,noexec,nosuid,nodev
     environment:
       PABU_LISTEN: ":8080"
       PABU_ALLOW_PRIVATE_BIND: "1"

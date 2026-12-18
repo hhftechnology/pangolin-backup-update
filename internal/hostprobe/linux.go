@@ -89,7 +89,12 @@ func detect(e Enrollment, bytes uint64, open func(string) (io.ReadCloser, error)
 		}
 	}
 	for _, p := range e.Ports {
-		report.Ports = append(report.Ports, PortStatus{Port: p, Busy: wanted[p]})
+		busy := wanted[p]
+		state := "no_listener_seen"
+		if busy {
+			state = "listener_seen"
+		}
+		report.Ports = append(report.Ports, PortStatus{Port: p, Busy: busy, State: state})
 	}
 	return report, nil
 }

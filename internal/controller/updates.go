@@ -26,7 +26,8 @@ type updateCheck struct {
 	// and one recent response; the operator controls the input.
 	last         updateResult
 	lastResponse updateResult
-	attempt      time.Time
+	attemptMono  time.Time
+	hasAttempt   bool
 	version      string
 }
 
@@ -59,7 +60,7 @@ func (e *updateCheck) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := e.now()
-	if start.Sub(e.attempt) < releaseCheckCooldown {
+	if e.hasAttempt && start.Sub(e.attemptMono) < releaseCheckCooldown {
 		if e.version == version {
 			respondJSON(w, http.StatusOK, e.lastResponse)
 		} else {
@@ -68,7 +69,8 @@ func (e *updateCheck) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report, err := e.check(r.Context(), version)
-	at := e.now().UTC()
+	finished := e.now()
+	at := finished.UTC()
 	result := updateResult{State: "error"}
 	if err == nil {
 		result = updateResult{State: "fresh", Report: &report, CheckedAt: &at}
@@ -78,6 +80,6 @@ func (e *updateCheck) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		result = e.last
 		result.State = "stale"
 	}
-	e.attempt, e.version, e.lastResponse = at, version, result
+	e.attemptMono, e.hasAttempt, e.version, e.lastResponse = finished, true, version, result
 	respondJSON(w, http.StatusOK, result)
 }

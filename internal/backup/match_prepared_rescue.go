@@ -3,7 +3,6 @@ package backup
 import (
 	"context"
 	"errors"
-	"io"
 )
 
 // MatchPreparedRescue compares the exact private restored tree to a manifest
@@ -13,7 +12,7 @@ func MatchPreparedRescue(ctx context.Context, dir string, trusted Manifest, limi
 	if _, err := canonicalDirectory(dir, true); err != nil {
 		return errors.New("the approved staging tree is not a canonical private directory")
 	}
-	observed, err := Create(rescueComparisonSink{ctx}, dir, limits)
+	observed, err := scanTreeManifest(ctx, dir, limits)
 	if err != nil || ctx.Err() != nil {
 		return errors.New("could not read the approved private staging tree")
 	}
@@ -35,13 +34,4 @@ func MatchPreparedRescue(ctx context.Context, dir string, trusted Manifest, limi
 		}
 	}
 	return nil
-}
-
-type rescueComparisonSink struct{ context.Context }
-
-func (s rescueComparisonSink) Write(p []byte) (int, error) {
-	if err := s.Err(); err != nil {
-		return 0, err
-	}
-	return io.Discard.Write(p)
 }

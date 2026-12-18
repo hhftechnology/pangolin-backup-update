@@ -65,19 +65,38 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH="$architecture" go build -trimpath -o "$RUNNER_TEMP/pabu-$architecture" ./cmd/pangolin-backup
             CGO_ENABLED=0 GOOS=linux GOARCH="$architecture" go build -trimpath -o "$RUNNER_TEMP/pabu-host-$architecture" ./cmd/pabu-host
           done
-      - name: UI build and dependency scan
+      - name: UI lint, unit tests, build, and dependency audit
         working-directory: ui
         run: |
           set -euo pipefail
           corepack pnpm install --frozen-lockfile --ignore-scripts
           corepack pnpm audit --audit-level=high
+          corepack pnpm run lint
+          corepack pnpm run test:unit
           corepack pnpm run build
+      - name: Verify no orphaned UI e2e smoke scripts
+        run: |
+          set -euo pipefail
+          for script in ui/e2e/*-smoke.mjs; do
+            grep -q "$(basename "$script")" .github/workflows/ci.yml || {
+              printf 'Orphaned smoke script not referenced in ci.yml: %s\n' "$script"
+              exit 1
+            }
+          done
       - name: Chromium navigation and accessibility
         working-directory: ui
         run: |
           set -euo pipefail
           export CHROME_EXECUTABLE="$(command -v google-chrome)"
           corepack pnpm test
+      - name: Controller e2e smoke suites (Go controller live harness)
+        run: |
+          set -euo pipefail
+          # Runs all 6 live controller/Chromium smoke suites:
+          # stage-archive-smoke.mjs schedule-cadence-smoke.mjs automatic-retention-smoke.mjs
+          # release-notice-smoke.mjs service-release-observations-smoke.mjs selective-update-picker-smoke.mjs
+          export CHROME_EXECUTABLE="$(command -v google-chrome)"
+          bash tests/run-ui-smoke-suites.sh "$RUNNER_TEMP/pabu-amd64"
       - name: Container end-to-end with isolated localhost listener
         run: |
           set -euo pipefail
@@ -145,7 +164,7 @@ jobs:
           scanners: vuln
           severity: HIGH,CRITICAL
       - name: Verify exact route parity over two local TLS listeners
-        run: python3 tests/route-parity-smoke.py "$RUNNER_TEMP/pabu-amd64"
+        run: python3 -O tests/route-parity-smoke.py "$RUNNER_TEMP/pabu-amd64"
       - name: Cold restore real Pangolin on an internal network
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
         timeout-minutes: 6

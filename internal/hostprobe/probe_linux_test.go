@@ -32,7 +32,7 @@ func TestDetectDeclaredPorts(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Report{Version: 1, Project: "pangolin-demo", FreeBytes: 1024, Ports: []PortStatus{
-		{Port{"tcp", 443}, true}, {Port{"tcp", 80}, false}, {Port{"udp", 51820}, true},
+		{Port{"tcp", 443}, true, "listener_seen"}, {Port{"tcp", 80}, false, "no_listener_seen"}, {Port{"udp", 51820}, true, "listener_seen"},
 	}}
 	if !reflect.DeepEqual(report, want) {
 		t.Fatalf("got %+v; want %+v", report, want)
@@ -91,7 +91,7 @@ func TestProbeSeesOnlyDeclaredLocalListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []PortStatus{{Port: port, Busy: true}}
+	want := []PortStatus{{Port: port, Busy: true, State: "listener_seen"}}
 	if !reflect.DeepEqual(report.Ports, want) {
 		t.Fatalf("expected only own declared listener, got %+v", report.Ports)
 	}

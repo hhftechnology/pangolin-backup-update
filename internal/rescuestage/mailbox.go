@@ -14,6 +14,7 @@ import (
 
 const capEntries = 64
 const ticketPrefix = "stage-request-"
+const heartbeatFile = "heartbeat.json"
 
 type Envelope struct {
 	Request Request   `json:"request"`
@@ -24,6 +25,7 @@ type Response struct {
 	Review  *Review  `json:"review,omitempty"`
 	Outcome *Outcome `json:"outcome,omitempty"`
 	Held    bool     `json:"held,omitempty"`
+	Reason  string   `json:"reason,omitempty"`
 }
 
 func ValidMailbox(path string) bool {
@@ -62,14 +64,90 @@ func Ticket(entry os.DirEntry) bool {
 }
 
 func writeJSON(dir, name string, value any) error {
-	f, err := os.OpenFile(filepath.Join(dir, name+".tmp"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	tmpPath := filepath.Join(dir, name+".tmp")
+	_ = os.Remove(tmpPath)
+	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
-	if err := errors.Join(json.NewEncoder(f).Encode(value), f.Close()); err != nil {
+	if err := errors.Join(json.NewEncoder(f).Encode(value), f.Sync(), f.Close()); err != nil {
+		_ = os.Remove(tmpPath)
 		return err
 	}
-	return os.Rename(filepath.Join(dir, name+".tmp"), filepath.Join(dir, name))
+	if err := os.Rename(tmpPath, filepath.Join(dir, name)); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+// WriteHeartbeat updates the worker's heartbeat file inside the private mailbox (M-10).
+func WriteHeartbeat(mailbox, profile string, now time.Time) error {
+	f, err := openMailbox(mailbox)
+	if err != nil {
+		return err
+	}
+	_ = f.Close()
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return writeJSON(mailbox, heartbeatFile, Heartbeat{UpdatedAt: now.UTC(), Profile: profile})
+}
+
+// ReadHeartbeat checks whether the rescue worker reported a fresh heartbeat (M-10, H-5).
+func ReadHeartbeat(mailbox string, now time.Time, maxAge time.Duration) (*Heartbeat, bool, error) {
+	f, err := openMailbox(mailbox)
+	if err != nil {
+		return nil, false, err
+	}
+	_ = f.Close()
+	var hb Heartbeat
+	if err := readJSON(filepath.Join(mailbox, heartbeatFile), &hb); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if maxAge <= 0 {
+		maxAge = 30 * time.Second
+	}
+	age := now.Sub(hb.UpdatedAt)
+	return &hb, !hb.UpdatedAt.IsZero() && age >= -time.Minute && age <= maxAge, nil
+}
+
+// CleanStaleTickets removes incomplete or expired mailbox ticket directories (R-7).
+func CleanStaleTickets(mailbox string, now time.Time, maxAge time.Duration) int {
+	entries, err := Entries(mailbox)
+	if err != nil {
+		return 0
+	}
+	if maxAge <= 0 {
+		maxAge = 10 * time.Minute
+	}
+	removed := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasSuffix(name, ".tmp") {
+			if os.Remove(filepath.Join(mailbox, name)) == nil {
+				removed++
+			}
+			continue
+		}
+		if !Ticket(entry) {
+			continue
+		}
+		ticketDir := filepath.Join(mailbox, name)
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if now.Sub(info.ModTime()) > maxAge {
+			if os.RemoveAll(ticketDir) == nil {
+				removed++
+			}
+		}
+	}
+	return removed
 }
 
 func readJSON(path string, dst any) error {
@@ -129,7 +207,16 @@ func Call(ctx context.Context, mailbox string, request Request) (Reply, error) {
 		return reply, ErrHeld
 	}
 	entries, err := Entries(mailbox)
-	if err != nil || len(entries) >= capEntries {
+	if err != nil {
+		return reply, ErrUnavailable
+	}
+	ticketCount := 0
+	for _, entry := range entries {
+		if Ticket(entry) {
+			ticketCount++
+		}
+	}
+	if ticketCount >= capEntries {
 		return reply, ErrUnavailable
 	}
 	ticket, err := os.MkdirTemp(mailbox, ticketPrefix)
@@ -150,14 +237,19 @@ func Call(ctx context.Context, mailbox string, request Request) (Reply, error) {
 				return reply, ErrUnavailable
 			}
 			if result.Held {
-				return reply, ErrHeld
+				reason := result.Reason
+				if !ValidReason(reason) {
+					reason = ""
+				}
+				return reply, HeldError{Reason: reason}
 			}
 			if request.Action == Preview {
 				if result.Outcome != nil || result.Review == nil || !result.Review.Matches(request) {
 					return reply, ErrUnavailable
 				}
 			} else if result.Review != nil || result.Outcome == nil || !result.Outcome.Review.Matches(request) ||
-				result.Outcome.At.IsZero() || (result.Outcome.State != "prepared" && result.Outcome.State != "failed" && result.Outcome.State != "unconfirmed") {
+				result.Outcome.At.IsZero() || !ValidReason(result.Outcome.Reason) ||
+				(result.Outcome.State != "prepared" && result.Outcome.State != "failed" && result.Outcome.State != "unconfirmed") {
 				return reply, ErrUnavailable
 			}
 			return Reply{Review: result.Review, Outcome: result.Outcome}, nil
@@ -167,6 +259,10 @@ func Call(ctx context.Context, mailbox string, request Request) (Reply, error) {
 		}
 		select {
 		case <-ctx.Done():
+			// If request.json was never claimed by the worker, remove the ticket cleanly (R-6).
+			if os.Remove(filepath.Join(ticket, "request.json")) == nil {
+				_ = os.RemoveAll(ticket)
+			}
 			return reply, ErrUnavailable
 		case <-ticker.C:
 		}

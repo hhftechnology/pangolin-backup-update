@@ -31,7 +31,7 @@ function object(value: unknown): value is Record<string, unknown> {
 function endpoint(value: unknown): Endpoint | undefined {
   if (typeof value !== 'string' || value.length > 21) return undefined
   const [ip, port, extra] = value.split(':')
-  if (extra !== undefined || port === undefined || !literalAddress(ip) || !/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) return undefined
+  if (extra !== undefined || ip === undefined || port === undefined || !literalAddress(ip) || !/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) return undefined
   return { ip, port: Number(port) }
 }
 function inScope(name: string, scope: string) {

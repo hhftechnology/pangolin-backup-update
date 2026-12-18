@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { after, before, test } from 'node:test'
+import { AxePuppeteer } from '@axe-core/puppeteer'
 import puppeteer from 'puppeteer-core'
 
 const contentTypes = {
@@ -59,6 +60,7 @@ before(async () => {
   const files = new Map()
   files.set('/', ['.html', await readFile(new URL('../dist/index.html', import.meta.url))])
   files.set('/logo.svg', ['.svg', await readFile(new URL('../dist/logo.svg', import.meta.url))])
+  files.set('/theme-init.js', ['.js', await readFile(new URL('../dist/theme-init.js', import.meta.url))])
   for (const name of await readdir(new URL('../dist/assets/', import.meta.url))) {
     files.set('/assets/' + name, [
       name.slice(name.lastIndexOf('.')),
@@ -66,6 +68,26 @@ before(async () => {
     ])
   }
   server = createServer(async (req, res) => {
+    if (req.url === '/api/v1/health' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        ok: true,
+        scheduleEnabled: scheduleMode !== 'off',
+        schedulePaused: schedulePause.paused,
+        vaultConfigured: true,
+        vaultWritable: true,
+        rescueWorker: { enrolled: false, healthy: false },
+        notifications: notificationStatus,
+      }))
+      return
+    }
+    if (req.url === '/api/v1/session' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ authenticated: true }))
+      return
+    }
+    if (req.url === '/api/v1/staged-archive' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ enabled: false, history: [] }))
+      return
+    }
     if (req.url === '/api/v1/pangolin-update-check' && req.method === 'POST') {
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
@@ -173,7 +195,7 @@ before(async () => {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(notificationStatus))
       return
     }
-    if (req.url === '/api/v1/activity' && req.method === 'GET') {
+    if (req.url?.startsWith('/api/v1/activity') && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ entries }))
       return
@@ -836,5 +858,24 @@ test('selective update preview submits bounded local JSON only on click and neve
     selectivePreviewRequests = []
     selectivePreviewMode = 'review'
     await rm(fixture, { recursive: true, force: true })
+  }
+}))
+
+test('RecoveryReadiness, Updates, Incident routes and axe-core WCAG AA checks pass at 320px', () => withPage(async page => {
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+  await page.setViewport({ width: 320, height: 720, isMobile: true, hasTouch: true })
+  for (const hash of ['', '#backups', '#updates', '#incident', '#hosts', '#activity', '#settings']) {
+    await page.goto(origin + (hash ? '/' + hash : ''), { waitUntil: 'networkidle0' })
+    if (hash === '') {
+      await page.waitForFunction(() => document.body.innerText.includes('Recovery readiness'))
+    } else if (hash === '#updates') {
+      await page.waitForFunction(() => document.body.innerText.includes('Upstream release & selective updates'))
+    } else if (hash === '#incident') {
+      await page.waitForFunction(() => document.body.innerText.includes('Incident recovery triage'))
+    }
+    const noOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+    assert.equal(noOverflow, true, `unexpected horizontal overflow at 320px on ${hash || '#overview'}`)
+    const results = await new AxePuppeteer(page).withTags(['wcag2a', 'wcag2aa']).analyze()
+    assert.deepEqual(results.violations, [], `axe WCAG AA violations on ${hash || '#overview'}: ${JSON.stringify(results.violations)}`)
   }
 }))

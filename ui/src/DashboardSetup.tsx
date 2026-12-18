@@ -29,7 +29,7 @@ export function DashboardSetup() {
   const entry = eligibleSources.length === 0
     ? { href: '#hosts/vps', label: 'Manage VPS hosts' }
     : !hasSourceDomains ? { href: '#hosts/domains', label: 'Map domains' }
-      : { href: '#rehearsal', label: 'Plan a rehearsal' }
+      : { href: '#rehearsal', label: 'Plan a DNS move' }
   const steps = [
     { title: 'Register a VPS', description: 'Save its address, role and independently verified SSH fingerprint.', href: '#hosts/vps', count: hosts, action: 'VPS hosts' },
     { title: 'Map the domains', description: 'Link each hostname and address family to the correct VPS.', href: '#hosts/domains', count: domains, action: 'Domains' },

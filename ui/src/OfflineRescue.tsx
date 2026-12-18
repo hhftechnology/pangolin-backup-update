@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { CopyButton } from './CopyButton'
 import { Input } from './yads/components/Input/Input'
 import { Text } from './yads/components/Text'
 
@@ -54,6 +55,7 @@ export function OfflineRescue({ archiveId, digest }: { archiveId: string; digest
     <div className="flex min-w-0 flex-col gap-2">
       <Text color="subtle">On a trusted Linux recovery machine, use the selected encrypted copy. Set RECOVERY_IDENTITY_FILE to the local key file and NEW_RESCUE_DIRECTORY to a new absolute path under a private directory. Do not share the key.</Text>
       <code className="block whitespace-pre-wrap wrap-anywhere select-text">{command}</code>
+      <div><CopyButton value={command} label="Copy dry-run command" ariaLabel={`Copy dry-run command for ${archiveId}`} /></div>
       <Text color="subtle">The dry run checks the encrypted bundle and SQLite using private scratch. It does not prepare the destination or start services.</Text>
       <label htmlFor={`offline-rescue-report-${archiveId}`}>Check the dry-run JSON report locally (optional)</label>
       <Input id={`offline-rescue-report-${archiveId}`} type="file" accept=".json,application/json"
@@ -65,6 +67,7 @@ export function OfflineRescue({ archiveId, digest }: { archiveId: string; digest
         <div className="flex min-w-0 flex-col gap-2">
           <Text color="subtle">Run this only after choosing a new private directory on the recovery machine. It writes the restored files there and does not start services.</Text>
           <code className="block whitespace-pre-wrap wrap-anywhere select-text">{command.replace(' --dry-run', ' --json')}{' > preparation.json'}</code>
+          <div><CopyButton value={`${command.replace(' --dry-run', ' --json')} > preparation.json`} label="Copy prepare command" ariaLabel={`Copy prepare command for ${archiveId}`} /></div>
           <label htmlFor={`offline-rescue-prepared-${archiveId}`}>Check the preparation JSON locally (optional)</label>
           <Input id={`offline-rescue-prepared-${archiveId}`} type="file" accept=".json,application/json"
             onChange={event => { void check(event.currentTarget.files?.[0], "prepare") }} />

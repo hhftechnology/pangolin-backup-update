@@ -19,10 +19,11 @@ import (
 )
 
 const (
-	maxHistory    = 500
-	schemaVersion = 16
-	applicationID = 0x50414255 // PABU
-	openTimeout   = 5 * time.Second
+	maxHistory      = 500
+	maxRetentionCap = 10000
+	schemaVersion   = 17
+	applicationID   = 0x50414255 // PABU
+	openTimeout     = 5 * time.Second
 )
 
 // Settings contains only operator preferences. An empty field means no saved
@@ -34,9 +35,10 @@ type Settings struct {
 
 // Entry records a redacted event. Values and credentials are never recorded.
 type Entry struct {
-	ID     int64  `json:"id"`
-	At     string `json:"at"`
-	Action string `json:"action"`
+	ID      int64  `json:"id"`
+	At      string `json:"at"`
+	Action  string `json:"action"`
+	Subject string `json:"subject,omitempty"`
 }
 
 var (
@@ -48,7 +50,8 @@ var (
 )
 
 type Store struct {
-	db *sql.DB
+	db           *sql.DB
+	historyLimit int
 }
 
 // Open initializes or opens one state database. Its directory and ancestors
@@ -70,10 +73,13 @@ func Open(path string) (*Store, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), openTimeout)
 	defer cancel()
+	if err := backupBeforeMigration(ctx, db, path); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
 	if err := initialize(ctx, db); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, historyLimit: maxHistory}, nil
 }
 
 func preparePath(path string) (string, error) {
@@ -136,7 +142,7 @@ func preparePath(path string) (string, error) {
 	q := url.Values{
 		"mode":          {"rw"},
 		"_busy_timeout": {"2000"},
-		"_pragma":       {"trusted_schema(OFF)", "foreign_keys(ON)"},
+		"_pragma":       {"trusted_schema(OFF)", "foreign_keys(ON)", "temp_store(2)"},
 		"_defensive":    {"1"},
 		"_txlock":       {"immediate"},
 	}
@@ -146,6 +152,44 @@ func preparePath(path string) (string, error) {
 
 func privateRegular(info os.FileInfo) bool {
 	return info.Mode().IsRegular() && info.Mode().Perm()&0077 == 0
+}
+
+func backupBeforeMigration(ctx context.Context, db *sql.DB, path string) error {
+	var application, version int
+	if err := db.QueryRowContext(ctx, "PRAGMA application_id").Scan(&application); err != nil {
+		return fmt.Errorf("check state database identity before migration: %w", err)
+	}
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("check state schema version before migration: %w", err)
+	}
+	if application != applicationID || version < 1 || version >= schemaVersion {
+		return nil
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	tmp := fmt.Sprintf("%s.v%d.bak.tmp", abs, version)
+	dst := fmt.Sprintf("%s.v%d.bak", abs, version)
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("clear stale pre-migration backup temp file: %w", err)
+	}
+	if info, err := os.Lstat(dst); err == nil && !privateRegular(info) {
+		return errors.New("existing pre-migration backup file is not a private regular file")
+	}
+	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", tmp); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("create pre-migration state backup: %w", err)
+	}
+	if err := os.Chmod(tmp, 0600); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("secure pre-migration state backup: %w", err)
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("finalize pre-migration state backup: %w", err)
+	}
+	return nil
 }
 
 func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
@@ -318,13 +362,33 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		if _, err := tx.ExecContext(ctx, scheduledReplicaSchema); err != nil {
 			return fmt.Errorf("enable scheduled secondary vault history: %w", err)
 		}
+		version = 16
+	}
+	if version == 16 {
+		if _, err := tx.ExecContext(ctx, stateV17Schema); err != nil {
+			return fmt.Errorf("upgrade state schema to v17: %w", err)
+		}
 	}
 
 	var inventoryTables int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive', 'stage_archive_protection', 'automatic_update', 'schedule_pause', 'pending_recovery_challenge', 'latest_recovery_receipt', 'webhook_cursor', 'archive_quarantine_ledger', 'scheduled_archive_replicas')").Scan(&inventoryTables); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive', 'stage_archive_protection', 'automatic_update', 'schedule_pause', 'pending_recovery_challenge', 'latest_recovery_receipt', 'webhook_cursor', 'archive_quarantine_ledger', 'scheduled_archive_replicas', 'manual_stage_control', 'rescue_jobs', 'observations', 'cutover_approvals', 'webhook_outbox')").Scan(&inventoryTables); err != nil {
 		return fmt.Errorf("verify inventory schema: %w", err)
 	}
-	if inventoryTables != 12 {
+	if inventoryTables != 17 {
+		return ErrIncompatibleSchema
+	}
+	var expectedCols int
+	if err := tx.QueryRowContext(ctx, `
+	 SELECT
+	  (SELECT count(*) FROM pragma_table_info('hosts') WHERE name = 'revision') +
+	  (SELECT count(*) FROM pragma_table_info('domains') WHERE name = 'revision') +
+	  (SELECT count(*) FROM pragma_table_info('stage_archive') WHERE name IN ('seq', 'substatus', 'reviewed_at')) +
+	  (SELECT count(*) FROM pragma_table_info('audit_history') WHERE name = 'subject') +
+	  (SELECT count(*) FROM pragma_table_info('schedule_pause') WHERE name = 'boot_at_ms')
+	`).Scan(&expectedCols); err != nil {
+		return fmt.Errorf("verify state table columns: %w", err)
+	}
+	if expectedCols != 7 {
 		return ErrIncompatibleSchema
 	}
 	var dangling int
@@ -345,10 +409,10 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		return err
 	}
 	var auditRows int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM (SELECT id, occurred_at, action FROM audit_history LIMIT 501)").Scan(&auditRows); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM (SELECT id, occurred_at, action, subject FROM audit_history LIMIT ?)", maxRetentionCap+1).Scan(&auditRows); err != nil {
 		return fmt.Errorf("validate state audit schema: %w", err)
 	}
-	if auditRows > maxHistory {
+	if auditRows > maxRetentionCap {
 		return ErrIntegrity
 	}
 	if err := tx.Commit(); err != nil {
@@ -428,7 +492,7 @@ func (s *Store) putSettings(ctx context.Context, expected *Settings, settings Se
 		if _, err := tx.ExecContext(ctx, "UPDATE settings SET project = ?, backup_directory = ? WHERE id = 1", settings.Project, settings.BackupDirectory); err != nil {
 			return false, fmt.Errorf("save settings: %w", err)
 		}
-		if err := writeAudit(ctx, tx, "settings_updated"); err != nil {
+		if err := s.writeAudit(ctx, tx, "settings_updated"); err != nil {
 			return false, err
 		}
 	}
@@ -450,8 +514,8 @@ func (s *Store) History(ctx context.Context, limit int) (entries []Entry, result
 	if limit <= 0 {
 		return nil, ErrInvalidLimit
 	}
-	limit = min(limit, maxHistory)
-	rows, err := s.db.QueryContext(ctx, "SELECT id, occurred_at, action FROM audit_history ORDER BY id DESC LIMIT ?", limit)
+	limit = min(limit, s.auditLimit())
+	rows, err := s.db.QueryContext(ctx, "SELECT id, occurred_at, action, subject FROM audit_history ORDER BY id DESC LIMIT ?", limit)
 	if err != nil {
 		return nil, fmt.Errorf("list audit history: %w", err)
 	}
@@ -464,7 +528,7 @@ func (s *Store) History(ctx context.Context, limit int) (entries []Entry, result
 	entries = make([]Entry, 0)
 	for rows.Next() {
 		var entry Entry
-		if err := rows.Scan(&entry.ID, &entry.At, &entry.Action); err != nil {
+		if err := rows.Scan(&entry.ID, &entry.At, &entry.Action, &entry.Subject); err != nil {
 			return nil, fmt.Errorf("read an audit event: %w", err)
 		}
 		entries = append(entries, entry)

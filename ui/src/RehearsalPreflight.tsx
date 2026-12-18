@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { InventoryError, observationRecent, observeRehearsalHosts, type HostPreflight } from './hosts-dns-api'
+import { formatDateTime } from './format'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
@@ -8,12 +9,16 @@ import { Heading, Text } from './yads/components/Text'
 function HostReport({ title, report }: { title: string; report: HostPreflight }) {
   const bytes = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
   const busy = report.ports.filter(port => port.busy)
+  const unknownForwarding = report.ports.filter(port => port.state === 'unknown_forwarding')
   return <div className="min-w-0">
     <Heading level={4} size="base">{title}</Heading>
     <Text className="wrap-anywhere">Compose project: {report.project} · {bytes.format(report.freeBytes / 2 ** 30)} GiB free</Text>
     <Text>{busy.length ? 'Occupied listeners: ' + busy.map(port => port.protocol.toUpperCase() + ' ' + port.port).join(', ')
       : 'No occupied listeners reported for the checked ports.'}</Text>
-    <Text color="subtle">Checked {new Date(report.observedAt).toLocaleTimeString()} · {report.ports.length} listeners sampled</Text>
+    {unknownForwarding.length > 0 && (
+      <Text color="subtle">Forwarding / NAT could not be inspected cleanly on: {unknownForwarding.map(port => port.protocol.toUpperCase() + ' ' + port.port).join(', ')}.</Text>
+    )}
+    <Text color="subtle">Checked {formatDateTime(report.observedAt)} · {report.ports.length} listeners sampled</Text>
   </div>
 }
 
