@@ -177,6 +177,7 @@ func (e *inventoryEndpoints) routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/staged-archives/{id}/recovery-challenge", e.archive.cancelRecoveryChallenge)
 	mux.HandleFunc("POST /api/v1/staged-archives/{id}/recovery-receipt", e.archive.acceptRecoveryReceipt)
 	mux.HandleFunc("GET /api/v1/rehearsal-draft", e.readRehearsal)
+	mux.HandleFunc("GET /api/v1/rehearsal-draft/migration-gate/{id}", e.readMigrationGate)
 	mux.HandleFunc("PUT /api/v1/rehearsal-draft", e.saveRehearsal)
 	mux.HandleFunc("POST /api/v1/rehearsal-draft/preflight", e.checkRehearsalHosts)
 	mux.HandleFunc("POST /api/v1/rehearsal-draft/recovery-reference", e.bindRehearsalRecovery)

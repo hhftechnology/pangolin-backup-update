@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -148,9 +149,10 @@ func computeLegacyRehearsalIdentity(src, dst Host, relevant []Domain, selection 
 
 type RehearsalDraft struct {
 	RehearsalSnapshot
-	Revision int64  `json:"revision"`
-	SavedAt  string `json:"savedAt"`
-	Stale    bool   `json:"stale"`
+	Revision                int64  `json:"revision"`
+	SavedAt                 string `json:"savedAt"`
+	Stale                   bool   `json:"stale"`
+	InventoryIdentitySHA256 string `json:"-"`
 }
 
 func rehearsalSnapshot(ctx context.Context, tx *sql.Tx, selection RehearsalSelection) (RehearsalSnapshot, [32]byte, [32]byte, error) {
@@ -309,7 +311,7 @@ func (s *Store) SaveRehearsal(ctx context.Context, expected int64, selection Reh
 	if err := tx.Commit(); err != nil {
 		return result, fmt.Errorf("commit rehearsal draft: %w", err)
 	}
-	return RehearsalDraft{RehearsalSnapshot: snapshot, Revision: previous + 1, SavedAt: now}, nil
+	return RehearsalDraft{RehearsalSnapshot: snapshot, Revision: previous + 1, SavedAt: now, InventoryIdentitySHA256: hex.EncodeToString(identity[:])}, nil
 }
 
 func (s *Store) Rehearsal(ctx context.Context) (result *RehearsalDraft, resultErr error) {
@@ -339,6 +341,9 @@ func readRehearsal(ctx context.Context, tx *sql.Tx) (*RehearsalDraft, error) {
 	switch {
 	case err == nil:
 		draft.Stale = !slices.Equal(inventoryIdentity, current[:]) && !slices.Equal(inventoryIdentity, legacy[:])
+		if !draft.Stale {
+			draft.InventoryIdentitySHA256 = hex.EncodeToString(current[:])
+		}
 	case errors.Is(err, ErrInventoryMissing), errors.Is(err, ErrRehearsalSelection), errors.Is(err, ErrRehearsalRecordType):
 		draft.Stale = true
 	default:

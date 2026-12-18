@@ -9,6 +9,8 @@ import { Input } from './yads/components/Input/Input'
 import { Heading, Text } from './yads/components/Text'
 import { RehearsalRecovery } from './RehearsalRecovery'
 import { RehearsalPreflight } from './RehearsalPreflight'
+import { MigrationGateReview } from './MigrationGateReview'
+import { MigrationSetup } from './MigrationSetup'
 import { RouteParityReview } from './RouteParityReview'
 import { focusRing } from './yads/lib/focus'
 import { InventoryError, literalAddress, observationRecent, observeDNS, readInventory, readRehearsal, saveRehearsal, type DNSObservation, type Inventory, type RehearsalDraft } from './hosts-dns-api'
@@ -152,6 +154,8 @@ export function Rehearsal() {
       <Banner type="danger" title="Couldn’t load the rehearsal workspace" />
       <div><Button onClick={reload}>Retry</Button></div>
     </Card> : !inventory ? <Text role="status">Loading rehearsal workspace…</Text> : <>
+      <MigrationSetup key={generation + ':' + source + ':' + destination} source={selectedSource}
+        destination={destinationOptions.find(host => host.id === destination)} credentialRefs={inventory.credentialRefs} mapped={records.length} />
       <Card padding={4} className="sm:p-6">
         <form className="flex flex-col gap-4" aria-labelledby="rehearsal-selection-title" onSubmit={submit}>
           <Heading id="rehearsal-selection-title" level={3} size="lg">Choose what to rehearse</Heading>
@@ -238,6 +242,8 @@ export function Rehearsal() {
         <RehearsalPreflight revision={draft.revision} />
         <RehearsalRecovery draft={draft} onAttached={setDraft} />
         <RouteParityReview draft={draft} />
+        <MigrationGateReview key={draft.revision + ':' + (draft.recoveryReference?.stageReviewSha256 ?? '')}
+          revision={draft.revision} />
       </div>}
     </>}
   </div>

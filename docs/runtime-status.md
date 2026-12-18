@@ -414,3 +414,15 @@ reference per revision. The controller checks the exact staging job, review,
 receipt and encrypted copy in the current vault before binding it. A new
 revision does not inherit that reference. This is historical evidence, not
 a retention hold, source identity, VPS verification or authorization.
+
+
+### Review the migration gate
+
+`GET /api/v1/rehearsal-draft/migration-gate/{revision}` runs an authenticated,
+read-only review of the saved revision. The review fingerprint binds the exact
+current inventory, Compose project, and any isolated receipt rechecked against
+the primary encrypted copy. A changed revision is rejected, and missing,
+changed, stale, or quarantined backup evidence does not qualify. Only one vault
+operation at a time can be checked; no files are changed. This review is not
+a destination service verification, authoritative DNS check, or a cutover
+approval. It never applies changes to a destination or to DNS.

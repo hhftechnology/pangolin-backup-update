@@ -23,6 +23,8 @@ let settingsRequests = 0
 let settingsMode = 'ok'
 let receivedPayload
 let receivedOrigin
+let migrationDraftFixture
+let migrationGateRequests = []
 let inventoryFail = false
 let inventoryWrites = []
 let inventoryHosts = []
@@ -204,6 +206,24 @@ before(async () => {
     if (req.url?.startsWith('/api/v1/activity') && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ entries }))
+      return
+    }
+    if (migrationDraftFixture && req.url === '/api/v1/rehearsal-draft') {
+      if (req.method === 'PUT') {
+        for await (const chunk of req) { assert.ok(chunk.length) }
+        migrationDraftFixture = { ...migrationDraftFixture, revision: migrationDraftFixture.revision + 1 }
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ draft: migrationDraftFixture }))
+      return
+    }
+    const gateRoute = /^\/api\/v1\/rehearsal-draft\/migration-gate\/(\d+)$/.exec(req.url)
+    if (gateRoute) {
+      const revision = Number(gateRoute[1])
+      migrationGateRequests.push(revision)
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        revision, planSha256: 'a'.repeat(64), cutoverAllowed: false, recovery: 'not-attached',
+        blockers: ['verified_restore_required', 'cutover_not_available'],
+      }))
       return
     }
     const inventoryRoute = /^\/api\/v1\/(hosts|domains)(?:\/(\d+)(?:\/(check|preflight|provider-check))?)?$/.exec(req.url)
@@ -911,5 +931,39 @@ test('RecoveryReadiness, Updates, Incident routes and axe-core WCAG AA checks pa
     assert.equal(noOverflow, true, `unexpected horizontal overflow at 320px on ${hash || '#overview'}`)
     const results = await new AxePuppeteer(page).withTags(['wcag2a', 'wcag2aa']).analyze()
     assert.deepEqual(results.violations, [], `axe WCAG AA violations on ${hash || '#overview'}: ${JSON.stringify(results.violations)}`)
+  }
+}))
+
+test('migration gates are checked explicitly and cleared when the draft revision changes', () => withPage(async page => {
+  const source = { id: 1, name: 'Source VPS', ip: '1.1.1.1', role: 'source', sshPort: 22, sshUser: 'pabu',
+    credentialRef: 'mounted-gateway', hostKeyFingerprint: 'SHA256:' + 'A'.repeat(43) }
+  const destination = { ...source, id: 2, name: 'Destination VPS', ip: '9.9.9.9', role: 'destination',
+    hostKeyFingerprint: 'SHA256:' + 'B'.repeat(43) }
+  const record = { id: 1, name: 'existing.example.net', recordType: 'A', provider: 'manual', hostId: 1, expectedIp: '1.1.1.1', zoneId: '' }
+  inventoryHosts = [source, destination]
+  inventoryDomains = [record]
+  migrationDraftFixture = { revision: 1, savedAt: '2026-12-17T00:00:00Z', stale: false, source, destination,
+    selection: { sourceId: 1, destinationId: 2, destinationIpv4: '9.9.9.9', domainIds: [1] },
+    records: [{ ...record, sourceIp: '1.1.1.1', destinationIp: '9.9.9.9' }], blockers: ['cutover_not_available'] }
+  try {
+    await page.goto(origin, { waitUntil: 'domcontentloaded' })
+    await page.click('[aria-label="Main navigation"] a[href="#rehearsal"]')
+    await page.waitForSelector('::-p-aria(Review saved migration)')
+    assert.deepEqual(migrationGateRequests, [])
+    await page.locator('::-p-aria([name="Review saved migration"][role="button"])').click()
+    await page.waitForFunction(() => document.querySelector('[aria-label="Migration gate result"]')?.textContent.includes('No recovery evidence attached'))
+    assert.match(await page.$eval('[aria-label="Migration gate result"]', el => el.textContent), /cannot apply a cutover/)
+    assert.deepEqual(migrationGateRequests, [1])
+
+    await page.locator('::-p-aria([name="Save rehearsal draft"][role="button"])').click()
+    await page.waitForFunction(() => document.body.innerText.includes('Explicitly check saved revision 2'))
+    assert.equal(await page.$eval('[aria-label="Migration gate result"]', el => el.textContent), '')
+    assert.deepEqual(migrationGateRequests, [1])
+    await page.locator('::-p-aria([name="Review saved migration"][role="button"])').click()
+    await page.waitForFunction(() => document.querySelector('[aria-label="Migration gate result"]')?.textContent.includes('No recovery evidence attached'))
+    assert.deepEqual(migrationGateRequests, [1, 2])
+  } finally {
+    migrationDraftFixture = undefined
+    migrationGateRequests = []
   }
 }))

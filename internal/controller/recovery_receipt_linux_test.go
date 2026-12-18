@@ -173,6 +173,16 @@ func TestMigrationRecoveryReferenceBindsExactDraftAndCiphertext(t *testing.T) {
 	revision := int64(0)
 	draftPayload := rehearsalPayload{ExpectedRevision: &revision, SourceID: src.ID, DestinationID: dst.ID, DomainIDs: []int64{rec.ID}, DestinationIPv4: "8.8.4.4"}
 	assertStatus(t, req("PUT", "/rehearsal-draft", draftPayload), 200)
+	const gatePath = "/rehearsal-draft/migration-gate/1"
+	assertStatus(t, inventoryRequest(t, h, "GET", gatePath, nil, "", false), 401)
+	assertStatus(t, req("GET", "/rehearsal-draft/migration-gate/2", nil), 409)
+	assertStatus(t, req("POST", gatePath, nil), 405)
+	blank := assertDecoded[migrationGate](t, req("GET", gatePath, nil), 200)
+	if blank.CutoverAllowed || blank.Recovery != "not-attached" || blank.ArchiveSHA256 != "" ||
+		!isRetentionDigest(blank.PlanSHA256) || !slices.Contains(blank.Blockers, "verified_restore_required") {
+		t.Fatalf("unattached migration gate: %+v", blank)
+	}
+
 	data := []byte("stable fixture encrypted-file bytes")
 	digest := sha256.Sum256(data)
 	now := time.Now()
@@ -217,8 +227,38 @@ func TestMigrationRecoveryReferenceBindsExactDraftAndCiphertext(t *testing.T) {
 		!slices.Contains(saved.Blockers, "cutover_not_available") || !slices.Contains(saved.Blockers, "verified_restore_required") {
 		t.Fatalf("reference or held gates did not persist: %+v", saved)
 	}
+	boundResponse := req("GET", gatePath, nil)
+	bound := assertDecoded[migrationGate](t, boundResponse, 200)
+	if bound.CutoverAllowed || bound.Recovery != "isolated-only" || bound.ArchiveSHA256 != body.Digest ||
+		!isRetentionDigest(bound.PlanSHA256) || bound.PlanSHA256 == blank.PlanSHA256 ||
+		slices.Contains(bound.Blockers, "verified_restore_required") ||
+		!slices.Contains(bound.Blockers, "destination_service_verification_required") ||
+		!slices.Contains(bound.Blockers, "authoritative_dns_required") || !slices.Contains(bound.Blockers, "cutover_not_available") {
+		t.Fatalf("isolated verification incorrectly classified: %+v", bound)
+	}
+	privateDraft, err := e.db.Rehearsal(t.Context())
+	if err != nil || privateDraft == nil || !isRetentionDigest(privateDraft.InventoryIdentitySHA256) {
+		t.Fatalf("missing private inventory identity: %v", err)
+	}
+	if strings.Contains(boundResponse.Body.String(), receipt.Signature) || strings.Contains(boundResponse.Body.String(), privateDraft.InventoryIdentitySHA256) {
+		t.Fatal("migration gate returned private binding material")
+	}
+	again := assertDecoded[migrationGate](t, req("GET", gatePath, nil), 200)
+	if again.PlanSHA256 != bound.PlanSHA256 {
+		t.Fatal("unchanged gate binding was not stable")
+	}
+	if err := os.WriteFile(file, []byte("changed vault copy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	changed := assertDecoded[migrationGate](t, req("GET", gatePath, nil), 200)
+	if changed.CutoverAllowed || changed.Recovery != "not-current" || changed.ArchiveSHA256 != "" ||
+		changed.PlanSHA256 == bound.PlanSHA256 || !slices.Contains(changed.Blockers, "verified_restore_required") {
+		t.Fatalf("changed archive still admitted: %+v", changed)
+	}
+
 	revision = 1
 	assertStatus(t, req("PUT", "/rehearsal-draft", draftPayload), 200)
+	assertStatus(t, req("GET", gatePath, nil), 409)
 	assertStatus(t, req("POST", path, body), 409)
 	if d := assertDecoded[rehearsalResponse](t, req("GET", "/rehearsal-draft", nil), 200).Draft; d.Revision != 2 || d.RecoveryReference != nil {
 		t.Fatalf("a new revision inherited a historical reference: %+v", d)
