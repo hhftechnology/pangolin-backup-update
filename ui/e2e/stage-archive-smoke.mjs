@@ -121,13 +121,71 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
       await page.reload()
       await page.locator('summary::-p-text(Stage a recovery copy)').click()
       await page.locator('button::-p-text(Check staging status)').click()
-      await page.waitForFunction(() => document.body.innerText.includes('Recovery copy staged. Services have not been started or verified.'))
+      await page.waitForFunction(() => document.body.innerText.includes('Recovery copy staged. Staging did not start any services.'))
       assert.equal((await post({ action: 'approve', jobId: review.jobId, ciphertextSHA256: review.ciphertextSHA256,
         reviewSha256: review.reviewSha256 })).status, 409)
       if (process.env.PABU_TEST_WORKER_CAPTURE) {
         await page.evaluate(() => [...document.querySelectorAll('summary')].find(el =>
           el.textContent?.includes('Stage a recovery copy'))?.scrollIntoView({ block: 'center' }))
         await page.screenshot({ path: process.env.PABU_TEST_WORKER_CAPTURE, type: 'webp', quality: 90 })
+      }
+      if (process.env.PABU_TEST_RECEIPT_KEY) {
+        const postEvidence = (suffix, body) => fetch(new URL(`/api/v1/staged-archives/${config.stageId}/${suffix}`, origin), {
+          method: 'POST', signal: AbortSignal.timeout(10_000), body: JSON.stringify(body),
+          headers: { authorization: auth, origin: origin.origin, 'content-type': 'application/json' },
+        })
+        const body = { ciphertextSHA256: review.ciphertextSHA256, stageJobId: review.jobId, stageReviewSha256: review.reviewSha256 }
+        assert.equal((await postEvidence('recovery-challenge', { ...body, stageJobId: 'not-a-prepared-job' })).status, 409)
+        const temp = await mkdtemp(join(tmpdir(), 'pabu-worker-evidence-'))
+        const cdp = await page.createCDPSession()
+        try {
+          await cdp.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: temp })
+          await page.locator('summary::-p-text(Verify isolated services for this job)').click()
+          const [issued] = await Promise.all([
+            page.waitForResponse(response => response.url().endsWith('/recovery-challenge')),
+            page.locator('button[aria-label="Download challenge for this staging job"]').click(),
+          ])
+          assert.equal(issued.status(), 201)
+          const challenge = await issued.json()
+          assert.equal(challenge.stageJobId, review.jobId)
+          assert.equal(challenge.stageReviewSha256, review.reviewSha256)
+          assert.equal((await postEvidence('recovery-challenge', { ciphertextSHA256: review.ciphertextSHA256 })).status, 409)
+          const resumed = await postEvidence('recovery-challenge', body)
+          assert.equal(resumed.status, 200)
+          assert.deepEqual(await resumed.json(), challenge)
+          const key = await readFile(process.env.PABU_TEST_RECEIPT_KEY)
+          const signFixture = (c, prefix) => {
+            const receipt = { challenge: c, profile: c.profile ?? 'pabu-isolated-https-gerbil-newt-crowdsec-v1',
+              completedAt: c.issuedAt, signature: '' }
+            receipt.signature = sign(null, Buffer.from(prefix + JSON.stringify(receipt)), key).toString('hex')
+            return receipt
+          }
+          const { stageJobId, stageReviewSha256, ...legacy } = challenge
+          const v1 = signFixture(legacy, 'pabu:isolated-rescue-receipt:v1\0')
+          assert.equal((await postEvidence('recovery-receipt', v1)).status, 409)
+          const swapped = signFixture({ ...challenge, stageJobId: 'not-this-job' }, 'pabu:isolated-rescue-stage-receipt:v2\0')
+          assert.equal((await postEvidence('recovery-receipt', swapped)).status, 409)
+          const bound = signFixture(challenge, 'pabu:isolated-rescue-stage-receipt:v2\0')
+          const file = join(temp, 'job-receipt.json')
+          await writeFile(file, JSON.stringify({ receipt: bound }), { mode: 0o600 })
+          const input = await page.waitForSelector(`#recovery-receipt-${config.stageId}-${review.jobId}`)
+          await input.uploadFile(file)
+          await page.locator('button::-p-text(Record this job’s rehearsal receipt)').click()
+          await page.waitForFunction(() => document.body.innerText.includes('Signed isolated service checks verified for this job'))
+          assert.equal((await postEvidence('recovery-receipt', bound)).status, 409)
+          const history = (await (await client('GET')).json()).history
+          assert.equal(history.find(item => item.stageId === config.stageId)?.recoveryVerifiedStageJob, review.jobId)
+          // The browser fixture signs a test receipt; actual isolated services are tested separately in Docker CI.
+          if (process.env.PABU_TEST_JOB_RECEIPT_CAPTURE) {
+            await page.evaluate(() => [...document.querySelectorAll('summary')].find(el =>
+              el.textContent?.includes('Verify isolated services for this job'))?.scrollIntoView({ block: 'center' }))
+            await page.screenshot({ path: process.env.PABU_TEST_JOB_RECEIPT_CAPTURE, type: 'webp', quality: 90 })
+          }
+          console.log('PASS: the real UI/controller recorded the scoped signed test receipt and refused generic or swapped proof')
+        } finally {
+          await cdp.detach()
+          await rm(temp, { recursive: true, force: true })
+        }
       }
       console.log('PASS: browser review, authorized staging and reconnect used the real private worker; replay refused')
     }
@@ -245,7 +303,7 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
       await page.locator(`button[aria-label="Check stored copy of ${config.stageId}.age"]`).click()
       await page.waitForFunction(() => document.body.innerText.includes('Encrypted bytes match. Restore not tested.'))
     }
-    if (process.env.PABU_TEST_RECEIPT_KEY) {
+    if (process.env.PABU_TEST_RECEIPT_KEY && process.env.PABU_TEST_RESCUE_WORKER !== '1') {
       const post = (suffix, body) => fetch(new URL(`/api/v1/staged-archives/${config.stageId}/${suffix}`, origin), {
         method: 'POST', signal: AbortSignal.timeout(8000), body: JSON.stringify(body),
         headers: { authorization: auth, origin: origin.origin, 'content-type': 'application/json' },

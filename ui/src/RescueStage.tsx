@@ -1,4 +1,6 @@
 import { useRef, useState } from 'react'
+import { RecoveryEvidence } from './RecoveryEvidence'
+import type { ArchiveHistoryEntry, StageArchive } from './stage-archive-api'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Text } from './yads/components/Text'
@@ -40,7 +42,10 @@ async function stageRequest(backupId: string, body: object, deadline: number): P
   return value
 }
 
-export function RescueStage({ backupId, digest }: { backupId: string; digest: string }) {
+export function RescueStage({ entry, digest, disabled, onVerified }: {
+  entry: ArchiveHistoryEntry; digest: string; disabled: boolean; onVerified: (next: StageArchive) => void
+}) {
+  const backupId = entry.stageId
   const storageKey = `pabu-rescue-stage:${backupId}:${digest}`
   const [job, setJob] = useState<Job | undefined>(() => {
     try {
@@ -65,7 +70,7 @@ export function RescueStage({ backupId, digest }: { backupId: string; digest: st
   }
 
   async function act(action: 'preview' | 'approve' | 'status') {
-    if (inFlight.current || (action !== 'preview' && !job) ||
+    if (disabled || inFlight.current || (action !== 'preview' && !job) ||
       (action === 'approve' && job?.submitted) || (action === 'preview' && job?.submitted && outcome !== 'failed')) return
     inFlight.current = true
     setBusy(true)
@@ -107,7 +112,7 @@ export function RescueStage({ backupId, digest }: { backupId: string; digest: st
     <summary className="cursor-pointer">Stage a recovery copy</summary>
     <div className="flex min-w-0 flex-col items-start gap-2">
       <Text color="subtle">Review this backup on the enrolled worker. Approval writes a new private copy there; it does not start services or change DNS.</Text>
-      {(!job || outcome === 'failed') && <Button appearance="secondary" disabled={busy} onClick={() => { void act('preview') }}>
+      {(!job || outcome === 'failed') && <Button appearance="secondary" disabled={busy || disabled} onClick={() => { void act('preview') }}>
         Review recovery staging
       </Button>}
       {job && <>
@@ -119,13 +124,18 @@ export function RescueStage({ backupId, digest }: { backupId: string; digest: st
           <Text className="wrap-anywhere">{job.review.reviewSha256}</Text>
         </details>
         {job.submitted ?
-          <Button appearance="secondary" disabled={busy} onClick={() => { void act('status') }}>Check staging status</Button> :
-          <Button appearance="secondary" disabled={busy} onClick={() => { void act('approve') }}>Approve and stage this backup</Button>}
+          <Button appearance="secondary" disabled={busy || disabled} onClick={() => { void act('status') }}>Check staging status</Button> :
+          <Button appearance="secondary" disabled={busy || disabled} onClick={() => { void act('approve') }}>Approve and stage this backup</Button>}
       </>}
+      {job && outcome === 'prepared' && entry.recoveryEvidenceAvailable &&
+        <RecoveryEvidence key={job.review.jobId} entry={entry} disabled={disabled || busy} onVerified={onVerified}
+          stage={{ stageJobId: job.review.jobId, stageReviewSha256: job.review.reviewSha256 }} />}
+      {job && entry.recoveryVerifiedStageJob === job.review.jobId && entry.recoveryVerifiedStageReview === job.review.reviewSha256 &&
+        <Text>Signed isolated service checks verified for this job. Live cutover has not been verified.</Text>}
       {error && <Banner type="danger" title={error} />}
       <div role="status">
         {busy ? <Text>Waiting for the staging worker…</Text> :
-          outcome === 'prepared' ? <Text>Recovery copy staged. Services have not been started or verified.</Text> :
+          outcome === 'prepared' ? <Text>Recovery copy staged. Staging did not start any services.</Text> :
           outcome === 'failed' ? <Text>Staging failed. Check the recovery workstation before reviewing a new job.</Text> :
           job?.submitted ? <Text>Staging result not yet confirmed. Check this job rather than approving it again.</Text> :
           job ? <Text>Review ready. Nothing has been written.</Text> : null}

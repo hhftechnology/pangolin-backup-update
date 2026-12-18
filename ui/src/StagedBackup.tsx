@@ -62,7 +62,7 @@ function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checkin
               <time dateTime={entry.recoveryVerifiedAt}>{dateTime.format(new Date(entry.recoveryVerifiedAt))}</time>.
               Verified profile: {recoveryProfileLabel(entry.recoveryProfile)}. This is not a current vault or cutover check.</Text>}
             {entry.rescueStageAvailable && entry.ciphertextSHA256 &&
-              <RescueStage key={`stage-${entry.ciphertextSHA256}`} backupId={entry.stageId} digest={entry.ciphertextSHA256} />}
+              <RescueStage key={`stage-${entry.ciphertextSHA256}`} entry={entry} digest={entry.ciphertextSHA256} disabled={disabled} onVerified={onEvidence} />}
             {entry.offlineRescueAvailable && entry.ciphertextSHA256 &&
               <OfflineRescue key={entry.ciphertextSHA256} archiveId={entry.stageId} digest={entry.ciphertextSHA256} />}
             {entry.recoveryEvidenceAvailable && <RecoveryEvidence entry={entry} disabled={disabled} onVerified={onEvidence} />}

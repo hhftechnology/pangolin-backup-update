@@ -49,7 +49,6 @@ func (s *Store) IssueRecoveryChallenge(ctx context.Context, id, verifier string,
 	  stage_id = excluded.stage_id, verifier = excluded.verifier, nonce = excluded.nonce, scope = excluded.scope,
 	  digest = excluded.digest, issued = excluded.issued, expires = excluded.expires
 	 WHERE pending_recovery_challenge.expires <= ? OR pending_recovery_challenge.scope != excluded.scope
-	    OR pending_recovery_challenge.verifier != excluded.verifier
 	`, pendingRecoveryVerifier(verifier, c), c.Nonce, c.IssuedAt, c.ExpiresAt, id, c.Scope, c.ArchiveSHA256, now.Unix())
 	return recoveryWriteResult(result, err)
 }
@@ -73,6 +72,7 @@ func (s *Store) PendingRecoveryChallenge(ctx context.Context, id, verifier strin
 		return c, fmt.Errorf("read active recovery challenge: %w", err)
 	}
 	c.Profile = selection.Profile
+	c.StageJobID, c.StageReviewSHA256 = selection.StageJobID, selection.StageReviewSHA256
 	if !c.ValidAt(now) {
 		return rescueproof.Challenge{}, ErrRecoveryChallengeChanged
 	}
@@ -125,6 +125,10 @@ func (s *Store) RecordRecoveryReceipt(ctx context.Context, id, verifier string, 
 // Keep legacy pending challenges usable while binding new pending rows to
 // the exact required profile without changing the stored verifier for receipts.
 func pendingRecoveryVerifier(verifier string, c rescueproof.Challenge) string {
+	if c.StageBound() {
+		sum := sha256.Sum256([]byte("pabu:pending-recovery-stage:v2\x00" + verifier + "\x00" + c.Profile + "\x00" + c.StageJobID + "\x00" + c.StageReviewSHA256))
+		return hex.EncodeToString(sum[:])
+	}
 	if c.Profile == "" {
 		return verifier
 	}

@@ -831,7 +831,11 @@ verify_operator_receipt() {
   local report=$1
   jq -r '.receipt.signature' "$report" | python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))' > "$lab/receipt.sig"
   {
-    printf 'pabu:isolated-rescue-receipt:v1\0'
+    if jq -e '.receipt.challenge.stageJobId' "$report" >/dev/null; then
+      printf 'pabu:isolated-rescue-stage-receipt:v2\0'
+    else
+      printf 'pabu:isolated-rescue-receipt:v1\0'
+    fi
     jq -cj '.receipt | .signature = ""' "$report"
   } > "$lab/receipt.message"
   openssl pkeyutl -verify -rawin -pubin -inkey "$lab/receipt-pub.pem" \
@@ -882,14 +886,19 @@ stage_review=$(jq -er '.reviewSha256' "$lab/stage-review.json")
 "$binary" verify-enrolled-rescue "${stage_args[@]}" --review "$stage_review" > "$lab/staged-match.json"
 jq -e --slurpfile review "$lab/stage-review.json" \
   '.stageReview == $review[0] and .stagedCopyMatches and (.servicesVerified|not)' "$lab/staged-match.json" >/dev/null
-# Drop the receipt-key flag from the previously verified transport invocation.
-"$binary" "${transport_args[@]:0:${#transport_args[@]}-2}" --archive "$lab/transport-only.age" \
-  --expected-sha256 "$expected_transport" --stage-enrollment "$lab/approved-enrollment.json" \
-  --stage-job approved-transport --stage-backup transport --stage-review "$stage_review" > "$lab/staged-boot.json"
-jq -e --slurpfile review "$lab/stage-review.json" \
+issued=$(date +%s)
+jq -nce --arg nonce "$(openssl rand -hex 32)" --arg scope "$(openssl rand -hex 32)" \
+  --arg archive "$expected_transport" --arg review "$stage_review" --argjson issued "$issued" --argjson expires "$((issued+600))" \
+  '{nonce:$nonce,scope:$scope,archiveSha256:$archive,issuedAt:$issued,expiresAt:$expires,profile:"pabu-isolated-https-gerbil-newt-no-crowdsec-v1",stageJobId:"approved-transport",stageReviewSha256:$review}' \
+  > "$lab/staged-boot-challenge.json"
+"$binary" "${transport_args[@]}" --archive "$lab/transport-only.age" --expected-sha256 "$expected_transport" \
+  --stage-enrollment "$lab/approved-enrollment.json" --stage-job approved-transport --stage-backup transport --stage-review "$stage_review" \
+  --receipt-challenge-file "$lab/staged-boot-challenge.json" > "$lab/staged-boot.json"
+jq -e --slurpfile review "$lab/stage-review.json" --slurpfile challenge "$lab/staged-boot-challenge.json" \
   '.stageReview == $review[0] and .stagedCopyMatches and .setupComplete and .accountPresent and .relayVerified and
-    .tunnelVerified and .noCrowdSecStateVerified and (.canCutOver|not) and (has("receipt")|not)' "$lab/staged-boot.json" >/dev/null
-printf '%s\n' 'Matched the approved staged job tree and independently booted the same encrypted copy in the pinned no-CrowdSec profile.'
+    .tunnelVerified and .noCrowdSecStateVerified and (.canCutOver|not) and .receipt.challenge == $challenge[0]' "$lab/staged-boot.json" >/dev/null
+verify_operator_receipt "$lab/staged-boot.json"
+printf '%s\n' 'OpenSSL verified the job-bound receipt after the pinned isolated service and route checks.'
 
 test -z "$(docker ps -aq --filter 'label=com.docker.compose.project' --filter 'name=pabu-https-')"
 printf '%s\n' 'Operator rehearsal verified the exact isolated marker through the existing Newt identity; direct access and the stopped-Newt path failed.'

@@ -11,7 +11,7 @@ export const crowdSecRecoveryProfile = 'pabu-isolated-https-gerbil-newt-crowdsec
 export const transportRecoveryProfile = 'pabu-isolated-https-gerbil-newt-no-crowdsec-v1'
 export type RecoveryProfile = typeof crowdSecRecoveryProfile | typeof transportRecoveryProfile
 
-export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string; protected?: boolean; retention?: RetentionHold; recoveryVerifiedAt?: string; recoveryEvidenceAvailable?: boolean; recoveryProfile?: RecoveryProfile; quarantined?: boolean; encryptedExportAvailable?: boolean; offlineRescueAvailable?: boolean; rescueStageAvailable?: boolean }
+export type ArchiveHistoryEntry = ArchiveAttempt & { stageId: string; protected?: boolean; retention?: RetentionHold; recoveryVerifiedAt?: string; recoveryVerifiedStageJob?: string; recoveryVerifiedStageReview?: string; recoveryEvidenceAvailable?: boolean; recoveryProfile?: RecoveryProfile; quarantined?: boolean; encryptedExportAvailable?: boolean; offlineRescueAvailable?: boolean; rescueStageAvailable?: boolean }
 
 export type StageArchive = ({ enabled: false; attempt: null; history: ArchiveHistoryEntry[] } |
   { enabled: true; history: ArchiveHistoryEntry[]; source: 'staged' | 'pangolin-sqlite' | 'pangolin-bundle'; stageId: string; archiveName: string; attempt: ArchiveAttempt | null }) & { retentionKeep?: number; retentionReviewAvailable?: boolean; retentionQuarantineAvailable?: boolean }
@@ -42,6 +42,9 @@ function isHistoryEntry(value: unknown): value is ArchiveHistoryEntry {
       value.recoveryProfile === transportRecoveryProfile) && value.recoveryEvidenceAvailable === true)) &&
     (value.recoveryEvidenceAvailable === undefined || (value.recoveryEvidenceAvailable === true &&
       value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string')) &&
+    ((value.recoveryVerifiedStageJob === undefined && value.recoveryVerifiedStageReview === undefined) ||
+      (typeof value.recoveryVerifiedStageJob === 'string' && stagePattern.test(value.recoveryVerifiedStageJob) &&
+       typeof value.recoveryVerifiedStageReview === 'string' && /^[0-9a-f]{64}$/.test(value.recoveryVerifiedStageReview) && validDate(value.recoveryVerifiedAt))) &&
     (value.recoveryVerifiedAt === undefined || (validDate(value.recoveryVerifiedAt) &&
       value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string')) &&
     (value.protected !== true || (value.status === 'sealed' && typeof value.ciphertextSHA256 === 'string')) && attempt(value)

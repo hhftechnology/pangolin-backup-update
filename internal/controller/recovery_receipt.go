@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/rescueproof"
+	"github.com/hhftechnology/pangolin-backup-update/internal/rescuestage"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
@@ -63,7 +64,9 @@ func (e *stagedArchiveEndpoints) issueRecoveryChallenge(w http.ResponseWriter, r
 		return
 	}
 	var input struct {
-		CiphertextSHA256 string `json:"ciphertextSHA256"`
+		CiphertextSHA256  string `json:"ciphertextSHA256"`
+		StageJobID        string `json:"stageJobId,omitempty"`
+		StageReviewSHA256 string `json:"stageReviewSha256,omitempty"`
 	}
 	if !decodeInventory(w, r, &input) {
 		return
@@ -77,12 +80,20 @@ func (e *stagedArchiveEndpoints) issueRecoveryChallenge(w http.ResponseWriter, r
 	challenge := rescueproof.Challenge{
 		Nonce: hex.EncodeToString(nonce[:]), Scope: e.scope, ArchiveSHA256: input.CiphertextSHA256,
 		IssuedAt: now.Unix(), ExpiresAt: now.Add(15 * time.Minute).Unix(), Profile: e.config.RecoveryProfile,
+		StageJobID: input.StageJobID, StageReviewSHA256: input.StageReviewSHA256,
 	}
 	if !challenge.ValidAt(now) {
 		problem(w, http.StatusBadRequest, "Select a sealed backup with its recorded fingerprint")
 		return
 	}
 	id := r.PathValue("id")
+	if challenge.StageBound() {
+		if !e.checkPreparedChallenge(w, r, id, challenge) {
+			return
+		}
+		now = time.Now()
+		challenge.IssuedAt, challenge.ExpiresAt = now.Unix(), now.Add(15*time.Minute).Unix()
+	}
 	if err := e.verifier.db.IssueRecoveryChallenge(r.Context(), id, e.verifier.fingerprint, challenge, now); err != nil {
 		if errors.Is(err, state.ErrRecoveryChallengeChanged) {
 			active, readErr := e.verifier.db.PendingRecoveryChallenge(r.Context(), id, e.verifier.fingerprint, challenge, time.Now())
@@ -96,6 +107,37 @@ func (e *stagedArchiveEndpoints) issueRecoveryChallenge(w http.ResponseWriter, r
 		return
 	}
 	respondJSON(w, http.StatusCreated, challenge)
+}
+
+func (e *stagedArchiveEndpoints) checkPreparedChallenge(w http.ResponseWriter, r *http.Request, id string, c rescueproof.Challenge) bool {
+	if e.config.RescueMailbox == "" {
+		problem(w, http.StatusConflict, "The staged job is not enrolled")
+		return false
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+	eligible, err := e.rescueStageEligible(ctx, id, c.ArchiveSHA256)
+	if err != nil {
+		problem(w, http.StatusServiceUnavailable, "Could not check the active backup enrollment")
+		return false
+	}
+	if !eligible {
+		problem(w, http.StatusConflict, "Select the matching sealed backup in the active vault")
+		return false
+	}
+	report, err := rescuestage.Call(ctx, e.config.RescueMailbox, rescuestage.Request{
+		Action: rescuestage.Status, JobID: c.StageJobID, BackupID: id, CiphertextSHA256: c.ArchiveSHA256,
+		ReviewSHA256: c.StageReviewSHA256, Profile: e.rescueWorkerProfile(),
+	})
+	if errors.Is(err, rescuestage.ErrUnavailable) {
+		problem(w, http.StatusServiceUnavailable, "The staging worker did not confirm the prepared job")
+		return false
+	}
+	if err != nil || report.Outcome == nil || report.Outcome.State != "prepared" {
+		problem(w, http.StatusConflict, "The staging worker has no prepared result for this exact job and review")
+		return false
+	}
+	return true
 }
 
 func (e *stagedArchiveEndpoints) acceptRecoveryReceipt(w http.ResponseWriter, r *http.Request) {
@@ -179,6 +221,8 @@ func (e *stagedArchiveEndpoints) attachRecoveryEvidence(entries []archiveHistory
 		if entries[i].ID == id && entries[i].RetentionScope == e.scope &&
 			entries[i].CiphertextSHA256 == receipt.Challenge.ArchiveSHA256 && entries[i].Status == "sealed" {
 			entries[i].RecoveryVerifiedAt = &completed
+			entries[i].RecoveryVerifiedStageJob = receipt.Challenge.StageJobID
+			entries[i].RecoveryVerifiedStageReview = receipt.Challenge.StageReviewSHA256
 			break
 		}
 	}

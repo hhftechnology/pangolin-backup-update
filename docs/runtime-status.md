@@ -372,6 +372,18 @@ original relay and isolated Newt inputs. This rejects a changed prepared
 tree before contacting Docker, requires the planned CrowdSec profile,
 and boots an independent verified extraction, not the mutable stage or
 the archived Compose file. The run reports the matched job and isolated
-service checks. This output is unsigned, cannot be submitted as a signed
-recovery receipt, and does not allow public cutover. Do not mount Docker
-into the controller or the staging worker.
+service checks. Without a job-specific challenge and the enrolled
+verification key, it is unsigned and cannot be submitted as recovery
+evidence. Do not mount Docker into the controller or the staging worker.
+
+To record signed service checks for an exact job in Backups, enable the
+verification key as described in [recovery acceptance](recovery-acceptance.md).
+After the worker confirms preparation, expand **Verify isolated services
+for this job** and download the short-lived challenge. Supply it and the
+separate workstation signer with `--receipt-challenge-file` and
+`--receipt-signing-key-file` on the same staged-job rehearsal command.
+The job-specific signature binds the existing backup, profile, job and
+review fingerprint. Upload only the signed report for that job. A generic
+receipt remains valid for the generic backup workflow, but it cannot
+satisfy a job-specific challenge. Neither an isolated receipt nor a staged
+copy confirms live-deployment health or permits DNS cutover.

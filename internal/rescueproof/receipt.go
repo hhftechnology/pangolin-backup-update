@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"time"
 )
 
@@ -14,12 +15,14 @@ const Profile = "pabu-isolated-https-gerbil-newt-crowdsec-v1"
 const ProfileWithoutCrowdSec = "pabu-isolated-https-gerbil-newt-no-crowdsec-v1"
 
 type Challenge struct {
-	Nonce         string `json:"nonce"`
-	Scope         string `json:"scope"`
-	ArchiveSHA256 string `json:"archiveSha256"`
-	IssuedAt      int64  `json:"issuedAt"`
-	ExpiresAt     int64  `json:"expiresAt"`
-	Profile       string `json:"profile,omitempty"`
+	Nonce             string `json:"nonce"`
+	Scope             string `json:"scope"`
+	ArchiveSHA256     string `json:"archiveSha256"`
+	IssuedAt          int64  `json:"issuedAt"`
+	ExpiresAt         int64  `json:"expiresAt"`
+	Profile           string `json:"profile,omitempty"`
+	StageJobID        string `json:"stageJobId,omitempty"`
+	StageReviewSHA256 string `json:"stageReviewSha256,omitempty"`
 }
 
 type Receipt struct {
@@ -36,9 +39,18 @@ func (c Challenge) RequiredProfile() string {
 	return c.Profile
 }
 
+var stageJobPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+
+// StageBound distinguishes the deliberately job-scoped receipt from legacy
+// archive-only evidence. A partial binding is invalid, not a legacy token.
+func (c Challenge) StageBound() bool {
+	return c.StageJobID != "" || c.StageReviewSHA256 != ""
+}
+
 func (c Challenge) ValidAt(now time.Time) bool {
 	t := now.Unix()
-	return (c.Profile == "" || c.Profile == ProfileWithoutCrowdSec) && isHex(c.Nonce, 32) && isHex(c.Scope, 32) && isHex(c.ArchiveSHA256, 32) &&
+	return (!c.StageBound() || (stageJobPattern.MatchString(c.StageJobID) && isHex(c.StageReviewSHA256, 32))) &&
+		(c.Profile == "" || c.Profile == ProfileWithoutCrowdSec) && isHex(c.Nonce, 32) && isHex(c.Scope, 32) && isHex(c.ArchiveSHA256, 32) &&
 		c.IssuedAt > 0 && c.IssuedAt <= t && t < c.ExpiresAt && c.ExpiresAt-c.IssuedAt <= 20*60
 }
 
@@ -77,7 +89,11 @@ func (r Receipt) message() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append([]byte("pabu:isolated-rescue-receipt:v1\x00"), data...), nil
+	domain := "pabu:isolated-rescue-receipt:v1\x00"
+	if r.Challenge.StageBound() {
+		domain = "pabu:isolated-rescue-stage-receipt:v2\x00"
+	}
+	return append([]byte(domain), data...), nil
 }
 
 func isHex(s string, size int) bool {

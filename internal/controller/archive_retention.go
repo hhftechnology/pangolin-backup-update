@@ -14,14 +14,16 @@ import (
 
 type archiveHistoryEntry struct {
 	state.StageArchiveEntry
-	Retention                 string     `json:"retention,omitempty"`
-	RecoveryVerifiedAt        *time.Time `json:"recoveryVerifiedAt,omitempty"`
-	RecoveryEvidenceAvailable bool       `json:"recoveryEvidenceAvailable,omitempty"`
-	RecoveryProfile           string     `json:"recoveryProfile,omitempty"`
-	Quarantined               bool       `json:"quarantined,omitempty"`
-	OfflineRescueAvailable    bool       `json:"offlineRescueAvailable,omitempty"`
-	RescueStageAvailable      bool       `json:"rescueStageAvailable,omitempty"`
-	EncryptedExportAvailable  bool       `json:"encryptedExportAvailable,omitempty"`
+	Retention                   string     `json:"retention,omitempty"`
+	RecoveryVerifiedAt          *time.Time `json:"recoveryVerifiedAt,omitempty"`
+	RecoveryVerifiedStageJob    string     `json:"recoveryVerifiedStageJob,omitempty"`
+	RecoveryVerifiedStageReview string     `json:"recoveryVerifiedStageReview,omitempty"`
+	RecoveryEvidenceAvailable   bool       `json:"recoveryEvidenceAvailable,omitempty"`
+	RecoveryProfile             string     `json:"recoveryProfile,omitempty"`
+	Quarantined                 bool       `json:"quarantined,omitempty"`
+	OfflineRescueAvailable      bool       `json:"offlineRescueAvailable,omitempty"`
+	RescueStageAvailable        bool       `json:"rescueStageAvailable,omitempty"`
+	EncryptedExportAvailable    bool       `json:"encryptedExportAvailable,omitempty"`
 }
 
 // retentionScope never discloses the source or vault paths to the browser.

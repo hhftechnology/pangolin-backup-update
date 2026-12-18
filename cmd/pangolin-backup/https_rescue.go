@@ -67,9 +67,6 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 		}
 		profile.Relay = &backup.RescueRelay{Hostname: *relayHost, PublicKey: *relayKey}
 	}
-	if stage.supplied() && (challengeFile != "" || signingFile != "") {
-		return errors.New("job-bound rehearsal output is not a signed recovery receipt; run the receipt workflow separately")
-	}
 	if stage.supplied() && (profile.Relay == nil || newtFile == "") {
 		return errors.New("a staged-job rehearsal requires original relay and isolated Newt inputs")
 	}
@@ -83,6 +80,10 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 		challenge, signingKey, err = readRescueReceiptInputs(challengeFile, signingFile, *digest, time.Now())
 		if err != nil {
 			return err
+		}
+		if challenge.StageBound() != stage.supplied() ||
+			(challenge.StageBound() && (stage.JobID != challenge.StageJobID || stage.ReviewSHA256 != challenge.StageReviewSHA256)) {
+			return errors.New("challenge is not for the exact supplied staged job and approval")
 		}
 		switch challenge.RequiredProfile() {
 		case rescueproof.Profile:
@@ -117,6 +118,9 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 			stagedReview, err = stage.check(ctx, reader, key, *digest)
 			if err != nil {
 				return err
+			}
+			if challenge.StageBound() && ((challenge.RequiredProfile() == rescueproof.ProfileWithoutCrowdSec) != (stagedReview.Profile == "without-crowdsec")) {
+				return errors.New("signed challenge profile does not match the stage enrollment")
 			}
 			if stagedReview.Profile == "without-crowdsec" {
 				if crowdSecFile != "" || bouncerFile != "" {
@@ -173,6 +177,14 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 			receipt, err := signedRescueReceipt(report, challenge, signingKey, time.Now())
 			if err != nil {
 				return err
+			}
+			if stage.supplied() {
+				return json.NewEncoder(out).Encode(struct {
+					rescueboot.HTTPSReport
+					StageReview       rescueStageReview   `json:"stageReview"`
+					StagedCopyMatches bool                `json:"stagedCopyMatches"`
+					Receipt           rescueproof.Receipt `json:"receipt"`
+				}{report, stagedReview, true, receipt})
 			}
 			return json.NewEncoder(out).Encode(struct {
 				rescueboot.HTTPSReport
