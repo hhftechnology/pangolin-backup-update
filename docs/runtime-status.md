@@ -88,6 +88,14 @@ source container after reading image metadata. An absent target or source
 drift fails. This check does not test platform compatibility, reserve images,
 or authorize live application.
 
+### Check for a missed scheduled backup
+
+Backups can show that no attempt was recorded for the most recent closed
+slot under a cadence saved in the app. The controller does not infer missed
+slots before the last cadence change or resume, or from an environment-only
+schedule with no recorded start. A slot can still start during its grace
+window. Nothing backfills a missed slot, and no external notice is sent.
+
 ### Dry-run offline Quick Rescue
 
 Under Backups, open **Plan offline Quick Rescue** on an enrolled, sealed recovery

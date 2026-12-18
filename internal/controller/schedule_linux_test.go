@@ -235,3 +235,75 @@ func TestSchedulePauseAPIRequiresEnrollmentOriginAndCurrentRevision(t *testing.T
 		}
 	}
 }
+
+func TestUnrecordedScheduledSlotUsesPersistedCutoff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "private", "controller.sqlite")
+	db, err := state.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cadence := state.ScheduleCadence{Time: "08:00", Timezone: "Asia/Kolkata", Weekdays: "Friday"}
+	slot := time.Date(2026, 12, 18, 2, 30, 0, 0, time.UTC)
+	if _, err := db.SetScheduleCadence(t.Context(), 0, cadence, slot.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = state.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	s, err := NewBackupSchedule(BackupScheduleOptions{Time: cadence.Time, Timezone: cadence.Timezone, Weekdays: cadence.Weekdays})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.db = db
+	control, err := db.ScheduleControl(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(now time.Time, c state.ScheduleControl, want bool) {
+		t.Helper()
+		got, err := s.unrecordedSlot(t.Context(), now, c)
+		if err != nil || (got != nil) != want || (got != nil && !got.Equal(slot)) {
+			t.Fatalf("now=%s: unrecorded=%v want=%t err=%v", now, got, want, err)
+		}
+	}
+	check(slot.Add(9*time.Minute), control, false)
+	check(slot.Add(10*time.Minute), control, true)
+	unknown := control
+	unknown.Cadence = nil
+	check(slot.Add(time.Hour), unknown, false)
+	edited := control
+	edited.ChangedAtMS = slot.UnixMilli()
+	check(slot.Add(time.Hour), edited, false)
+	if _, err := db.SetSchedulePause(t.Context(), control.Revision, true, slot.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	check(slot.Add(time.Hour), control, false) // stale read raced with a pause
+	paused, err := db.ScheduleControl(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(slot.Add(time.Hour), paused, false)
+	if _, err := db.SetSchedulePause(t.Context(), paused.Revision, false, slot.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := db.ScheduleControl(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(slot.Add(2*time.Hour), resumed, false)
+	// A later scheduled attempt has its own status, not an absence.
+	next := slot.AddDate(0, 0, 7)
+	if ok, err := db.ReserveScheduledAtRevision(t.Context(), "scheduled-pangolin-20261225", next, next, "", resumed.Revision); err != nil || !ok {
+		t.Fatalf("could not reserve next slot: %t %v", ok, err)
+	}
+	check(next.Add(time.Hour), resumed, false)
+}

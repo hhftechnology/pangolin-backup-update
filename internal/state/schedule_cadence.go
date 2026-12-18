@@ -23,16 +23,17 @@ type ScheduleCadence struct {
 
 type ScheduleControl struct {
 	SchedulePause
-	Cadence *ScheduleCadence
+	Cadence     *ScheduleCadence
+	ChangedAtMS int64
 }
 
 func (s *Store) ScheduleControl(ctx context.Context) (ScheduleControl, error) {
 	var value ScheduleControl
 	var cadence ScheduleCadence
 	err := s.db.QueryRowContext(ctx, `
-	 SELECT revision, paused, override_time, override_zone, override_days
+	 SELECT revision, paused, changed_at_ms, override_time, override_zone, override_days
 	   FROM schedule_pause WHERE singleton = 1
-	`).Scan(&value.Revision, &value.Paused, &cadence.Time, &cadence.Timezone, &cadence.Weekdays)
+	`).Scan(&value.Revision, &value.Paused, &value.ChangedAtMS, &cadence.Time, &cadence.Timezone, &cadence.Weekdays)
 	if err != nil {
 		return ScheduleControl{}, fmt.Errorf("read effective backup schedule: %w", err)
 	}

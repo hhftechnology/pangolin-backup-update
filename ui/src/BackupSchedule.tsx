@@ -8,7 +8,7 @@ import { focusRing } from './yads/lib/focus'
 
 type Attempt = { stageId: string; status: 'reserved' | 'unconfirmed' | 'sealed'; startedAt: string }
 type Pause = { revision: number; paused: boolean }
-type Schedule = { enabled: false } | { enabled: true; time: string; timezone: string; nextUtc?: string; days: string[]; latest?: Attempt; pause?: Pause; canPause: boolean; canEdit: boolean; autoQuarantine: boolean }
+type Schedule = { enabled: false } | { enabled: true; time: string; timezone: string; nextUtc?: string; unrecordedSlotUtc?: string; days: string[]; latest?: Attempt; pause?: Pause; canPause: boolean; canEdit: boolean; autoQuarantine: boolean }
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
@@ -25,6 +25,7 @@ function parseSchedule(input: unknown): Schedule {
   if (typeof time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) ||
     typeof timezone !== 'string' || !/^[A-Za-z0-9_+/-]{1,64}$/.test(timezone) ||
     (value.nextUtc !== undefined && (typeof value.nextUtc !== 'string' || !Number.isFinite(Date.parse(value.nextUtc)))) ||
+    (value.unrecordedSlotUtc !== undefined && (typeof value.unrecordedSlotUtc !== 'string' || !Number.isFinite(Date.parse(value.unrecordedSlotUtc)))) ||
     (value.weekday !== undefined && (typeof value.weekday !== 'string' || !weekdays.includes(value.weekday)))) {
     throw new Error('Invalid backup schedule')
   }
@@ -46,7 +47,7 @@ function parseSchedule(input: unknown): Schedule {
   if ((value.canEdit !== undefined && typeof value.canEdit !== 'boolean') || (value.canEdit === true && !pause) ||
       (value.autoQuarantine !== undefined && typeof value.autoQuarantine !== 'boolean') ||
       (value.canPause !== undefined && typeof value.canPause !== 'boolean') ||
-      (value.canPause === true && !pause) || (pause?.paused && value.nextUtc !== undefined)) throw new Error('Invalid schedule control')
+      (value.canPause === true && !pause) || (pause?.paused && (value.nextUtc !== undefined || value.unrecordedSlotUtc !== undefined))) throw new Error('Invalid schedule control')
   let latest: Attempt | undefined
   if (value.latest !== undefined) {
     const attempt = record(value.latest)
@@ -55,7 +56,7 @@ function parseSchedule(input: unknown): Schedule {
       (attempt.status !== 'reserved' && attempt.status !== 'unconfirmed' && attempt.status !== 'sealed')) throw new Error('Invalid scheduled attempt')
     latest = { stageId: attempt.stageId, status: attempt.status, startedAt: attempt.startedAt }
   }
-  return { enabled: true, time, timezone, nextUtc: value.nextUtc, days, latest, pause, canPause: value.canPause === true, canEdit: value.canEdit === true, autoQuarantine: value.autoQuarantine === true }
+  return { enabled: true, time, timezone, nextUtc: value.nextUtc, unrecordedSlotUtc: value.unrecordedSlotUtc, days, latest, pause, canPause: value.canPause === true, canEdit: value.canEdit === true, autoQuarantine: value.autoQuarantine === true }
 }
 
 function EditSchedule({ current, onSaved, onStale }: {
@@ -191,6 +192,8 @@ export function BackupSchedule() {
               <Text>Latest scheduled attempt: {result.latest.stageId}.age</Text>
               <Badge>{result.latest.status === 'sealed' ? 'Sealed, not restore-tested' : 'Not confirmed'}</Badge>
             </>}
+            {result.unrecordedSlotUtc && <Text>No attempt recorded for the last closed slot: <time dateTime={result.unrecordedSlotUtc}>
+              {new Date(result.unrecordedSlotUtc).toUTCString()}</time>.</Text>}
             <Text color="subtle">Missed windows are not backfilled. Unconfirmed attempts are not retried.</Text>
             {result.autoQuarantine ? <>
               <Badge>Automatic quarantine on</Badge>

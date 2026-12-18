@@ -187,6 +187,35 @@ func (s *BackupSchedule) nextSlot(now time.Time) *time.Time {
 	return nil
 }
 
+// unrecordedSlot inspects only the latest closed slot under a cadence with
+// a durable start boundary. Environment-only cadence has no known start.
+func (s *BackupSchedule) unrecordedSlot(ctx context.Context, now time.Time, control state.ScheduleControl) (*time.Time, error) {
+	if control.Paused || control.Cadence == nil || control.ChangedAtMS <= 0 {
+		return nil, nil
+	}
+	day := s.calendarDay(now)
+	for i := 0; i <= 14; i++ {
+		candidate := day.AddDate(0, 0, -i)
+		slot := s.slotOn(candidate)
+		if slot.IsZero() || now.Before(slot.Add(scheduleGrace)) {
+			continue
+		}
+		if slot.UnixMilli() <= control.ChangedAtMS {
+			return nil, nil
+		}
+		attempt, err := s.db.StageArchive(ctx, "scheduled-pangolin-"+candidate.Format("20060102"))
+		if err != nil || attempt != nil {
+			return nil, err
+		}
+		latest, err := s.db.ScheduleControl(ctx)
+		if err != nil || latest.Revision != control.Revision {
+			return nil, err
+		}
+		return &slot, nil
+	}
+	return nil, nil
+}
+
 func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 	type response struct {
 		Enabled        bool                     `json:"enabled"`
@@ -201,6 +230,7 @@ func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 		Days           []string                 `json:"weekdays,omitempty"`
 		NextUTC        *time.Time               `json:"nextUtc,omitempty"`
 		Latest         *state.StageArchiveEntry `json:"latest,omitempty"`
+		UnrecordedUTC  *time.Time               `json:"unrecordedSlotUtc,omitempty"`
 	}
 	if s == nil {
 		respondJSON(w, http.StatusOK, response{})
@@ -218,8 +248,14 @@ func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 	}
 	result := response{Enabled: true, AtLocal: effective.at.Format("15:04"), Zone: effective.location.String(),
 		Latest: latest, Pause: &control.SchedulePause, CanPause: s.allowPause, CanEdit: s.allowEdit, AutoQuarantine: s.autoQuarantine}
+	now := time.Now()
 	if !control.Paused {
-		result.NextUTC = effective.nextSlot(time.Now())
+		result.NextUTC = effective.nextSlot(now)
+		result.UnrecordedUTC, err = effective.unrecordedSlot(r.Context(), now, control)
+		if err != nil {
+			problem(w, http.StatusServiceUnavailable, "Could not read the last closed backup slot")
+			return
+		}
 	}
 	if effective.location == time.UTC {
 		result.AtUTC = result.AtLocal // Retain the legacy UTC field.
