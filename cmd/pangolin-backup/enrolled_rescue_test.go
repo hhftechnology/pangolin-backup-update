@@ -134,6 +134,46 @@ func TestEnrolledRescueStage(t *testing.T) {
 	if err != nil || !bytes.Equal(historical, b) {
 		t.Fatal("status did not recover the committed outcome")
 	}
+	verify := []string{"verify-enrolled-rescue", "--enrollment", enrollment, "--job", r.JobID,
+		"--backup", archiveID, "--sha256", digest, "--review", r.ReviewSHA256}
+	var check bytes.Buffer
+	if err := command(t.Context(), verify, &check); err != nil ||
+		!bytes.Contains(check.Bytes(), []byte(`"stagedCopyMatches":true,"servicesVerified":false`)) ||
+		bytes.Contains(check.Bytes(), []byte(root)) {
+		t.Fatalf("could not confirm the exact prepared tree: %v", err)
+	}
+	stageConfig := filepath.Join(e.RestoreRoot, r.JobID, "config", "config.yml")
+	write(stageConfig, []byte("app: []\n")) // Same size as the approved file, different bytes.
+	check.Reset()
+	if err := command(t.Context(), verify, &check); err == nil || check.Len() != 0 {
+		t.Fatal("staged copy verification accepted changed content")
+	}
+	secret := filepath.Join(root, "secret")
+	write(secret, []byte("test-original-secret\n"))
+	boot := []string{"rehearse-https-rescue", "--isolated-local-docker", "--source-version", "1.28.3",
+		"--archive", archive, "--identity-file", e.IdentityFile, "--server-secret-file", secret, "--expected-sha256", digest,
+		"--origin", "https://lab.fixture.test:8443", "--base-domain", "fixture.test", "--leaf-sha256", digest,
+		"--account-sha256", digest, "--relay-hostname", "relay.fixture.test", "--relay-public-key", "fixture",
+		"--newt-fixture-file", filepath.Join(root, "unused"),
+		"--stage-enrollment", enrollment, "--stage-job", r.JobID, "--stage-backup", archiveID, "--stage-review", r.ReviewSHA256}
+	if err := command(t.Context(), boot, &check); err == nil || !strings.Contains(err.Error(), "staged tree no longer matches") || check.Len() != 0 {
+		t.Fatalf("mismatched stages must fail before contacting Docker: %v", err)
+	}
+	write(stageConfig, []byte("app: {}\n"))
+	badProfile := append(append([]string(nil), boot...), "--crowdsec-fixture-file", "unused")
+	if err := command(t.Context(), badProfile, &check); err == nil ||
+		!strings.Contains(err.Error(), "does not accept CrowdSec inputs") || check.Len() != 0 {
+		t.Fatalf("an incompatible rehearsal must fail before contacting Docker: %v", err)
+	}
+
+	extra := filepath.Join(e.RestoreRoot, r.JobID, "unreviewed")
+	write(extra, []byte("extra"))
+	if err := command(t.Context(), verify, &check); err == nil || check.Len() != 0 {
+		t.Fatal("staged copy verification accepted an extra file")
+	}
+	if err := os.Remove(extra); err != nil {
+		t.Fatal(err)
+	}
 	wantFailure(r.JobID, archiveID, digest, "--approve", r.ReviewSHA256)
 	interrupted := preview("interrupted")
 	interruptedDir := filepath.Join(e.JournalRoot, interrupted.JobID)

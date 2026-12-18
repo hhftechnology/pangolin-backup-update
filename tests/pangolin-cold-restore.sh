@@ -867,6 +867,30 @@ test ! -s "$lab/wrong-transport-result"
 grep -q 'CrowdSec state is present' "$lab/wrong-transport-error"
 printf '%s\n' 'OpenSSL independently verified the no-CrowdSec Quick Rescue receipt; the same profile refused an archive containing CrowdSec state.'
 
+phase=operator-approved-stage-rehearsal
+mkdir -m700 "$lab/approved-vault" "$lab/approved-staging" "$lab/approved-journal"
+cp "$lab/transport-only.age" "$lab/approved-vault/transport.age"
+chmod 0600 "$lab/approved-vault/transport.age"
+jq -nce --arg vault "$lab/approved-vault" --arg stage "$lab/approved-staging" \
+  --arg journal "$lab/approved-journal" --arg identity "$lab/recovery" \
+  '{destinationId:"isolated-restore",profile:"without-crowdsec",vault:$vault,restoreRoot:$stage,journalRoot:$journal,identityFile:$identity}' \
+  > "$lab/approved-enrollment.json"
+stage_args=(--enrollment "$lab/approved-enrollment.json" --job approved-transport --backup transport --sha256 "$expected_transport")
+"$binary" stage-enrolled-rescue "${stage_args[@]}" --preview > "$lab/stage-review.json"
+stage_review=$(jq -er '.reviewSha256' "$lab/stage-review.json")
+"$binary" stage-enrolled-rescue "${stage_args[@]}" --approve "$stage_review" > "$lab/stage-result.json"
+"$binary" verify-enrolled-rescue "${stage_args[@]}" --review "$stage_review" > "$lab/staged-match.json"
+jq -e --slurpfile review "$lab/stage-review.json" \
+  '.stageReview == $review[0] and .stagedCopyMatches and (.servicesVerified|not)' "$lab/staged-match.json" >/dev/null
+# Drop the receipt-key flag from the previously verified transport invocation.
+"$binary" "${transport_args[@]:0:${#transport_args[@]}-2}" --archive "$lab/transport-only.age" \
+  --expected-sha256 "$expected_transport" --stage-enrollment "$lab/approved-enrollment.json" \
+  --stage-job approved-transport --stage-backup transport --stage-review "$stage_review" > "$lab/staged-boot.json"
+jq -e --slurpfile review "$lab/stage-review.json" \
+  '.stageReview == $review[0] and .stagedCopyMatches and .setupComplete and .accountPresent and .relayVerified and
+    .tunnelVerified and .noCrowdSecStateVerified and (.canCutOver|not) and (has("receipt")|not)' "$lab/staged-boot.json" >/dev/null
+printf '%s\n' 'Matched the approved staged job tree and independently booted the same encrypted copy in the pinned no-CrowdSec profile.'
+
 test -z "$(docker ps -aq --filter 'label=com.docker.compose.project' --filter 'name=pabu-https-')"
 printf '%s\n' 'Operator rehearsal verified the exact isolated marker through the existing Newt identity; direct access and the stopped-Newt path failed.'
 printf '%s\n' 'Operator rehearsal verified an archived CrowdSec decision and original bouncer authentication in the generated isolated stack.'

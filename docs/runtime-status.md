@@ -348,3 +348,30 @@ response, check that job rather than resubmitting approval. This stages
 files only, not a running service, signed evidence or DNS cutover. The
 worker removes expired temporary mailbox tickets after 15 minutes; that
 does not modify the vault, restored files or job journal.
+
+### Recheck an approved staged copy before service rehearsal
+
+On the trusted recovery workstation, run:
+
+```sh
+pangolin-backup verify-enrolled-rescue --enrollment ./enrollment.json \
+  --job recovery-001 --backup my-backup --sha256 "$BACKUP_SHA256" --review "$REVIEW_SHA256"
+```
+
+This read-only check requires the exact job's prepared journal entry. It
+verifies the encrypted bundle again and compares the prepared tree: paths,
+private file modes, sizes and checksums. Missing, added or changed files
+hold the job. It reports only job and fingerprint metadata; it verifies no
+running service.
+
+For a separate service rehearsal on a disposable Linux amd64 Docker host,
+add `--stage-enrollment ./enrollment.json --stage-job recovery-001
+--stage-backup my-backup --stage-review "$REVIEW_SHA256"` to the usual
+`rehearse-https-rescue --isolated-local-docker` invocation, including the
+original relay and isolated Newt inputs. This rejects a changed prepared
+tree before contacting Docker, requires the planned CrowdSec profile,
+and boots an independent verified extraction, not the mutable stage or
+the archived Compose file. The run reports the matched job and isolated
+service checks. This output is unsigned, cannot be submitted as a signed
+recovery receipt, and does not allow public cutover. Do not mount Docker
+into the controller or the staging worker.

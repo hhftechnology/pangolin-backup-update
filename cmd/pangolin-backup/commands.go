@@ -23,7 +23,7 @@ import (
 )
 
 func command(ctx context.Context, args []string, out io.Writer) error {
-	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, verify-route-parity, probe-staged-pangolin, boot-rescue, check-upstream, service-inventory, discover-updates, plan-update, recheck-update, rehearse-sqlite-update, prepare-https-rescue, rehearse-https-rescue, stage-enrolled-rescue, or serve-enrolled-rescue"
+	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, verify-route-parity, probe-staged-pangolin, boot-rescue, check-upstream, service-inventory, discover-updates, plan-update, recheck-update, rehearse-sqlite-update, prepare-https-rescue, rehearse-https-rescue, stage-enrolled-rescue, serve-enrolled-rescue, or verify-enrolled-rescue"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -52,6 +52,8 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 		return recheckUpdate(ctx, args[1:], out, serviceinventory.RunLocal, serviceinventory.ResolveLocalTargets)
 	case "rehearse-sqlite-update":
 		return rehearseSQLiteUpdate(ctx, args[1:], out, rescueboot.ObserveSQLiteUpdate, rescueboot.RehearseSQLiteUpdate)
+	case "verify-enrolled-rescue":
+		return verifyEnrolledRescue(ctx, args[1:], out)
 	case "serve-enrolled-rescue":
 		return serveEnrolledRescue(ctx, args[1:])
 	case "stage-enrolled-rescue":

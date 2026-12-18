@@ -18,6 +18,8 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
+var approvedRescueLimits = backup.Limits{MaxBytes: 128 << 20, MaxFiles: 1000}
+
 type rescueEnrollment struct {
 	DestinationID string `json:"destinationId"`
 	Profile       string `json:"profile"`
@@ -108,16 +110,10 @@ func runEnrolledRescueForProfile(ctx context.Context, args []string, out io.Writ
 	if profile != "" && e.Profile != profile {
 		return errors.New("staging worker profile does not match the reviewed controller enrollment")
 	}
-	r := rescueStageReview{JobID: *job, BackupID: *archive, CiphertextSHA256: *digest, DestinationID: e.DestinationID, Profile: e.Profile}
-	bound, err := json.Marshal(struct {
-		Enrollment rescueEnrollment
-		Review     rescueStageReview
-	}{e, r})
+	r, err := bindRescueStageReview(e, *job, *archive, *digest)
 	if err != nil {
-		return fmt.Errorf("bind rescue review: %w", err)
+		return err
 	}
-	hash := sha256.Sum256(append([]byte("pabu:enrolled-rescue-stage:v1\x00"), bound...))
-	r.ReviewSHA256 = hex.EncodeToString(hash[:])
 	reviewDir := filepath.Join(e.JournalRoot, r.JobID)
 	target := filepath.Join(e.RestoreRoot, r.JobID)
 	if !*preview && *approve != r.ReviewSHA256 {
@@ -160,7 +156,7 @@ func runEnrolledRescueForProfile(ctx context.Context, args []string, out io.Writ
 	if err := saveRescueStageOutcome(reviewDir, r, "running"); err != nil {
 		return err
 	}
-	_, prepErr := backup.PreparePangolinRescue(ctx, cancelReader{ctx, sealed}, target, backup.Limits{MaxBytes: 128 << 20, MaxFiles: 1000}, key, r.CiphertextSHA256)
+	_, prepErr := backup.PreparePangolinRescue(ctx, cancelReader{ctx, sealed}, target, approvedRescueLimits, key, r.CiphertextSHA256)
 	state := "prepared"
 	if prepErr != nil {
 		state = "failed"
@@ -175,6 +171,20 @@ func runEnrolledRescueForProfile(ctx context.Context, args []string, out io.Writ
 		return errors.New("staging failed; inspect the private recovery machine before approving a new job")
 	}
 	return nil
+}
+
+func bindRescueStageReview(e rescueEnrollment, job, archive, digest string) (rescueStageReview, error) {
+	r := rescueStageReview{JobID: job, BackupID: archive, CiphertextSHA256: digest, DestinationID: e.DestinationID, Profile: e.Profile}
+	bound, err := json.Marshal(struct {
+		Enrollment rescueEnrollment
+		Review     rescueStageReview
+	}{e, r})
+	if err != nil {
+		return rescueStageReview{}, fmt.Errorf("bind rescue review: %w", err)
+	}
+	hash := sha256.Sum256(append([]byte("pabu:enrolled-rescue-stage:v1\x00"), bound...))
+	r.ReviewSHA256 = hex.EncodeToString(hash[:])
+	return r, nil
 }
 
 func rescueAbsent(path string) bool {
@@ -230,23 +240,31 @@ func syncRescueDirectory(path string) error {
 }
 
 func readRescueStageOutcome(dir string, review rescueStageReview, out io.Writer) error {
+	result, err := loadRescueStageOutcome(dir, review)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(result)
+}
+
+func loadRescueStageOutcome(dir string, review rescueStageReview) (rescueStageOutcome, error) {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
-		return errors.New("no confirmed staging outcome in the private job directory")
+		return rescueStageOutcome{}, errors.New("no confirmed staging outcome in the private job directory")
 	}
 	b, err := readBounded(filepath.Join(dir, "outcome.json"), true, 4096)
 	if err != nil {
-		return errors.New("no confirmed staging outcome; do not retry this job if its journal directory exists")
+		return rescueStageOutcome{}, errors.New("no confirmed staging outcome; do not retry this job if its journal directory exists")
 	}
 	var result rescueStageOutcome
 	if err := decodePrivateJSON(b, &result); err != nil || result.Review != review ||
 		(result.State != "running" && result.State != "prepared" && result.State != "failed") || result.At.IsZero() {
-		return errors.New("the staging outcome is invalid or does not match this review")
+		return rescueStageOutcome{}, errors.New("the staging outcome is invalid or does not match this review")
 	}
 	if result.State == "running" {
 		result.State = "unconfirmed"
 	}
-	return json.NewEncoder(out).Encode(result)
+	return result, nil
 }
 
 func decodePrivateJSON(data []byte, target any) error {

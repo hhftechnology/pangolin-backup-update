@@ -34,7 +34,12 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 	var dest, account, newtFile, crowdSecFile, bouncerFile string
 	var allowDocker bool
 	var challengeFile, signingFile string
+	var stage approvedStage
 	if boot {
+		f.StringVar(&stage.Enrollment, "stage-enrollment", "", "private approved recovery stage enrollment")
+		f.StringVar(&stage.JobID, "stage-job", "", "prepared staging job ID")
+		f.StringVar(&stage.BackupID, "stage-backup", "", "approved sealed archive ID")
+		f.StringVar(&stage.ReviewSHA256, "stage-review", "", "exact approved stage review SHA-256")
 		f.StringVar(&challengeFile, "receipt-challenge-file", "", "optional expiring challenge for the enrolled isolated profile")
 		f.StringVar(&signingFile, "receipt-signing-key-file", "", "private PKCS#8 PEM Ed25519 verifier key")
 		f.BoolVar(&allowDocker, "isolated-local-docker", false, "permit boot on a disposable local Docker host")
@@ -61,6 +66,12 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 			return errors.New("relay boot is only supported by the isolated rehearsal command")
 		}
 		profile.Relay = &backup.RescueRelay{Hostname: *relayHost, PublicKey: *relayKey}
+	}
+	if stage.supplied() && (challengeFile != "" || signingFile != "") {
+		return errors.New("job-bound rehearsal output is not a signed recovery receipt; run the receipt workflow separately")
+	}
+	if stage.supplied() && (profile.Relay == nil || newtFile == "") {
+		return errors.New("a staged-job rehearsal requires original relay and isolated Newt inputs")
 	}
 	var challenge rescueproof.Challenge
 	var signingKey ed25519.PrivateKey
@@ -101,6 +112,24 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 	defer func() { resultErr = errors.Join(resultErr, archive.Close()) }()
 	reader := cancelReader{ctx, archive}
 	if boot {
+		var stagedReview rescueStageReview
+		if stage.supplied() {
+			stagedReview, err = stage.check(ctx, reader, key, *digest)
+			if err != nil {
+				return err
+			}
+			if stagedReview.Profile == "without-crowdsec" {
+				if crowdSecFile != "" || bouncerFile != "" {
+					return errors.New("the staged job profile does not accept CrowdSec inputs")
+				}
+				profile.RequireNoCrowdSec = true
+			} else if crowdSecFile == "" || bouncerFile == "" {
+				return errors.New("the staged job profile requires CrowdSec and its pinned bouncer")
+			}
+			if _, err := archive.Seek(0, io.SeekStart); err != nil {
+				return errors.New("could not rewind the approved archive for independent rehearsal extraction")
+			}
+		}
 		var ca []byte
 		if *caFile != "" {
 			ca, err = readBounded(*caFile, false, 64<<10)
@@ -149,6 +178,13 @@ func httpsRescueCommand(ctx context.Context, args []string, out io.Writer, boot 
 				rescueboot.HTTPSReport
 				Receipt rescueproof.Receipt `json:"receipt"`
 			}{report, receipt})
+		}
+		if stage.supplied() {
+			return json.NewEncoder(out).Encode(struct {
+				rescueboot.HTTPSReport
+				StageReview       rescueStageReview `json:"stageReview"`
+				StagedCopyMatches bool              `json:"stagedCopyMatches"`
+			}{report, stagedReview, true})
 		}
 		return json.NewEncoder(out).Encode(report)
 	}
