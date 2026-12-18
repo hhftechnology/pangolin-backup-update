@@ -266,8 +266,11 @@ func waitRelay(ctx context.Context, expected string, observe func(context.Contex
 	defer tick.Stop()
 	for ctx.Err() == nil {
 		key, err := observe(ctx, "public-key")
-		if err == nil && len(bytes.TrimSpace(key)) != 0 {
-			if strings.TrimSpace(string(key)) != expected {
+		identity := strings.TrimSpace(string(key))
+		// WireGuard reports "(none)" while an interface exists but no
+		// key is installed. A different observed identity still fails.
+		if err == nil && identity != "" && identity != "(none)" {
+			if identity != expected {
 				return errors.New("the running relay does not match the original WireGuard public key")
 			}
 			port, err := observe(ctx, "listen-port")

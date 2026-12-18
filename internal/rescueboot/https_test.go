@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestHTTPSProbeUsesOriginalAuthorityAndPrivatePortWithoutRedirects(t *testing.T) {
@@ -82,5 +83,27 @@ func TestRelayReadinessRejectsRegeneratedKey(t *testing.T) {
 		if (err == nil) != match || calls != checks {
 			t.Fatalf("unexpected relay check: match=%v calls=%d err=%v", match, calls, err)
 		}
+	}
+}
+
+func TestRelayWaitsForUnconfiguredInterface(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	keys := 0
+	err := waitRelay(ctx, "expected", func(_ context.Context, field string) ([]byte, error) {
+		if field == "public-key" {
+			keys++
+			if keys == 1 {
+				return []byte("(none)\n"), nil
+			}
+			return []byte("expected\n"), nil
+		}
+		if field != "listen-port" || keys != 2 {
+			t.Fatalf("checked a port before confirming identity: %s", field)
+		}
+		return []byte("51820\n"), nil
+	})
+	if err != nil || keys != 2 {
+		t.Fatalf("did not wait for the expected public key: keys=%d, %v", keys, err)
 	}
 }
