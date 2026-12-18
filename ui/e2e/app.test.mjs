@@ -74,7 +74,7 @@ before(async () => {
         scheduleEnabled: scheduleMode !== 'off',
         schedulePaused: schedulePause.paused,
         vaultConfigured: true,
-        vaultWritable: true,
+        vaultReachable: true,
         rescueWorker: { enrolled: false, healthy: false },
         notifications: notificationStatus,
       }))

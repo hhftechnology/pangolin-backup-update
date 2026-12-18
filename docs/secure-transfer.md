@@ -47,7 +47,7 @@ The opt-in **Backups** screen can seal one operator-staged copy (up to 64 MiB ac
 
 Additional controller controls:
 - `pangolin-backup check-config` validates controller environment variables before starting.
-- `pangolin-backup doctor` verifies storage paths, SQLite integrity, and optional rescue worker heartbeats.
+- `pangolin-backup doctor` checks existing state SQLite offline without creating or migrating it, verifies configured paths, and checks whether an optional rescue worker heartbeat matches the enrolled profile. Stop the controller for a reliable SQLite inspection; sidecar files cause a hold.
 - `PABU_READ_ONLY=1` disables mutating UI/API actions while allowing read-only inspection and encrypted exports.
 - `PABU_ALLOW_QUARANTINE_DELETE=1` opts in to operator-triggered deletion of quarantined copies after closeout.
 

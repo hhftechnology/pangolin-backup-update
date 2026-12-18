@@ -21,6 +21,7 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
 	"github.com/hhftechnology/pangolin-backup-update/internal/controller"
 	"github.com/hhftechnology/pangolin-backup-update/internal/notices"
+	"github.com/hhftechnology/pangolin-backup-update/internal/rescuestage"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
@@ -507,17 +508,24 @@ func doctorCommand(ctx context.Context, out io.Writer) error {
 		_ = root.Close()
 		report.Checks["ui"] = "ok"
 	}
-	if db, err := state.Open(env("PABU_STATE_PATH", "/data/controller.sqlite")); err != nil {
+	if err := state.InspectOffline(ctx, env("PABU_STATE_PATH", "/data/controller.sqlite")); err != nil {
 		report.OK = false
 		report.Checks["sqlite"] = err.Error()
 	} else {
-		if _, err := db.Get(ctx); err != nil {
-			report.OK = false
-			report.Checks["sqlite"] = err.Error()
-		} else {
-			report.Checks["sqlite"] = "ok"
+		report.Checks["sqlite"] = "ok (offline)"
+	}
+	if mailbox := env("PABU_ARCHIVE_RESCUE_MAILBOX", ""); mailbox != "" {
+		profile := env("PABU_ARCHIVE_RECOVERY_PROFILE", "")
+		if profile == "" {
+			profile = "with-crowdsec"
 		}
-		_ = db.Close()
+		hb, fresh, err := rescuestage.ReadHeartbeat(mailbox, time.Now(), 2*time.Minute)
+		if err != nil || hb == nil || !fresh || hb.Profile != profile {
+			report.OK = false
+			report.Checks["rescue_worker"] = "no fresh heartbeat matching the enrolled profile"
+		} else {
+			report.Checks["rescue_worker"] = "fresh heartbeat matches enrollment"
+		}
 	}
 	if vault := env("PABU_ARCHIVE_VAULT_DIRECTORY", ""); vault != "" {
 		if info, err := os.Lstat(vault); err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {

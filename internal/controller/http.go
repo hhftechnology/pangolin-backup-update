@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -401,7 +402,7 @@ func (e *settingsEndpoints) healthStatus(w http.ResponseWriter, r *http.Request)
 		NextScheduledUTC *time.Time          `json:"nextScheduledUtc,omitempty"`
 		LastSkipReason   string              `json:"lastSkipReason,omitempty"`
 		VaultConfigured  bool                `json:"vaultConfigured"`
-		VaultWritable    bool                `json:"vaultWritable,omitempty"`
+		VaultReachable   bool                `json:"vaultReachable,omitempty"`
 		RescueWorker     workerSummary       `json:"rescueWorker"`
 		Notifications    state.WebhookStatus `json:"notifications"`
 	}
@@ -419,39 +420,43 @@ func (e *settingsEndpoints) healthStatus(w http.ResponseWriter, r *http.Request)
 	if e.inventory != nil && e.inventory.archive != nil {
 		a := e.inventory.archive
 		res.VaultConfigured = a.config.VaultDirectory != ""
-		if res.VaultConfigured {
-			_, ok := canonicalArchiveDirectory(a.config.VaultDirectory, true)
-			res.VaultWritable = ok
-		}
-		if a.db != nil {
-			if history, err := a.db.StageArchiveHistory(r.Context()); err == nil {
-				for _, entry := range history {
-					if entry.Status == "sealed" && entry.Substatus != "retired" && entry.FinishedAt != nil {
-						age := now.Sub(*entry.FinishedAt).Hours()
-						if age < 0 {
-							age = 0
+		if _, ok := canonicalArchiveDirectory(a.config.VaultDirectory, true); res.VaultConfigured && ok {
+			if vault, err := os.OpenRoot(a.config.VaultDirectory); err == nil {
+				res.VaultReachable = true
+				defer func() { _ = vault.Close() }()
+				// These are ledger records whose current primary-vault files look
+				// reachable. Readiness never hashes archives or attempts a write.
+				present := func(id string) bool {
+					if !state.ValidStageID(id) {
+						return false
+					}
+					file, err := vault.Lstat(id + ".age")
+					if err != nil || !file.Mode().IsRegular() || file.Mode().Perm()&0077 != 0 ||
+						file.Size() <= 0 || file.Size() > a.maxCiphertextBytes() {
+						return false
+					}
+					_, err = vault.Lstat(quarantineDir + "/" + id + ".age")
+					return errors.Is(err, fs.ErrNotExist)
+				}
+				if a.db != nil {
+					if history, err := a.db.StageArchiveHistory(r.Context()); err == nil {
+						for _, entry := range history {
+							if entry.Status == "sealed" && entry.Substatus != "retired" && entry.RetentionScope == a.scope &&
+								entry.QuarantinedAt == nil && entry.FinishedAt != nil && present(entry.ID) {
+								res.NewestSealed = &archiveSummary{
+									ID: entry.ID, FinishedAt: entry.FinishedAt,
+									AgeHours: max(now.Sub(*entry.FinishedAt).Hours(), 0), Protected: entry.Protected,
+								}
+								break
+							}
 						}
-						res.NewestSealed = &archiveSummary{
-							ID:         entry.ID,
-							FinishedAt: entry.FinishedAt,
-							AgeHours:   age,
-							Protected:  entry.Protected,
-						}
-						break
 					}
 				}
 				if a.verifier != nil && a.scope != "" {
-					if id, receipt, err := a.verifier.db.LatestRecoveryReceipt(r.Context(), a.scope, a.verifier.fingerprint); err == nil && id != "" {
+					id, receipt, err := a.verifier.db.LatestRecoveryReceipt(r.Context(), a.scope, a.verifier.fingerprint)
+					if err == nil && present(id) {
 						completed := time.Unix(receipt.CompletedAt, 0).UTC()
-						age := now.Sub(completed).Hours()
-						if age < 0 {
-							age = 0
-						}
-						res.NewestVerified = &archiveSummary{
-							ID:         id,
-							FinishedAt: &completed,
-							AgeHours:   age,
-						}
+						res.NewestVerified = &archiveSummary{ID: id, FinishedAt: &completed, AgeHours: max(now.Sub(completed).Hours(), 0)}
 					}
 				}
 			}
@@ -462,7 +467,7 @@ func (e *settingsEndpoints) healthStatus(w http.ResponseWriter, r *http.Request)
 				ts := hb.UpdatedAt.UTC()
 				res.RescueWorker.UpdatedAt = &ts
 				res.RescueWorker.Profile = hb.Profile
-				res.RescueWorker.Healthy = fresh
+				res.RescueWorker.Healthy = fresh && hb.Profile == a.rescueWorkerProfile()
 			}
 		}
 	}

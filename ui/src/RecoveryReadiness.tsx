@@ -26,7 +26,7 @@ export function RecoveryReadiness() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <Heading id="recovery-readiness-heading" level={2} size="lg">Recovery readiness</Heading>
-          <Text color="subtle">Live readiness summary across encrypted backups, verified recovery rehearsals, schedule, vault, worker, and webhooks.</Text>
+          <Text color="subtle">Recent backup and rehearsal records, plus current controller checks. This does not reverify backups, test writes, or prove that recovered services can start.</Text>
         </div>
         <Button type="button" startIcon={RefreshCw} appearance="secondary" disabled={loading} onClick={refresh}>
           {loading ? 'Checking…' : error ? 'Retry readiness' : 'Refresh readiness'}
@@ -56,7 +56,7 @@ export function RecoveryReadiness() {
           )}
           <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <Card>
-              <dt className="text-content-subtle">Newest sealed backup</dt>
+              <dt className="text-content-subtle">Recent sealed backup record</dt>
               <dd className="flex flex-col items-start gap-1">
                 {health.newestSealed ? (
                   <>
@@ -64,21 +64,21 @@ export function RecoveryReadiness() {
                     <Badge>{health.newestSealed.ageHours !== undefined ? formatAgeHours(health.newestSealed.ageHours) : 'Sealed'}</Badge>
                   </>
                 ) : (
-                  <Badge>No sealed backup</Badge>
+                  <Badge>No recent copy located</Badge>
                 )}
               </dd>
             </Card>
 
             <Card>
-              <dt className="text-content-subtle">Latest verified rehearsal</dt>
+              <dt className="text-content-subtle">Latest signed rehearsal record</dt>
               <dd className="flex flex-col items-start gap-1">
                 {health.newestVerified ? (
                   <>
                     <Text weight="semibold" className="wrap-anywhere">{health.newestVerified.id}.age</Text>
-                    <Badge>Verified {health.newestVerified.ageHours !== undefined ? formatAgeHours(health.newestVerified.ageHours) : ''}</Badge>
+                    <Badge>Recorded {health.newestVerified.ageHours !== undefined ? formatAgeHours(health.newestVerified.ageHours) : ''}</Badge>
                   </>
                 ) : (
-                  <Badge>Not yet verified</Badge>
+                  <Badge>No signed record with a located copy</Badge>
                 )}
               </dd>
             </Card>
@@ -109,7 +109,7 @@ export function RecoveryReadiness() {
             <Card>
               <dt className="text-content-subtle">Vault storage</dt>
               <dd className="flex flex-col items-start gap-1">
-                <Badge>{!health.vaultConfigured ? 'Not configured' : health.vaultWritable ? 'Private & reachable' : 'Unavailable or non-private'}</Badge>
+                <Badge>{!health.vaultConfigured ? 'Not configured' : health.vaultReachable ? 'Private directory reachable' : 'Unavailable or non-private'}</Badge>
                 {health.readOnly && <Badge startIcon={ShieldAlert}>Read-only mode</Badge>}
               </dd>
             </Card>
@@ -117,7 +117,7 @@ export function RecoveryReadiness() {
             <Card>
               <dt className="text-content-subtle">Rescue staging worker</dt>
               <dd className="flex flex-col items-start gap-1">
-                <Badge>{!health.rescueWorker.enrolled ? 'Not enrolled' : health.rescueWorker.healthy ? 'Heartbeat healthy' : 'Heartbeat stale or missing'}</Badge>
+                <Badge>{!health.rescueWorker.enrolled ? 'Not enrolled' : health.rescueWorker.healthy ? 'Heartbeat matches enrollment' : 'Heartbeat stale, missing or mismatched'}</Badge>
                 {health.rescueWorker.profile && <Text color="subtle" size="sm">Profile: {health.rescueWorker.profile}</Text>}
               </dd>
             </Card>

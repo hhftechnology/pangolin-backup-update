@@ -112,7 +112,7 @@ export type HealthSummary = {
   nextScheduledUtc?: string
   lastSkipReason?: string
   vaultConfigured: boolean
-  vaultWritable?: boolean
+  vaultReachable?: boolean
   rescueWorker: {
     enrolled: boolean
     healthy: boolean
@@ -161,7 +161,7 @@ export async function readHealth(signal?: AbortSignal): Promise<HealthSummary> {
     nextScheduledUtc: typeof raw.nextScheduledUtc === 'string' ? raw.nextScheduledUtc : undefined,
     lastSkipReason: typeof raw.lastSkipReason === 'string' ? raw.lastSkipReason : undefined,
     vaultConfigured: raw.vaultConfigured,
-    vaultWritable: raw.vaultWritable === true,
+    vaultReachable: raw.vaultReachable === true,
     rescueWorker: {
       enrolled: raw.rescueWorker.enrolled === true,
       healthy: raw.rescueWorker.healthy === true,
