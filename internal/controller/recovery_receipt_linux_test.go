@@ -87,7 +87,12 @@ func checkRecoveryEnrollment(t *testing.T, profile string) {
 		t.Fatal(err)
 	}
 	assertStatus(t, request(route+"recovery-receipt", otherProfile), http.StatusConflict)
-	assertStatus(t, request(route+"recovery-challenge", selected), http.StatusConflict)
+	resumed := assertDecoded[rescueproof.Challenge](t, request(route+"recovery-challenge", selected), http.StatusOK)
+	if resumed != challenge {
+		t.Fatal("retry changed the nonce, expiry or scope")
+	}
+	assertStatus(t, request("/staged-archives/other/recovery-challenge", selected), http.StatusConflict)
+	assertStatus(t, request(route+"recovery-challenge", map[string]string{"ciphertextSHA256": strings.Repeat("f", 64)}), http.StatusConflict)
 	assertStatus(t, request("/staged-archives/unscoped/recovery-challenge", selected), http.StatusConflict)
 	minted := challenge
 	minted.Nonce = strings.Repeat("a", 64)

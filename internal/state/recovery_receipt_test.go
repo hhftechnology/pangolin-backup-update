@@ -75,6 +75,19 @@ func checkReceiptRestart(t *testing.T, profile string) {
 	} else {
 		other.Profile = ""
 	}
+	got, err := s.PendingRecoveryChallenge(ctx, id, verifier, c, now)
+	if err != nil || got != c {
+		t.Fatalf("active challenge did not survive restart: %v", err)
+	}
+	if _, err := s.PendingRecoveryChallenge(ctx, id, verifier, other, now); !errors.Is(err, ErrRecoveryChallengeChanged) {
+		t.Fatalf("another profile could read the challenge: %v", err)
+	}
+	if _, err := s.PendingRecoveryChallenge(ctx, id, replacement, c, now); !errors.Is(err, ErrRecoveryChallengeChanged) {
+		t.Fatalf("another verifier could read the challenge: %v", err)
+	}
+	if _, err := s.PendingRecoveryChallenge(ctx, id, verifier, c, time.Unix(c.ExpiresAt, 0)); !errors.Is(err, ErrRecoveryChallengeChanged) {
+		t.Fatalf("an expired challenge could be resumed: %v", err)
+	}
 	foreign, err := rescueproof.Sign(other, key, now)
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +105,9 @@ func checkReceiptRestart(t *testing.T, profile string) {
 		t.Fatal(err)
 	}
 	reopen()
+	if _, err := s.PendingRecoveryChallenge(ctx, id, verifier, c, now); !errors.Is(err, ErrRecoveryChallengeChanged) {
+		t.Fatalf("a consumed challenge could be resumed: %v", err)
+	}
 	var fingerprint, stored string
 	if err := s.db.QueryRowContext(ctx, "SELECT verifier, receipt FROM latest_recovery_receipt WHERE stage_id = ?", id).Scan(&fingerprint, &stored); err != nil {
 		t.Fatal(err)

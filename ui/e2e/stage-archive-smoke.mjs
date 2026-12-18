@@ -202,6 +202,20 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
           if (downloaded === undefined) await new Promise(resolve => setTimeout(resolve, 100))
         }
         assert.deepEqual(JSON.parse(downloaded), challenge)
+        await page.reload()
+        await page.locator('summary::-p-text(Recovery evidence)').click()
+        const [resumed] = await Promise.all([
+          page.waitForResponse(response => response.url().endsWith('/recovery-challenge') && response.request().method() === 'POST'),
+          page.locator(`button[aria-label="Download recovery challenge for ${config.stageId}.age"]`).click(),
+        ])
+        assert.equal(resumed.status(), 200)
+        assert.deepEqual(await resumed.json(), challenge)
+        await page.waitForFunction(() => document.body.innerText.includes('original expiry'))
+        if (process.env.PABU_TEST_RESUMED_CHALLENGE_CAPTURE) {
+          await page.evaluate(() => [...document.querySelectorAll('summary')].find(el =>
+            el.textContent?.includes('Recovery evidence'))?.scrollIntoView({ block: 'start' }))
+          await page.screenshot({ path: process.env.PABU_TEST_RESUMED_CHALLENGE_CAPTURE, type: 'webp', quality: 90 })
+        }
         receipt = { challenge, profile: challenge.profile ?? 'pabu-isolated-https-gerbil-newt-crowdsec-v1', completedAt: challenge.issuedAt, signature: '' }
         const key = await readFile(process.env.PABU_TEST_RECEIPT_KEY)
         receipt.signature = sign(null, Buffer.from('pabu:isolated-rescue-receipt:v1\0' + JSON.stringify(receipt)), key).toString('hex')

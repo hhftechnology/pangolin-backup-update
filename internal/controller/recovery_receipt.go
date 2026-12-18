@@ -20,6 +20,7 @@ type recoveryReceiptStore interface {
 	WithQuarantineRelocation(context.Context, string, string, func(state.RetentionSnapshot) (*state.QuarantineRelocation, error)) error
 	LatestRecoveryReceipt(context.Context, string, string) (string, rescueproof.Receipt, error)
 	IssueRecoveryChallenge(context.Context, string, string, rescueproof.Challenge, time.Time) error
+	PendingRecoveryChallenge(context.Context, string, string, rescueproof.Challenge, time.Time) (rescueproof.Challenge, error)
 	RecordRecoveryReceipt(context.Context, string, string, rescueproof.Receipt, time.Time) error
 }
 
@@ -81,7 +82,16 @@ func (e *stagedArchiveEndpoints) issueRecoveryChallenge(w http.ResponseWriter, r
 		problem(w, http.StatusBadRequest, "Select a sealed backup with its recorded fingerprint")
 		return
 	}
-	if err := e.verifier.db.IssueRecoveryChallenge(r.Context(), r.PathValue("id"), e.verifier.fingerprint, challenge, now); err != nil {
+	id := r.PathValue("id")
+	if err := e.verifier.db.IssueRecoveryChallenge(r.Context(), id, e.verifier.fingerprint, challenge, now); err != nil {
+		if errors.Is(err, state.ErrRecoveryChallengeChanged) {
+			active, readErr := e.verifier.db.PendingRecoveryChallenge(r.Context(), id, e.verifier.fingerprint, challenge, time.Now())
+			if readErr == nil {
+				respondJSON(w, http.StatusOK, active)
+				return
+			}
+			err = readErr
+		}
 		e.receiptError(w, err)
 		return
 	}

@@ -66,18 +66,13 @@ export function RecoveryEvidence({ entry, disabled, onVerified }: {
     if (!digest || busy || disabled) return
     setProblem('')
     setNotice('')
-    if (issued?.archiveSha256 === digest && issued.expiresAt > Date.now() / 1000) {
-      downloadChallenge(entry.stageId, issued)
-      setNotice('Challenge downloaded.')
-      return
-    }
     setBusy(true)
     try {
       const result = await writeEvidence(entry, 'recovery-challenge', { ciphertextSHA256: digest })
       if (!challenge(result, digest, profile)) throw new Error('The controller returned an invalid recovery challenge.')
       setIssued(result)
       downloadChallenge(entry.stageId, result)
-      setNotice('Challenge downloaded.')
+      setNotice('Challenge downloaded. You can download it again until its original expiry.')
     } catch (err) {
       setProblem(err instanceof Error ? err.message : 'Could not download a recovery challenge.')
     } finally { setBusy(false) }

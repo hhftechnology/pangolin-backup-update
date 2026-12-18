@@ -54,6 +54,31 @@ func (s *Store) IssueRecoveryChallenge(ctx context.Context, id, verifier string,
 	return recoveryWriteResult(result, err)
 }
 
+// PendingRecoveryChallenge returns the exact active challenge for this
+// enrollment and sealed backup without extending its lifetime.
+func (s *Store) PendingRecoveryChallenge(ctx context.Context, id, verifier string, selection rescueproof.Challenge, now time.Time) (rescueproof.Challenge, error) {
+	var c rescueproof.Challenge
+	err := s.db.QueryRowContext(ctx, `
+	 SELECT p.nonce, p.scope, p.digest, p.issued, p.expires FROM pending_recovery_challenge p
+	  JOIN stage_archive a ON a.stage_id = p.stage_id
+	  WHERE p.singleton = 1 AND p.stage_id = ? AND p.verifier = ? AND p.scope = ? AND p.digest = ?
+	    AND p.issued <= ? AND p.expires > ?
+	    AND a.status = 'sealed' AND a.retention_scope = p.scope AND a.ciphertext_sha256 = p.digest
+	`, id, pendingRecoveryVerifier(verifier, selection), selection.Scope, selection.ArchiveSHA256, now.Unix(), now.Unix()).
+		Scan(&c.Nonce, &c.Scope, &c.ArchiveSHA256, &c.IssuedAt, &c.ExpiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, ErrRecoveryChallengeChanged
+	}
+	if err != nil {
+		return c, fmt.Errorf("read active recovery challenge: %w", err)
+	}
+	c.Profile = selection.Profile
+	if !c.ValidAt(now) {
+		return rescueproof.Challenge{}, ErrRecoveryChallengeChanged
+	}
+	return c, nil
+}
+
 // RecordRecoveryReceipt atomically consumes the exact pending challenge.
 // The caller must verify the signature and the stored archive before calling.
 func (s *Store) RecordRecoveryReceipt(ctx context.Context, id, verifier string, r rescueproof.Receipt, now time.Time) (resultErr error) {

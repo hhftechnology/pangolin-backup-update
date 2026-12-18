@@ -183,7 +183,9 @@ scoped stack backup and durable state. It is disabled by default.
    to `/api/v1/staged-archives/{id}/recovery-challenge` for the selected
    sealed backup. Save that JSON as the challenge file. Only one outstanding
    challenge is allowed per controller for its current enrollment and
-   verifier. The challenge expires after 15 minutes.
+   verifier. The challenge expires after 15 minutes. Requesting it again for
+   the same backup returns the exact active challenge (HTTP 200) without
+   extending expiry. A new challenge returns HTTP 201.
 2. Run the full isolated rehearsal using that challenge. Submit only the
    resulting JSON `receipt` object to
    `POST /api/v1/staged-archives/{id}/recovery-receipt` from the authenticated
