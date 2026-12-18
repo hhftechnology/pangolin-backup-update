@@ -8,7 +8,8 @@ import { focusRing } from './yads/lib/focus'
 
 type Attempt = { stageId: string; status: 'reserved' | 'unconfirmed' | 'sealed'; startedAt: string }
 type Pause = { revision: number; paused: boolean }
-type Schedule = { enabled: false } | { enabled: true; time: string; timezone: string; nextUtc?: string; unrecordedSlotUtc?: string; days: string[]; latest?: Attempt; pause?: Pause; canPause: boolean; canEdit: boolean; autoQuarantine: boolean }
+type Replica = { status: 'verified' | 'unconfirmed'; checkedAt?: string }
+type Schedule = { enabled: false } | { enabled: true; time: string; timezone: string; nextUtc?: string; unrecordedSlotUtc?: string; days: string[]; latest?: Attempt; pause?: Pause; canPause: boolean; canEdit: boolean; autoQuarantine: boolean; secondaryVault: boolean; latestReplica?: Replica }
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
@@ -46,6 +47,7 @@ function parseSchedule(input: unknown): Schedule {
   }
   if ((value.canEdit !== undefined && typeof value.canEdit !== 'boolean') || (value.canEdit === true && !pause) ||
       (value.autoQuarantine !== undefined && typeof value.autoQuarantine !== 'boolean') ||
+      (value.secondaryVault !== undefined && typeof value.secondaryVault !== 'boolean') ||
       (value.canPause !== undefined && typeof value.canPause !== 'boolean') ||
       (value.canPause === true && !pause) || (pause?.paused && (value.nextUtc !== undefined || value.unrecordedSlotUtc !== undefined))) throw new Error('Invalid schedule control')
   let latest: Attempt | undefined
@@ -56,7 +58,18 @@ function parseSchedule(input: unknown): Schedule {
       (attempt.status !== 'reserved' && attempt.status !== 'unconfirmed' && attempt.status !== 'sealed')) throw new Error('Invalid scheduled attempt')
     latest = { stageId: attempt.stageId, status: attempt.status, startedAt: attempt.startedAt }
   }
-  return { enabled: true, time, timezone, nextUtc: value.nextUtc, unrecordedSlotUtc: value.unrecordedSlotUtc, days, latest, pause, canPause: value.canPause === true, canEdit: value.canEdit === true, autoQuarantine: value.autoQuarantine === true }
+  let latestReplica: Replica | undefined
+  if (value.latestReplica !== undefined) {
+    const copy = record(value.latestReplica)
+    if (value.secondaryVault !== true || latest?.status !== 'sealed' ||
+        (copy?.status !== 'verified' && copy?.status !== 'unconfirmed')) throw new Error('Invalid secondary vault result')
+    const stamp = copy.checkedAt
+    const checkedAt = typeof stamp === 'string' && Number.isFinite(Date.parse(stamp)) ? stamp : undefined
+    if (!checkedAt && (stamp !== undefined || copy.status === 'verified')) throw new Error('Invalid secondary vault time')
+    latestReplica = { status: copy.status, checkedAt }
+  }
+  return { enabled: true, time, timezone, nextUtc: value.nextUtc, unrecordedSlotUtc: value.unrecordedSlotUtc, days, latest, pause, canPause: value.canPause === true, canEdit: value.canEdit === true, autoQuarantine: value.autoQuarantine === true,
+    secondaryVault: value.secondaryVault === true, latestReplica }
 }
 
 function EditSchedule({ current, onSaved, onStale }: {
@@ -192,12 +205,21 @@ export function BackupSchedule() {
               <Text>Latest scheduled attempt: {result.latest.stageId}.age</Text>
               <Badge>{result.latest.status === 'sealed' ? 'Sealed, not restore-tested' : 'Not confirmed'}</Badge>
             </>}
+            {result.secondaryVault && <>
+              <Badge>Secondary vault on</Badge>
+              {result.latestReplica?.status === 'verified'
+                ? <Text>Secondary encrypted copy verified at <time dateTime={result.latestReplica.checkedAt}>
+                    {new Date(result.latestReplica.checkedAt ?? '').toLocaleString()}</time>. This is not a restore test.</Text>
+                : result.latest?.status === 'sealed'
+                  ? <Text>Secondary encrypted copy not confirmed. The primary backup is still sealed.</Text>
+                  : <Text>The secondary copy is attempted only after a scheduled backup is sealed.</Text>}
+            </>}
             {result.unrecordedSlotUtc && <Text>No attempt recorded for the last closed slot: <time dateTime={result.unrecordedSlotUtc}>
               {new Date(result.unrecordedSlotUtc).toUTCString()}</time>.</Text>}
             <Text color="subtle">Missed windows are not backfilled. Unconfirmed attempts are not retried.</Text>
             {result.autoQuarantine ? <>
               <Badge>Automatic quarantine on</Badge>
-              <Text color="subtle">After a successful scheduled backup, the controller can move one verified older copy into quarantine. No files are deleted.</Text>
+              <Text color="subtle">After a successful scheduled backup{result.secondaryVault ? ' with a verified secondary copy' : ''}, the controller can move one verified older copy into quarantine. No files are deleted.</Text>
             </> : <Text color="subtle">Archives are not automatically moved or deleted.</Text>}
           </>}
       </div>

@@ -174,3 +174,31 @@ the latest trusted recovery rehearsal for a newer keeper, and the current
 encrypted files that must be kept. A failed check leaves the archive
 held. Review is read-only, no deletion action is available, and
 **Return to vault** still works without overwriting another file.
+
+### Second copy after a scheduled backup
+
+When the schedule and archive retention scope are configured, an administrator
+can mount a separate private vault for encrypted copies at a different location.
+Provision the mount independently, with a directory mode of 0700 and an
+operator-controlled parent. The filesystem must support hard-link creation and
+file and directory sync. For actual off-host protection, the mount must be
+backed by another machine or service; a second path on the same disk is not
+off-host protection.
+
+Generate a distinct, random 64-character lowercase hexadecimal marker. On the
+mounted filesystem, create a regular 0600 file named `.pabu-replica-id` with the
+marker followed by one newline. Reserve this directory for this controller. Do
+not put the marker on an underlying unmounted directory, where it would defeat
+the mount check. Set both `PABU_ARCHIVE_SECONDARY_DIRECTORY` (the mounted path
+inside the controller) and `PABU_ARCHIVE_SECONDARY_MARKER` (the exact marker).
+No destination is accepted through the browser.
+
+After sealing a scheduled backup, the controller copies only encrypted bytes,
+verifies their recorded SHA-256, and publishes without replacing an existing
+file. An unavailable store or interrupted copy does not downgrade the primary
+backup or replay the schedule. Backups shows the recorded result, not live
+mount health or a restore test. Verify the secondary copy independently with
+the recovery identity. If automatic quarantine is also enabled, it waits for
+the new secondary copy to be confirmed. Secondary vault files are never pruned
+by the controller. Manually inspect a failed or interrupted copy before cleaning
+up any leftover encrypted temporary file.

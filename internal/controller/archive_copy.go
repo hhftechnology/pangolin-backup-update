@@ -71,7 +71,7 @@ func checkVaultCopy(ctx context.Context, vault, name, expected string) (string, 
 
 // The optional buffer receives the same bytes as the verifier, never a
 // reopened file. Do not use it until the returned state is "matches".
-func readVaultCopy(ctx context.Context, vault, name, expected string, output *bytes.Buffer) (_ string, resultErr error) {
+func readVaultCopy(ctx context.Context, vault, name, expected string, output io.Writer) (_ string, resultErr error) {
 	if _, ok := canonicalArchiveDirectory(vault, true); !ok {
 		return "", errors.New("archive vault is not a canonical private directory")
 	}
@@ -109,7 +109,9 @@ func readVaultCopy(ctx context.Context, vault, name, expected string, output *by
 		// The extra byte detects append races; one request at a time can
 		// allocate this buffer. Never allow bytes beyond the product limit.
 		limit = before.Size() + 1
-		output.Grow(int(limit))
+		if buf, ok := output.(*bytes.Buffer); ok {
+			buf.Grow(int(limit))
+		}
 		writer = io.MultiWriter(sum, output)
 	}
 	n, err := io.Copy(writer, io.LimitReader(vaultCheckReader{ctx, f}, limit))

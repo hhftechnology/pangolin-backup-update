@@ -124,14 +124,16 @@ func run(ctx context.Context) (result error) {
 		return errors.New("PABU_ARCHIVE_AUTO_QUARANTINE must be empty or 1")
 	}
 	schedule, err := controller.NewBackupSchedule(controller.BackupScheduleOptions{
-		AutoQuarantine: autoQuarantine == "1",
-		AllowPause:     env("PABU_BACKUP_ALLOW_OPERATOR_PAUSE", "") == "1",
-		AllowEdit:      env("PABU_BACKUP_ALLOW_OPERATOR_SCHEDULE", "") == "1",
-		LegacyDailyUTC: env("PABU_BACKUP_DAILY_UTC", ""),
-		Time:           env("PABU_BACKUP_TIME", ""),
-		Timezone:       env("PABU_BACKUP_TIMEZONE", ""),
-		Weekday:        env("PABU_BACKUP_WEEKDAY", ""),
-		Weekdays:       env("PABU_BACKUP_WEEKDAYS", ""),
+		AutoQuarantine:   autoQuarantine == "1",
+		ReplicaDirectory: env("PABU_ARCHIVE_SECONDARY_DIRECTORY", ""),
+		ReplicaMarker:    env("PABU_ARCHIVE_SECONDARY_MARKER", ""),
+		AllowPause:       env("PABU_BACKUP_ALLOW_OPERATOR_PAUSE", "") == "1",
+		AllowEdit:        env("PABU_BACKUP_ALLOW_OPERATOR_SCHEDULE", "") == "1",
+		LegacyDailyUTC:   env("PABU_BACKUP_DAILY_UTC", ""),
+		Time:             env("PABU_BACKUP_TIME", ""),
+		Timezone:         env("PABU_BACKUP_TIMEZONE", ""),
+		Weekday:          env("PABU_BACKUP_WEEKDAY", ""),
+		Weekdays:         env("PABU_BACKUP_WEEKDAYS", ""),
 	})
 	if err != nil {
 		return err

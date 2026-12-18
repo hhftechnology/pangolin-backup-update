@@ -16,7 +16,7 @@ func TestStageDigestMigrationPreservesLegacyArchives(t *testing.T) {
 	db := first.db
 	now := time.Now()
 	if _, err := db.ExecContext(t.Context(), `
-		DROP TABLE stage_archive_protection;
+		DROP TABLE scheduled_archive_replicas; DROP TABLE stage_archive_protection;
 		ALTER TABLE stage_archive DROP COLUMN ciphertext_sha256;
 		DROP TABLE archive_quarantine_ledger; DROP TABLE pending_recovery_challenge; DROP TABLE latest_recovery_receipt; ALTER TABLE stage_archive DROP COLUMN retention_scope; DROP TABLE automatic_update; DROP TABLE schedule_pause; DROP TABLE webhook_cursor; PRAGMA user_version = 4;
 		INSERT INTO stage_archive(stage_id,status,started_at,finished_at) VALUES ('legacy','sealed',?,?)

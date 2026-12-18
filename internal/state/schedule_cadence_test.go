@@ -19,7 +19,7 @@ func TestCadenceMigrationAndRevisionProtectReservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := prior.db.ExecContext(ctx, `
-	 ALTER TABLE schedule_pause DROP COLUMN override_time;
+	 DROP TABLE scheduled_archive_replicas; ALTER TABLE schedule_pause DROP COLUMN override_time;
 	 ALTER TABLE schedule_pause DROP COLUMN override_zone;
 	 ALTER TABLE schedule_pause DROP COLUMN override_days;
 	 PRAGMA user_version = 13;

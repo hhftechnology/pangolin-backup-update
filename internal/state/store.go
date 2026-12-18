@@ -20,7 +20,7 @@ import (
 
 const (
 	maxHistory    = 500
-	schemaVersion = 15
+	schemaVersion = 16
 	applicationID = 0x50414255 // PABU
 	openTimeout   = 5 * time.Second
 )
@@ -312,13 +312,19 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		if _, err := tx.ExecContext(ctx, quarantineLedgerSchema); err != nil {
 			return fmt.Errorf("enable quarantine ledger: %w", err)
 		}
+		version = 15
+	}
+	if version == 15 {
+		if _, err := tx.ExecContext(ctx, scheduledReplicaSchema); err != nil {
+			return fmt.Errorf("enable scheduled secondary vault history: %w", err)
+		}
 	}
 
 	var inventoryTables int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive', 'stage_archive_protection', 'automatic_update', 'schedule_pause', 'pending_recovery_challenge', 'latest_recovery_receipt', 'webhook_cursor', 'archive_quarantine_ledger')").Scan(&inventoryTables); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('hosts', 'domains', 'rehearsal_draft', 'stage_archive', 'stage_archive_protection', 'automatic_update', 'schedule_pause', 'pending_recovery_challenge', 'latest_recovery_receipt', 'webhook_cursor', 'archive_quarantine_ledger', 'scheduled_archive_replicas')").Scan(&inventoryTables); err != nil {
 		return fmt.Errorf("verify inventory schema: %w", err)
 	}
-	if inventoryTables != 11 {
+	if inventoryTables != 12 {
 		return ErrIncompatibleSchema
 	}
 	var dangling int

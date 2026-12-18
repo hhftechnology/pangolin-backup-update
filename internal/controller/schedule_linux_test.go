@@ -3,11 +3,13 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,11 +22,16 @@ func TestScheduledArchiveSealsAndDoesNotReplayAfterRestart(t *testing.T) {
 	root := t.TempDir()
 	work := filepath.Join(root, "work")
 	vault := filepath.Join(root, "vault")
+	replica := filepath.Join(root, "secondary")
+	marker := strings.Repeat("c", 64)
 	source := filepath.Join(root, "source")
-	for _, path := range []string{work, vault, filepath.Join(source, "config", "db")} {
+	for _, path := range []string{work, vault, replica, filepath.Join(source, "config", "db")} {
 		if err := os.MkdirAll(path, 0700); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.WriteFile(filepath.Join(replica, replicaMarker), []byte(marker+"\n"), 0600); err != nil {
+		t.Fatal(err)
 	}
 	writer, err := sql.Open("sqlite", filepath.Join(source, "config", "db", "db.sqlite"))
 	if err != nil {
@@ -43,7 +50,7 @@ func TestScheduledArchiveSealsAndDoesNotReplayAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := StageArchiveOptions{ID: "manual", StageDirectory: work, VaultDirectory: vault,
-		SQLiteSourceDirectory: source, Recipient: key.Recipient().String()}
+		SQLiteSourceDirectory: source, Recipient: key.Recipient().String(), RetentionScopeID: "scheduled-test"}
 	path := filepath.Join(root, "private", "controller.sqlite")
 	db, err := state.Open(path)
 	if err != nil {
@@ -59,7 +66,7 @@ func TestScheduledArchiveSealsAndDoesNotReplayAfterRestart(t *testing.T) {
 	}()
 	makeSchedule := func(db *state.Store) *BackupSchedule {
 		t.Helper()
-		schedule, err := NewBackupSchedule(BackupScheduleOptions{LegacyDailyUTC: "02:15"})
+		schedule, err := NewBackupSchedule(BackupScheduleOptions{LegacyDailyUTC: "02:15", ReplicaDirectory: replica, ReplicaMarker: marker})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -107,6 +114,19 @@ func TestScheduledArchiveSealsAndDoesNotReplayAfterRestart(t *testing.T) {
 		t.Fatalf("scheduled file did not verify: %v / %v", verifyErr, closeErr)
 	}
 
+	secondaryFile := filepath.Join(replica, id+".age")
+	original, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied, err := os.ReadFile(secondaryFile)
+	if err != nil || !bytes.Equal(original, copied) {
+		t.Fatalf("secondary copy not identical: %v", err)
+	}
+	recorded, err := db.ScheduledArchiveReplica(t.Context(), id, schedule.archive.scope, schedule.replica.enrollment)
+	if err != nil || recorded.Status != "verified" || recorded.CheckedAt == "" {
+		t.Fatalf("secondary result missing: %+v / %v", recorded, err)
+	}
 	if err := os.Rename(filename, filename+".kept"); err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +149,14 @@ func TestScheduledArchiveSealsAndDoesNotReplayAfterRestart(t *testing.T) {
 	}
 	if _, err := os.Stat(filename); !os.IsNotExist(err) {
 		t.Fatalf("replayed scheduled backup: %v", err)
+	}
+	stored, err := reopened.ScheduledArchiveReplica(t.Context(), id, schedule.archive.scope, schedule.replica.enrollment)
+	if err != nil || stored != recorded {
+		t.Fatalf("secondary result did not survive restart: %+v / %v", stored, err)
+	}
+	stale, err := reopened.ScheduledArchiveReplica(t.Context(), id, schedule.archive.scope, strings.Repeat("e", 64))
+	if err != nil || stale.Status != "unconfirmed" {
+		t.Fatalf("old enrollment appeared current: %+v / %v", stale, err)
 	}
 	const interrupted = "scheduled-pangolin-20261218"
 	if err := reopened.ReserveStageArchive(t.Context(), interrupted, now.AddDate(0, 0, 1)); err != nil {
@@ -156,6 +184,24 @@ func TestScheduledArchiveSealsAndDoesNotReplayAfterRestart(t *testing.T) {
 		t.Fatalf("expected latest recorded attempt, not highest local date: entry=%+v err=%v", entry, err)
 	}
 
+	const conflictID = "scheduled-pangolin-20261220"
+	conflict := filepath.Join(replica, conflictID+".age")
+	if err := os.WriteFile(conflict, []byte("occupied"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := schedule.capture(t.Context(), conflictID, now.AddDate(0, 0, 3)); err != nil || !done {
+		t.Fatalf("secondary failure changed primary result: done=%t / %v", done, err)
+	}
+	failed, err := reopened.ScheduledArchiveReplica(t.Context(), conflictID, schedule.archive.scope, schedule.replica.enrollment)
+	if err != nil || failed.Status != "unconfirmed" || failed.CheckedAt == "" {
+		t.Fatalf("secondary failure was not recorded: %+v / %v", failed, err)
+	}
+	if content, err := os.ReadFile(conflict); err != nil || string(content) != "occupied" {
+		t.Fatalf("occupied copy changed: %v", err)
+	}
+	if sealed, err := reopened.StageArchive(t.Context(), conflictID); err != nil || sealed == nil || sealed.Status != "sealed" {
+		t.Fatalf("primary not sealed after secondary collision: %+v / %v", sealed, err)
+	}
 	run, stop := context.WithCancel(t.Context())
 	stop()
 	schedule.Run(run)

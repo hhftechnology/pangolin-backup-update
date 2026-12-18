@@ -20,7 +20,7 @@ func TestQuarantineLedgerMigratesAndDoesNotInventPastMoves(t *testing.T) {
 	if err := prior.FinishStageArchive(ctx, "older", sum, at); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := prior.db.ExecContext(ctx, "DROP TABLE archive_quarantine_ledger; PRAGMA user_version=14"); err != nil {
+	if _, err := prior.db.ExecContext(ctx, "DROP TABLE scheduled_archive_replicas; DROP TABLE archive_quarantine_ledger; PRAGMA user_version=14"); err != nil {
 		t.Fatal(err)
 	}
 	store := openTestStore(t, path)

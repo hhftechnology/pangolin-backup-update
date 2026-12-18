@@ -31,19 +31,22 @@ type BackupSchedule struct {
 	allowPause     bool
 	allowEdit      bool
 	autoQuarantine bool
+	replica        *scheduledReplica
 	archive        *stagedArchiveEndpoints
 	db             scheduledArchiveStore
 }
 
 type BackupScheduleOptions struct {
-	AllowPause     bool
-	AllowEdit      bool
-	AutoQuarantine bool
-	LegacyDailyUTC string
-	Time           string
-	Timezone       string
-	Weekday        string // Legacy single English weekday name.
-	Weekdays       string // Comma-separated distinct English weekday names.
+	AllowPause       bool
+	AllowEdit        bool
+	AutoQuarantine   bool
+	ReplicaDirectory string
+	ReplicaMarker    string
+	LegacyDailyUTC   string
+	Time             string
+	Timezone         string
+	Weekday          string // Legacy single English weekday name.
+	Weekdays         string // Comma-separated distinct English weekday names.
 }
 
 func NewBackupSchedule(options BackupScheduleOptions) (*BackupSchedule, error) {
@@ -81,7 +84,14 @@ func NewBackupSchedule(options BackupScheduleOptions) (*BackupSchedule, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &BackupSchedule{at: at, location: location, days: selected, allowPause: options.AllowPause, allowEdit: options.AllowEdit, autoQuarantine: options.AutoQuarantine}, nil
+	result := &BackupSchedule{at: at, location: location, days: selected, allowPause: options.AllowPause, allowEdit: options.AllowEdit, autoQuarantine: options.AutoQuarantine}
+	if options.ReplicaDirectory != "" || options.ReplicaMarker != "" {
+		if !validReplicaDirectory(options.ReplicaDirectory) || !isRetentionDigest(options.ReplicaMarker) {
+			return nil, errors.New("scheduled secondary vault requires a normalized absolute directory and its lowercase hexadecimal enrollment marker")
+		}
+		result.replica = &scheduledReplica{dir: options.ReplicaDirectory, marker: options.ReplicaMarker}
+	}
+	return result, nil
 }
 
 func scheduleDays(input string) (uint8, error) {
@@ -131,7 +141,7 @@ func (s *BackupSchedule) configure(archive *stagedArchiveEndpoints) error {
 		return errors.New("scheduled auto-quarantine requires reversible retention quarantine and an enrolled recovery verifier")
 	}
 	s.archive, s.db = archive, db
-	return nil
+	return s.configureReplica()
 }
 
 func (s *BackupSchedule) calendarDay(now time.Time) time.Time {
@@ -218,19 +228,21 @@ func (s *BackupSchedule) unrecordedSlot(ctx context.Context, now time.Time, cont
 
 func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 	type response struct {
-		Enabled        bool                     `json:"enabled"`
-		Pause          *state.SchedulePause     `json:"pause,omitempty"`
-		CanPause       bool                     `json:"canPause,omitempty"`
-		CanEdit        bool                     `json:"canEdit,omitempty"`
-		AutoQuarantine bool                     `json:"autoQuarantine,omitempty"`
-		AtLocal        string                   `json:"atLocal,omitempty"`
-		AtUTC          string                   `json:"atUtc,omitempty"`
-		Zone           string                   `json:"timezone,omitempty"`
-		Weekday        string                   `json:"weekday,omitempty"`
-		Days           []string                 `json:"weekdays,omitempty"`
-		NextUTC        *time.Time               `json:"nextUtc,omitempty"`
-		Latest         *state.StageArchiveEntry `json:"latest,omitempty"`
-		UnrecordedUTC  *time.Time               `json:"unrecordedSlotUtc,omitempty"`
+		Enabled        bool                           `json:"enabled"`
+		Pause          *state.SchedulePause           `json:"pause,omitempty"`
+		CanPause       bool                           `json:"canPause,omitempty"`
+		CanEdit        bool                           `json:"canEdit,omitempty"`
+		AutoQuarantine bool                           `json:"autoQuarantine,omitempty"`
+		SecondaryVault bool                           `json:"secondaryVault,omitempty"`
+		LatestReplica  *state.ScheduledArchiveReplica `json:"latestReplica,omitempty"`
+		AtLocal        string                         `json:"atLocal,omitempty"`
+		AtUTC          string                         `json:"atUtc,omitempty"`
+		Zone           string                         `json:"timezone,omitempty"`
+		Weekday        string                         `json:"weekday,omitempty"`
+		Days           []string                       `json:"weekdays,omitempty"`
+		NextUTC        *time.Time                     `json:"nextUtc,omitempty"`
+		Latest         *state.StageArchiveEntry       `json:"latest,omitempty"`
+		UnrecordedUTC  *time.Time                     `json:"unrecordedSlotUtc,omitempty"`
 	}
 	if s == nil {
 		respondJSON(w, http.StatusOK, response{})
@@ -247,7 +259,15 @@ func (s *BackupSchedule) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := response{Enabled: true, AtLocal: effective.at.Format("15:04"), Zone: effective.location.String(),
-		Latest: latest, Pause: &control.SchedulePause, CanPause: s.allowPause, CanEdit: s.allowEdit, AutoQuarantine: s.autoQuarantine}
+		Latest: latest, Pause: &control.SchedulePause, CanPause: s.allowPause, CanEdit: s.allowEdit, AutoQuarantine: s.autoQuarantine, SecondaryVault: s.replica != nil}
+	if s.replica != nil && latest != nil && latest.Status == "sealed" {
+		replica, replicaErr := s.replica.db.ScheduledArchiveReplica(r.Context(), latest.ID, s.archive.scope, s.replica.enrollment)
+		if replicaErr != nil {
+			problem(w, http.StatusServiceUnavailable, "Could not read the scheduled secondary vault result")
+			return
+		}
+		result.LatestReplica = &replica
+	}
 	now := time.Now()
 	if !control.Paused {
 		result.NextUTC = effective.nextSlot(now)
@@ -343,7 +363,16 @@ func (s *BackupSchedule) captureAt(ctx context.Context, id string, now time.Time
 	cleanup, done := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer done()
 	finishErr := s.db.FinishStageArchive(cleanup, id, digest, time.Now())
-	if err == nil && finishErr == nil && digest != "" && s.autoQuarantine && ctx.Err() == nil {
+	sealed := err == nil && finishErr == nil && digest != ""
+	replicaOK := s.replica == nil
+	if sealed && s.replica != nil && ctx.Err() == nil {
+		var replicaErr error
+		replicaOK, replicaErr = s.replica.record(ctx, s.archive.config.VaultDirectory, s.archive.scope, id, digest)
+		if replicaErr != nil {
+			slog.Warn("scheduled secondary vault copy could not be confirmed")
+		}
+	}
+	if sealed && replicaOK && s.autoQuarantine && ctx.Err() == nil {
 		// The new backup has already been durably sealed. A retention failure
 		// does not downgrade it or make this schedule slot eligible again.
 		if moveErr := s.archive.afterScheduledArchive(ctx, id, digest); moveErr != nil {

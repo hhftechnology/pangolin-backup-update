@@ -96,7 +96,9 @@ before(async () => {
         ...(scheduleMode === 'weekly' ? { atLocal: '03:25', timezone: 'America/New_York', weekday: 'Sunday' } : {}),
         ...(scheduleMode === 'selected-days' || scheduleMode === 'bad-days' ? { atLocal: '03:25', timezone: 'Asia/Kolkata',
           weekdays: scheduleMode === 'selected-days' ? ['Monday', 'Wednesday', 'Friday'] : ['Monday', 'Monday'] } : {}),
-        latest: { stageId: 'scheduled-pangolin-20261217', status: ['weekly', 'selected-days', 'bad-days', 'operator'].includes(scheduleMode) ? 'sealed' : scheduleMode, startedAt: '2026-12-17T02:15:00Z' },
+        ...(scheduleMode === 'replica-verified' || scheduleMode === 'replica-unconfirmed'
+          ? { secondaryVault: true, latestReplica: { status: scheduleMode === 'replica-verified' ? 'verified' : 'unconfirmed', checkedAt: '2026-12-17T02:15:10Z' } } : {}),
+        latest: { stageId: 'scheduled-pangolin-20261217', status: ['weekly', 'selected-days', 'bad-days', 'operator', 'replica-verified', 'replica-unconfirmed'].includes(scheduleMode) ? 'sealed' : scheduleMode, startedAt: '2026-12-17T02:15:00Z' },
       }
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(status))
       return
@@ -685,6 +687,12 @@ test('Backups shows schedule off, sealed, unconfirmed and unavailable without of
   await refresh()
   await see('Daily at 02:15 UTC')
   await see('Sealed, not restore-tested')
+  scheduleMode = 'replica-verified'
+  await refresh()
+  await see('Secondary encrypted copy verified at')
+  scheduleMode = 'replica-unconfirmed'
+  await refresh()
+  await see('Secondary encrypted copy not confirmed. The primary backup is still sealed.')
   scheduleMode = 'weekly'
   await refresh()
   await see('Weekly on Sunday at 03:25 America/New_York')

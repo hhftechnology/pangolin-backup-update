@@ -47,7 +47,7 @@ func TestWebhookFutureOnlyAndNeverReplaysReservedAttempt(t *testing.T) {
 		}
 	}
 	add("backup_sealed")
-	if _, err := s.db.ExecContext(ctx, "DROP TABLE webhook_cursor; ALTER TABLE schedule_pause DROP COLUMN override_time; ALTER TABLE schedule_pause DROP COLUMN override_zone; ALTER TABLE schedule_pause DROP COLUMN override_days; PRAGMA user_version=12;"); err != nil {
+	if _, err := s.db.ExecContext(ctx, "DROP TABLE scheduled_archive_replicas; DROP TABLE webhook_cursor; ALTER TABLE schedule_pause DROP COLUMN override_time; ALTER TABLE schedule_pause DROP COLUMN override_zone; ALTER TABLE schedule_pause DROP COLUMN override_days; PRAGMA user_version=12;"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
