@@ -142,6 +142,7 @@ func fitProblem(message, short string) string {
 type hostCheckView struct {
 	hostCheckRecord
 	HostName string `json:"hostName"`
+	Role     string `json:"role"`
 	Current  bool   `json:"current"`
 }
 
@@ -159,7 +160,7 @@ func (e *inventoryEndpoints) hostCheckViews(ctx context.Context) ([]hostCheckVie
 		if i < 0 {
 			continue
 		}
-		views = append(views, hostCheckView{hostCheckRecord: rec, HostName: hosts[i].Name, Current: hosts[i].Revision == rec.Revision})
+		views = append(views, hostCheckView{hostCheckRecord: rec, HostName: hosts[i].Name, Role: hosts[i].Role, Current: hosts[i].Revision == rec.Revision})
 	}
 	return views, nil
 }
@@ -240,7 +241,7 @@ func (e *inventoryEndpoints) checkHostPrerequisites(w http.ResponseWriter, r *ht
 		return
 	}
 	e.jobs.recordCheck(rec)
-	respondJSON(w, http.StatusOK, hostCheckView{hostCheckRecord: rec, HostName: h.Name, Current: true})
+	respondJSON(w, http.StatusOK, hostCheckView{hostCheckRecord: rec, HostName: h.Name, Role: h.Role, Current: true})
 }
 
 // storedKeyFor returns the saved backup key only for the unchanged backup host.
@@ -348,8 +349,26 @@ type hostCheckSummary struct {
 	Missing    int             `json:"missing"`
 }
 
-// hostCheckSummaries gives Overview one line per checked host. Missing counts
-// only the backup checks for the backup source and all gaps otherwise.
+// relevantFeatures picks the features a host's role uses, so a destination
+// never reports backup gaps. A host saved as either role counts as a source
+// once Pangolin is installed on it.
+func relevantFeatures(role string, r hostcheck.Result) []string {
+	installed := false
+	for _, c := range r.Features[hostcheck.MigrationDestination].Checks {
+		if c.ID == "stack_absent" && !c.OK {
+			installed = true
+		}
+	}
+	switch {
+	case role == "destination", role == "either" && !installed:
+		return []string{hostcheck.MigrationDestination}
+	default:
+		return []string{hostcheck.Backups, hostcheck.Upgrades, hostcheck.MigrationSource}
+	}
+}
+
+// hostCheckSummaries gives Overview one line per checked host with the
+// features its role uses and how many distinct prerequisites they miss.
 func (e *inventoryEndpoints) hostCheckSummaries(ctx context.Context) []hostCheckSummary {
 	views, err := e.hostCheckViews(ctx)
 	if err != nil {
@@ -365,12 +384,14 @@ func (e *inventoryEndpoints) hostCheckSummaries(ctx context.Context) []hostCheck
 	for _, v := range views {
 		s := hostCheckSummary{HostID: v.HostID, HostName: v.HostName, CheckedAt: v.CheckedAt, Current: v.Current,
 			BackupHost: v.HostID == backupHost, Ready: map[string]bool{}}
-		for name, f := range v.Result.Features {
-			s.Ready[name] = f.Ready
+		seen := map[string]bool{}
+		for _, name := range relevantFeatures(v.Role, v.Result) {
+			s.Ready[name] = v.Result.Features[name].Ready
+			for _, label := range v.Result.Missing(name) {
+				seen[label] = true
+			}
 		}
-		if s.BackupHost {
-			s.Missing = len(v.Result.Missing(hostcheck.Backups))
-		}
+		s.Missing = len(seen)
 		out = append(out, s)
 	}
 	return out

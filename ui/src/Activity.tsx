@@ -43,6 +43,11 @@ const labels: Record<string, string> = {
   domain_updated: 'Domain mapping updated',
   domain_deleted: 'Domain mapping removed',
   rehearsal_saved: 'DNS move draft saved',
+  pangolin_upgrade_started: 'Pangolin update started',
+  pangolin_upgrade_finished: 'Pangolin update finished',
+  migration_started: 'VPS move started',
+  migration_finished: 'VPS move finished',
+  host_prerequisites_missing: 'Backup VPS is missing prerequisites',
   cutover_approved: 'Cutover approval recorded',
   schedule_paused: 'Scheduled backups paused',
   schedule_resumed: 'Scheduled backups resumed',
@@ -68,6 +73,12 @@ function eventDetail(action: string) {
       return 'A newer stable release was detected. No updates were applied.'
     case 'release_check_unavailable':
       return 'Open Updates to check the latest result.'
+    case 'pangolin_upgrade_finished':
+      return 'Open Updates to see the result and any recovery steps.'
+    case 'migration_finished':
+      return 'Open VPS migration to see the result and any steps that remain.'
+    case 'host_prerequisites_missing':
+      return 'The next backup will fail until the missing software is installed.'
   }
 }
 
@@ -78,6 +89,8 @@ function eventTarget(action: string) {
   if (action === 'release_update_available' || action === 'release_check_unavailable') {
     return { href: '#updates', label: 'View Updates' }
   }
+  if (action.startsWith('pangolin_upgrade_')) return { href: '#updates', label: 'View Updates' }
+  if (action.startsWith('migration_')) return { href: '#rehearsal', label: 'View VPS migration' }
   if (action.startsWith('host_')) return { href: '#hosts/vps', label: 'View VPS hosts' }
   if (action.startsWith('domain_')) return { href: '#hosts/domains', label: 'View domains' }
   if (action === 'settings_updated') return { href: '#settings', label: 'View Settings' }

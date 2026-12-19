@@ -24,6 +24,10 @@ function recoveryIssue(health: HealthSummary) {
   if (health.vaultConfigured && !health.vaultReachable) {
     return { title: 'Check the backup vault', detail: 'The configured vault is unavailable or lacks the required privacy settings.', href: '#incident', label: 'Open incident triage' }
   }
+  const backupHost = health.hostChecks.find(check => check.backupHost && check.missing > 0)
+  if (backupHost) {
+    return { title: 'Backups need software on ' + backupHost.hostName, detail: backupHost.missing + ' prerequisite(s) are missing, so the next backup will fail. The commands to install them are ready to copy.', href: '#hosts/vps', label: 'Fix on Hosts & DNS' }
+  }
   if (health.backupStale) {
     return { title: 'Scheduled backup overdue', detail: 'Check the last backup and schedule before starting another run.', href: '#backups', label: 'Review backups' }
   }
@@ -39,7 +43,7 @@ const nextStep = {
 }
 
 export function DashboardSetup() {
-  const readiness = useResource(readHealth)
+  const readiness = useResource(readHealth, { pollMs: 60_000 })
   const inventory = useResource(readInventory)
   const stage = inventory.data && setupStage(inventory.data)
   const issue = readiness.data && recoveryIssue(readiness.data)

@@ -1,5 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { isRecord, parseProblem } from './api'
+import { ApiError, isRecord, parseProblem } from './api'
+import { readHostChecks, type HostCheck } from './host-checks'
+import { HostPrerequisites } from './HostPrerequisites'
+import { Banner } from './yads/components/Banner'
 import { readInventory, type Host } from './hosts-dns-api'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
@@ -16,6 +19,7 @@ const messages = {
   running: 'Updating Pangolin. Allow up to 15 minutes. Leaving this page does not cancel the update.',
   release_rejected: 'Could not verify the latest same-major upgrade. Check both versions and try again.',
   connection_failed: 'SSH failed. Check the host key, SSH user and selected private key.',
+  prerequisites_missing: 'Nothing was changed. The VPS is missing software the update needs. Install it with the commands below, then try again.',
   preflight_failed: 'The stack, running version, SQLite checks or image pull failed before shutdown.',
   backup_failed: 'Preparation failed. The previous image is healthy. Check backup permissions and space.',
   updated: 'Updated and verified the running image, container health and SQLite connection. Check public routes.',
@@ -37,6 +41,13 @@ async function readStatus(response: Response): Promise<Status> {
   return data as Status
 }
 
+function tone(state: Status['state']): 'success' | 'info' | 'warning' | 'danger' {
+  if (state === 'updated') return 'success'
+  if (state === 'running') return 'info'
+  if (state === 'recovery_required' || state === 'rollback_failed' || state === 'unknown') return 'danger'
+  return 'warning'
+}
+
 export function ManagedUpgrade() {
   const [hosts, setHosts] = useState<Host[]>([])
   const [selected, setSelected] = useState(0)
@@ -48,6 +59,7 @@ export function ManagedUpgrade() {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
+  const [checks, setChecks] = useState<HostCheck[]>([])
   const busy = sending || status?.state === 'running'
   const host = hosts.find(h => h.id === selected)
   const phrase = host && target ? 'UPDATE ' + host.ip + ' TO ' + target : ''
@@ -57,6 +69,7 @@ export function ManagedUpgrade() {
     readInventory(controller.signal).then(data => {
       if (!controller.signal.aborted) setHosts(data.hosts.filter(h => h.role !== 'destination' && h.revision))
     }).catch(() => { if (!controller.signal.aborted) setError('Could not load saved hosts.') })
+    readHostChecks(controller.signal).then(list => { if (!controller.signal.aborted) setChecks(list) }, () => undefined)
     return () => controller.abort()
   }, [refresh])
 
@@ -96,16 +109,21 @@ export function ManagedUpgrade() {
         signal: AbortSignal.timeout(15000),
       })))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Update request failed. Verify the host before retrying.')
+      setError(err instanceof ApiError && err.status < 500 ? err.message
+        : 'The controller did not confirm whether the update started. Refresh the status below before you try again.')
+      setRefresh(v => v + 1)
     } finally { setSending(false) }
   }
 
   return <Card padding={4} className="min-w-0 gap-4 wrap-anywhere sm:p-6">
     <Heading level={2} size="lg" id="managed-upgrade" tabIndex={-1}>Update Pangolin on a VPS</Heading>
-    <Text>Use a private controller connection and a saved source VPS with Python 3.11+, Docker Compose v2 and a healthy SQLite deployment in /opt/pangolin/docker-compose.yml. Confirm the release notes and schedule downtime.</Text>
+    <Text>Use a private controller connection and a saved source VPS running Pangolin with SQLite in /opt/pangolin. The controller checks Python, Docker, Compose, disk space and permissions before it changes anything, and shows how to install what is missing. Confirm the release notes and schedule downtime.</Text>
     <Text color="subtle">The controller pulls the latest same-major image, stops Pangolin, verifies a private local copy of config and Compose files, then writes docker-compose.override.yml. If startup fails, it attempts to stop Pangolin for supervised recovery. Keep an off-host backup.</Text>
     <div role="status" className="flex flex-col gap-2 wrap-anywhere">
-      {status && <Text>{status.host && status.host + ' → ' + status.target + ' · ' + new Date(status.at).toLocaleString() + ' · '}{messages[status.state]}</Text>}
+      {status && status.state !== 'idle' && <Banner type={tone(status.state)} title={messages[status.state]}>
+        {status.host && status.host + ' → ' + status.target + ' · ' + new Date(status.at).toLocaleString()}
+      </Banner>}
+      {status?.state === 'idle' && <Text color="subtle">{messages.idle}</Text>}
       {status?.backup && <Text>Check /opt/pangolin/.pabu/{status.backup}/ on the VPS for the manifest and outcome.</Text>}
       {status?.state === 'updated' && <Link href="#settings/updates">Track this installed version</Link>}
       {error && <Text>{error}</Text>}
@@ -124,6 +142,8 @@ export function ManagedUpgrade() {
         </Field>
         {host && <>
           <Text className="wrap-anywhere">Verify {host.sshUser}@{host.ip} on port {host.sshPort} with fingerprint {host.hostKeyFingerprint}</Text>
+          <HostPrerequisites host={host} features={['upgrades']} disabled={busy} report={checks.find(c => c.hostId === host.id)}
+            onChecked={next => setChecks(list => [...list.filter(c => c.hostId !== next.hostId), next])} />
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Current Pangolin version"><Input required disabled={busy} name="currentVersion" value={installed} maxLength={63}
               onChange={e => { setInstalled(e.target.value); setConfirmation('') }} /></Field>

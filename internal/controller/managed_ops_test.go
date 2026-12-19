@@ -600,3 +600,27 @@ func TestInterruptedOperationsAreRecorded(t *testing.T) {
 	}
 	release()
 }
+
+func TestRelevantFeaturesFollowRole(t *testing.T) {
+	facts, err := hostcheck.Parse(strings.NewReader(readyHostFacts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	installed := hostcheck.Evaluate(facts, "pabu")
+	facts["stack"] = "absent"
+	empty := hostcheck.Evaluate(facts, "pabu")
+	for _, tc := range []struct {
+		role   string
+		result hostcheck.Result
+		want   string
+	}{
+		{"destination", installed, hostcheck.MigrationDestination},
+		{"either", empty, hostcheck.MigrationDestination},
+		{"either", installed, hostcheck.Backups},
+		{"source", empty, hostcheck.Backups},
+	} {
+		if got := relevantFeatures(tc.role, tc.result); got[0] != tc.want {
+			t.Errorf("%s: %v", tc.role, got)
+		}
+	}
+}

@@ -23,7 +23,7 @@ func TestV18MigrationKeepsAuditHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Rebuild the v17 table shape, whose CHECK list lacks the new actions.
-	v17 := strings.Replace(stateV18Schema, "audit_history_v17", "audit_history_v18", -1)
+	v17 := strings.ReplaceAll(stateV18Schema, "audit_history_v17", "audit_history_v18")
 	v17 = strings.Replace(v17, ",\n   'pangolin_upgrade_started','pangolin_upgrade_finished','migration_started','migration_finished',\n   'host_prerequisites_missing'", "", 1)
 	v17 = strings.Replace(v17, "PRAGMA user_version = 18", "PRAGMA user_version = 17", 1)
 	if _, err := s.db.ExecContext(ctx, v17); err != nil {

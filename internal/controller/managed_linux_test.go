@@ -364,7 +364,7 @@ func TestManagedCutoverChecks(t *testing.T) {
 				}
 				started := func() bool { return slices.Contains(dst.calls, startDestination) }
 				p.current = func(context.Context) bool {
-					return tc.fault != "missing-proof" && !(tc.fault == "proof-changed" && started())
+					return tc.fault != "missing-proof" && (tc.fault != "proof-changed" || !started())
 				}
 				p.marker = func(_ context.Context, c migration.StagedHTTPSCheck) error {
 					if c.Endpoint.Addr().String() == p.dst.IP && c.Hostname == "second.example.org" &&

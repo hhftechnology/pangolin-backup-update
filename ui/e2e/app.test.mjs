@@ -94,6 +94,7 @@ before(async () => {
         const change = JSON.parse(Buffer.concat(parts).toString())
         if (change.revision !== workers.revision || req.headers.origin !== origin) return res.writeHead(409).end()
         const key = req.url.split('/').pop()
+        if (key === 'recovery-key' && change.action === 'verify') return res.writeHead(200).end(JSON.stringify({ matches: change.identity === 'synthetic\n' && change.recipient === 'public-fixture' }))
         if (key === 'recovery-key') return res.writeHead(200).end(JSON.stringify({ identity: 'synthetic', recipient: 'public-fixture' }))
         workerWrites.push({ key, ...change })
         const enabled = change.action === 'activate'
@@ -1184,12 +1185,22 @@ test('Settings verifies and activates scheduled VPS backup only after confirmati
   })
   await page.locator('button::-p-text(Download new recovery key)').click()
   await page.waitForFunction(() => [...document.querySelectorAll('main input')].some(el => el.value === 'public-fixture'))
-  for (const checkbox of await page.$$('main [role="checkbox"]')) await checkbox.click()
+  await page.waitForFunction(() => document.querySelectorAll('main input[type="file"]').length === 2)
+  await page.$$eval('main input[type="file"]', inputs => {
+    const dt = new DataTransfer()
+    dt.items.add(new File(['synthetic\n'], 'pangolin-recovery.txt'))
+    inputs[1].files = dt.files
+    inputs[1].dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await mainText(page, 'The saved file matches')
+  for (const checkbox of await page.$$('main [role="checkbox"]:not([data-checked])')) await checkbox.click()
   await page.locator('button::-p-text(Review backup settings)').click()
   await page.waitForSelector('[role="alertdialog"]')
   assert.equal(workerWrites.length, 0)
   await page.locator('[role="alertdialog"] button::-p-text(Verify and activate)').click()
   await mainText(page, 'Active stage vps-test')
+  assert.equal(typeof workerWrites[0]?.timezone, 'string')
+  delete workerWrites[0].timezone
   assert.deepEqual(workerWrites, [{ key: 'backups', revision: 1, action: 'activate', hostId: 1, hostRevision: 1, time: '02:15', privateKey: 'fixture-key', recipient: 'public-fixture' }])
   assert.deepEqual(inventoryWrites, [])
   await page.waitForSelector('[role="alertdialog"]', { hidden: true })
