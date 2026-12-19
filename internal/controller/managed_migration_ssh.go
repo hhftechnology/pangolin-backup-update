@@ -16,6 +16,10 @@ import (
 
 type moveSSH struct{ *ssh.Client }
 
+// dialMove opens the pinned SSH session for a move. Tests replace it to reach
+// in-process hosts.
+var dialMove = connectMove
+
 func connectMove(ctx context.Context, h state.Host, signer ssh.Signer) (moveSSH, error) {
 	addr := net.JoinHostPort(h.IP, strconv.Itoa(int(h.SSHPort)))
 	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)

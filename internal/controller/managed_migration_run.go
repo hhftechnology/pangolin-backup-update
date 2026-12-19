@@ -16,14 +16,17 @@ type moveProvider interface {
 	change(context.Context, state.Domain, string, string) bool
 }
 
+// observeDNS checks public DNS before a move. Tests replace it.
+var observeDNS = dnsobserve.Check
+
 func runManagedMove(ctx context.Context, p movePlan, source, dest ssh.Signer, token string, report func(moveStatus)) {
-	src, err := connectMove(ctx, p.src, source)
+	src, err := dialMove(ctx, p.src, source)
 	if err != nil {
 		report(moveStatus{Stage: "Source SSH identity or authentication", Outcome: "unchanged"})
 		return
 	}
 	defer func() { _ = src.Close() }()
-	dst, err := connectMove(ctx, p.dst, dest)
+	dst, err := dialMove(ctx, p.dst, dest)
 	if err != nil {
 		report(moveStatus{Stage: "Destination SSH identity or authentication", Outcome: "unchanged"})
 		return
@@ -33,7 +36,7 @@ func runManagedMove(ctx context.Context, p movePlan, source, dest ssh.Signer, to
 		return migration.ProbeStagedPangolin(ctx, p.dashboard, netip.AddrPortFrom(netip.MustParseAddr(ip), 443), nil) == nil
 	}
 	for _, d := range p.records {
-		observation, err := dnsobserve.Check(ctx, nil, d.Name, netip.MustParseAddr(p.src.IP))
+		observation, err := observeDNS(ctx, nil, d.Name, netip.MustParseAddr(p.src.IP))
 		if err != nil || observation.Status != "match" {
 			report(moveStatus{Stage: "Public source DNS for " + d.Name, Outcome: "unchanged"})
 			return

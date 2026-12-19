@@ -71,13 +71,13 @@ func verifyAccess(src, dst moveHost, user string) (moveAccess, bool) {
 func (e *inventoryEndpoints) reviewMoveAccess(w http.ResponseWriter, r *http.Request, plan movePlan, review moveReview, source, dest ssh.Signer) {
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
-	src, err := connectMove(ctx, plan.src, source)
+	src, err := dialMove(ctx, plan.src, source)
 	if err != nil {
 		problem(w, 409, "Check the source SSH login and pinned host key.")
 		return
 	}
 	defer func() { _ = src.Close() }()
-	dst, err := connectMove(ctx, plan.dst, dest)
+	dst, err := dialMove(ctx, plan.dst, dest)
 	if err != nil {
 		problem(w, 409, "Check the destination SSH login and pinned host key.")
 		return
