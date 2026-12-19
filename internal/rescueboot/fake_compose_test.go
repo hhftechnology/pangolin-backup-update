@@ -67,6 +67,13 @@ type httpsBundle struct {
 
 func newHTTPSBundle(t *testing.T) httpsBundle {
 	t.Helper()
+	return newHTTPSBundleWith(t, nil)
+}
+
+// newHTTPSBundleWith adds extra archived files, such as a relay key or a
+// CrowdSec database, to the encrypted recovery bundle.
+func newHTTPSBundleWith(t *testing.T, extra map[string][]byte) httpsBundle {
+	t.Helper()
 	root := filepath.Join(t.TempDir(), "compose")
 	file := filepath.Join(root, "config", "db", "db.sqlite")
 	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
@@ -111,13 +118,21 @@ func newHTTPSBundle(t *testing.T) httpsBundle {
 		t.Fatal(err)
 	}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	for name, body := range map[string][]byte{
+	files := map[string][]byte{
 		"config/tls/server.pem": certPEM,
 		"config/tls/server.key": pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}),
 		"compose.yaml":          []byte("services: {}\n"),
 		"config/config.yml":     []byte("app: {}\n"),
-	} {
-		if err := os.WriteFile(filepath.Join(stage, name), body, 0600); err != nil {
+	}
+	for name, body := range extra {
+		files[name] = body
+	}
+	for name, body := range files {
+		path := filepath.Join(stage, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, body, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
