@@ -60,6 +60,7 @@ type settingsEndpoints struct {
 	readOnly            bool
 	draining            *atomic.Bool
 	trustedProxies      []netip.Prefix
+	release             controllerReleaseCache
 }
 
 // DrainGate lets main.go switch the controller into 503-for-mutations and
@@ -95,6 +96,7 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 		settings.readOnly = opt.ReadOnly
 		settings.draining = opt.Draining
 		settings.trustedProxies = opt.TrustedProxies
+		settings.release.disabled = opt.DisableControllerReleaseCheck
 		if settings.updateSnapshot != "" && !upstream.ValidSnapshotPath(settings.updateSnapshot) {
 			return nil, errors.New("PABU_UPDATE_SNAPSHOT must be an absolute canonical observation file path")
 		}

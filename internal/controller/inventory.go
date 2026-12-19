@@ -45,6 +45,9 @@ type InventoryOptions struct {
 	ReadOnly            bool
 	Draining            *atomic.Bool
 	TrustedProxies      []netip.Prefix
+	// DisableControllerReleaseCheck stops the dashboard from asking GitHub
+	// for newer controller releases.
+	DisableControllerReleaseCheck bool
 	// EnrollmentsJSON maps key names to operator-provisioned SSH peer identities.
 	// This environment-provided mapping cannot be extended through the UI.
 	EnrollmentsJSON        string
