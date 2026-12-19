@@ -26,7 +26,7 @@ func TestManagedUpgradeScript(t *testing.T) {
 	if err != nil {
 		t.Skip("Python 3 unavailable")
 	}
-	script := strings.Replace(upgradeScript, `Path("/opt/pangolin")`, "Path.cwd()", 1)
+	script := strings.Replace(upgradeScript, "Path(stack)", "Path.cwd()", 1)
 	script, _, found := strings.Cut(script, "code = upgrade()")
 	if !found || !strings.Contains(script, "root = Path.cwd()") {
 		t.Fatal("missing test boundary")
@@ -82,6 +82,8 @@ def docker(*args, **kwargs):
                 with sqlite3.connect(db) as candidate:
                     candidate.execute("update app set id = 2")
                 candidate.close()
+            if mode == "norestore":
+                (backup / "config/config.yml").write_text("changed")
             check(mode == "success")
     else:
         raise RuntimeError(args)
@@ -100,23 +102,33 @@ if mode == "success":
     assert sorted(p.name for p in backup.parent.iterdir()) == ["mock", "pabu-old1", "pabu-old2", "pabu-old3"]
 if mode == "backup":
     assert not (backup / "config").exists()
-if mode in ("unhealthy", "unrecoverable"):
+if mode == "unhealthy":
+    # The failed start is rolled back to the exact pre-update files.
+    assert sqlite3.connect(db).execute("select id from app").fetchone() == (1,)
+    assert sqlite3.connect(backup / "failed" / db).execute("select id from app").fetchone() == (2,)
+    assert started == ["candidate", "old"], (started, result)
+    assert not override.exists() and not stopped and not restart_disabled
+    assert Path("config/config.yml").read_text() == "config"
+elif mode in ("norestore", "unrecoverable"):
     assert sqlite3.connect(backup / db).execute("select id from app").fetchone() == (1,)
-    assert sqlite3.connect(db).execute("select id from app").fetchone() == (2,)
     assert started == ["candidate"], (started, result)
-    assert override.exists()
-    assert stopped == (mode == "unhealthy")
+    assert stopped == (mode == "norestore")
     assert restart_disabled == stopped
+    if mode == "unrecoverable":
+        assert override.exists()
+        assert sqlite3.connect(db).execute("select id from app").fetchone() == (2,)
+    else:
+        assert sqlite3.connect(backup / "failed" / db).execute("select id from app").fetchone() == (2,)
 else:
     assert override.exists() == (result == 0)
     assert not stopped
 assert result == expected, result
 `
-	for _, tc := range []struct{ mode, code string }{{"success", "0"}, {"pull", "20"}, {"symlink", "20"}, {"disk", "20"}, {"backup", "21"}, {"unhealthy", "24"}, {"unrecoverable", "23"}} {
+	for _, tc := range []struct{ mode, code string }{{"success", "0"}, {"pull", "20"}, {"symlink", "20"}, {"disk", "20"}, {"backup", "21"}, {"unhealthy", "22"}, {"norestore", "24"}, {"unrecoverable", "23"}} {
 		t.Run(tc.mode, func(t *testing.T) {
 			cmd := exec.Command(py, "-I", "-")
 			cmd.Dir = t.TempDir()
-			cmd.Stdin = strings.NewReader("old,target,job,mode,expected='1.2.3','1.2.4','mock','" + tc.mode + "'," + tc.code + "\n" + script + mock)
+			cmd.Stdin = strings.NewReader("old,target,job,stack,mode,expected='1.2.3','1.2.4','mock','/unused','" + tc.mode + "'," + tc.code + "\n" + script + mock)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%s: %v", out, err)
 			}

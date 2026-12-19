@@ -320,8 +320,12 @@ func upgradeFakeHost(t *testing.T, facts string, exitCode uint32, receipt bool) 
 		case "python3 -I -", "sudo -n python3 -I -":
 			line, _ := bufio.NewReader(in).ReadString('\n')
 			_, job, _ := strings.Cut(strings.TrimSpace(line), "'pabu-")
+			job, stack, _ := strings.Cut(job, "'")
+			if !strings.HasSuffix(stack, ", '/opt/pangolin'") {
+				return 126
+			}
 			if receipt {
-				_, _ = io.WriteString(out, "pabu-"+strings.TrimSuffix(job, "'")+"\n")
+				_, _ = io.WriteString(out, "pabu-"+job+"\n")
 			}
 			return exitCode
 		}
@@ -343,6 +347,7 @@ func TestRunUpgradeChecksPrerequisitesFirst(t *testing.T) {
 		{"through sudo", strings.Replace(readyHostFacts, "docker=ok", "docker=sudo", 1), 0, true, "updated", "sudo -n python3 -I -"},
 		{"preflight", readyHostFacts, 20, true, "preflight_failed", "python3 -I -"},
 		{"backup", readyHostFacts, 21, true, "backup_failed", "python3 -I -"},
+		{"rolled back", readyHostFacts, 22, true, "rolled_back", "python3 -I -"},
 		{"rollback", readyHostFacts, 23, true, "rollback_failed", "python3 -I -"},
 		{"recovery", readyHostFacts, 24, true, "recovery_required", "python3 -I -"},
 		{"other exit", readyHostFacts, 2, true, "unknown", "python3 -I -"},

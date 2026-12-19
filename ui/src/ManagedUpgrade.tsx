@@ -23,8 +23,8 @@ const messages = {
   preflight_failed: 'The stack, running version, SQLite checks or image pull failed before shutdown.',
   backup_failed: 'Preparation failed. The previous image is healthy. Check backup permissions and space.',
   updated: 'Updated and verified the running image, container health and SQLite connection. Check public routes.',
-  rolled_back: 'Update failed. The previous image is healthy again. Check database compatibility and public routes.',
-  recovery_required: 'Pangolin stopped after a failed start. Keep it stopped. Preserve the changed config, verify the snapshot manifest and restore the complete pre-update config and Compose files under supervision. Verify the original login and routes before reopening traffic.',
+  rolled_back: 'The new version failed to start, so the previous version and its pre-update files were put back automatically. Pangolin is running the previous version. The failed attempt is kept in the snapshot folder on the VPS.',
+  recovery_required: 'The new version failed to start and the automatic rollback could not finish, so Pangolin is stopped. Keep it stopped. The pre-update snapshot and the failed attempt are on the VPS. Restore the snapshot under supervision and check the login and routes before reopening traffic.',
   rollback_failed: 'Service state uncertain. Check the VPS immediately. Stop Pangolin before recovery. Never start the old image on changed data.',
   unknown: 'Outcome unknown. Inspect the VPS and its outcome file before retrying.',
 }

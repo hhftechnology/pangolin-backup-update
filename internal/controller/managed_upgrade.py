@@ -1,4 +1,4 @@
-# Embedded in the controller. old, target and job are supplied via stdin.
+# Embedded in the controller. old, target, job and stack are supplied via stdin.
 import fcntl
 import hashlib
 import json
@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 os.umask(0o077)
-root = Path("/opt/pangolin")
+root = Path(stack)
 backup = root / ".pabu" / job
 override = Path("docker-compose.override.yml")
 marker = "# Managed by PABU\nservices:\n  pangolin:\n    image: fosrl/pangolin:"
@@ -95,6 +95,7 @@ def prune(keep=3):
 def snapshot():
     files = snapshot_files()
     manifest = {}
+    owners = {}
     for path in files:
         if path.is_dir():
             shutil.copytree(path, backup / path, symlinks=True)
@@ -102,6 +103,8 @@ def snapshot():
             shutil.copy2(path, backup / path)
     for path in [*files, *Path("config").rglob("*")]:
         check(not path.is_symlink())
+        info = path.stat()
+        owners[str(path)] = [info.st_uid, info.st_gid, info.st_mode & 0o7777]
         if path.is_dir():
             continue
         check(path.is_file())
@@ -119,6 +122,39 @@ def snapshot():
         conn.close()
     shutil.rmtree(scratch)
     (backup / "manifest.json").write_text(json.dumps(manifest))
+    (backup / "owners.json").write_text(json.dumps(owners))
+    os.sync()
+
+
+def restore(previous):
+    # Put the exact pre-update files back. The candidate's config, which may
+    # hold a migrated database, is kept beside the snapshot for inspection.
+    manifest = json.loads((backup / "manifest.json").read_text())
+    owners = json.loads((backup / "owners.json").read_text())
+    failed = backup / "failed"
+    failed.mkdir(mode=0o700)
+    os.rename("config", failed / "config")
+    shutil.copytree(backup / "config", "config", symlinks=True)
+    for path in (Path("docker-compose.yml"), Path(".env")):
+        if (backup / path).is_file():
+            shutil.copy2(backup / path, path)
+    if previous is None:
+        if override.exists():
+            override.unlink()
+    else:
+        override.write_text(previous)
+    restored = {str(p) for p in Path("config").rglob("*") if not p.is_dir()}
+    check(restored == {name for name in manifest if name.startswith("config/")})
+    for name, (uid, gid, mode) in owners.items():
+        path = Path(name)
+        if path == override:
+            continue
+        check(path.exists() and not path.is_symlink())
+        os.chown(path, uid, gid)
+        os.chmod(path, mode)
+    for name, digest in manifest.items():
+        if Path(name) != override:
+            check(checksum(Path(name)) == digest)
     os.sync()
 
 
@@ -176,8 +212,17 @@ def upgrade():
     except Exception:
         try:
             # Even a failed compose up can have committed a schema migration.
-            # Preserve both copies and never boot the old image on these bytes.
+            # Never boot the old image on those bytes: stop the candidate, put
+            # the verified pre-update files back, then start the old image.
             if attempted:
+                compose("stop", "pangolin", timeout=60)
+                check(not compose("ps", "-q", "pangolin"))
+                try:
+                    restore(previous)
+                    start(image, digest)
+                    return 22
+                except Exception:
+                    pass
                 compose("stop", "pangolin", timeout=60)
                 for cid in compose("ps", "-aq", "pangolin").splitlines():
                     docker("update", "--restart=no", cid)
