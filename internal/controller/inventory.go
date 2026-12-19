@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
 	"io"
 	"mime"
 	"net/http"
@@ -341,6 +342,7 @@ type hostPayload struct {
 	SSHUser            string `json:"sshUser"`
 	HostKeyFingerprint string `json:"hostKeyFingerprint"`
 	CredentialRef      string `json:"credentialRef"`
+	StackPath          string `json:"stackPath"`
 }
 
 func (e *inventoryEndpoints) putHost(w http.ResponseWriter, r *http.Request) {
@@ -367,8 +369,16 @@ func (e *inventoryEndpoints) putHost(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "Use a host name, source/destination role, literal IP, SSH port, dedicated username and SHA256 host key fingerprint")
 		return
 	}
+	p.StackPath = strings.TrimSpace(p.StackPath)
+	if p.StackPath == hostcheck.DefaultStack {
+		p.StackPath = ""
+	}
+	if p.StackPath != "" && !hostcheck.ValidStackPath(p.StackPath) {
+		problem(w, http.StatusBadRequest, "Use an absolute Pangolin folder such as /opt/pangolin, with only letters, digits, dots, dashes and underscores")
+		return
+	}
 	h := state.Host{ID: id, Revision: p.ExpectedRevision, Name: p.Name, Role: p.Role, IP: ip.String(), SSHPort: p.SSHPort, SSHUser: p.SSHUser,
-		HostKeyFingerprint: p.HostKeyFingerprint, CredentialRef: p.CredentialRef}
+		HostKeyFingerprint: p.HostKeyFingerprint, CredentialRef: p.CredentialRef, StackPath: p.StackPath}
 	trusted, found := e.enrollments[p.CredentialRef]
 	if p.CredentialRef != "" && (!found || !trusted.matches(h, ip)) {
 		problem(w, http.StatusBadRequest, "The SSH key reference does not match this host's enrolled address, username and fingerprint")
