@@ -79,11 +79,10 @@ Run these commands **on your Pangolin VPS**. They create a user called `pabu` fo
 
 ```sh
 sudo adduser --disabled-password --gecos "" pabu
-echo 'pabu ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/pabu
-sudo chmod 440 /etc/sudoers.d/pabu
+echo 'pabu ALL=(ALL) NOPASSWD:ALL' | sudo EDITOR='tee' visudo -f /etc/sudoers.d/pangolin-backup
 ```
 
-The dashboard needs `sudo` without a password to read the Pangolin database, update Pangolin and move it. The user has no password, so only the dashboard's key can sign in.
+The dashboard needs `sudo` without a password to read the Pangolin database, update Pangolin and move it. The second command saves that rule through `visudo`, which checks it before saving so a typo can't lock you out of `sudo`. The user has no password, so only the dashboard's key can sign in.
 
 ### Step 2: Make an SSH key for the dashboard
 
