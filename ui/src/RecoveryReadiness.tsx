@@ -1,4 +1,4 @@
-import { Archive, CalendarClock, HardDrive, RefreshCw, Server, ShieldAlert, ShieldCheck, Webhook } from 'lucide-react'
+import { Archive, CalendarClock, HardDrive, RefreshCw, Server, ShieldAlert, ShieldCheck, Webhook, Wrench } from 'lucide-react'
 import { readHealth, type HealthSummary } from './api'
 import { formatAgeHours, formatDateTimeInZone } from './format'
 import { useResource } from './useResource'
@@ -126,6 +126,24 @@ export function ReadinessSummary({ data: health, error, loading, refresh }: {
               <dd className="flex min-w-0 max-w-full flex-col items-start gap-1 wrap-anywhere">
                 <Badge className="max-w-full whitespace-normal" color={!health.rescueWorker.enrolled ? 'neutral' : health.rescueWorker.healthy ? 'emerald' : 'amber'}>{!health.rescueWorker.enrolled ? 'Not enrolled' : health.rescueWorker.healthy ? 'Heartbeat matches enrollment' : 'Heartbeat stale, missing or mismatched'}</Badge>
                 {health.rescueWorker.profile && <Text color="subtle" size="sm">Profile: {health.rescueWorker.profile}</Text>}
+              </dd>
+            </Card>
+
+            <Card className="min-w-0 flex-row flex-wrap items-center justify-between gap-2 sm:flex-col sm:items-start sm:justify-start">
+              <dt className="flex items-center gap-2 text-content-subtle"><Icon icon={Wrench} />VPS prerequisites</dt>
+              <dd className="flex min-w-0 max-w-full flex-col items-start gap-1 wrap-anywhere">
+                {!health.hostChecks.length ? <>
+                  <Badge className="max-w-full whitespace-normal">Not checked yet</Badge>
+                  <Link href="#hosts/vps">Check a VPS</Link>
+                </> : <ul className="flex flex-col gap-1">
+                  {health.hostChecks.map(check => <li key={check.hostId} className="flex flex-wrap items-center gap-2">
+                    <Text size="sm" weight="semibold">{check.hostName}</Text>
+                    <Badge className="max-w-full whitespace-normal" color={!check.current ? 'neutral' : check.missing ? 'amber' : 'emerald'}>
+                      {!check.current ? 'Check again' : check.missing ? check.missing + ' missing' : 'Ready'}
+                    </Badge>
+                  </li>)}
+                  <li><Link href="#hosts/vps">Check a VPS</Link></li>
+                </ul>}
               </dd>
             </Card>
 

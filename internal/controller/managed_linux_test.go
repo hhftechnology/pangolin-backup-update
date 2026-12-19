@@ -20,12 +20,14 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
 	"github.com/hhftechnology/pangolin-backup-update/internal/migration"
 	"github.com/hhftechnology/pangolin-backup-update/internal/notices"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 	"golang.org/x/crypto/ssh"
 )
 
+// readyHostFacts is probe output from a VPS that meets every prerequisite.
 func TestManagedLifecycle(t *testing.T) {
 	const origin = "http://127.0.0.1:8088"
 	const token = "synthetic-operator-fixture-for-managed-lifecycle"
@@ -61,6 +63,9 @@ func TestManagedLifecycle(t *testing.T) {
 	}
 	opts := ManagedOptions{StatePath: file, Inventory: InventoryOptions{NotificationDrafts: drafts}, backupTransport: func(ctx context.Context, b *remoteSource, cmd string, w io.Writer) error {
 		switch cmd {
+		case hostcheck.Command():
+			_, err := io.WriteString(w, readyHostFacts)
+			return err
 		case probeSQLite:
 			_, err := io.WriteString(w, "ready\n")
 			return err
@@ -357,7 +362,7 @@ func TestManagedCutoverChecks(t *testing.T) {
 				}
 				started := func() bool { return slices.Contains(dst.calls, startDestination) }
 				p.current = func(context.Context) bool {
-					return tc.fault != "missing-proof" && !(tc.fault == "proof-changed" && started())
+					return tc.fault != "missing-proof" && (tc.fault != "proof-changed" || !started())
 				}
 				p.marker = func(_ context.Context, c migration.StagedHTTPSCheck) error {
 					if c.Endpoint.Addr().String() == p.dst.IP && c.Hostname == "second.example.org" &&

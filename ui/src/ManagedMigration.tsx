@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { ApiError, isRecord, requestJson } from './api'
+import { readHostChecks, type HostCheck } from './host-checks'
+import { MissingList } from './HostPrerequisites'
 import type { RehearsalDraft } from './hosts-dns-api'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
@@ -44,6 +46,10 @@ export function ManagedMigration({ draft, digest, dashboard }: { draft: Rehearsa
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const [refresh, setRefresh] = useState(0)
+  const [checks, setChecks] = useState<HostCheck[]>()
+  async function loadChecks() {
+    try { setChecks(await readHostChecks()) } catch { setChecks(undefined) }
+  }
   const path = '/api/v1/managed-migration/' + draft.revision
   const phrase = 'MOVE ' + draft.destination.ip
   const eligible = dashboard && draft.records.some(r => r.name === dashboard) && draft.destination.ip === draft.selection.destinationIpv4 && draft.records.every(r =>
@@ -87,6 +93,7 @@ export function ManagedMigration({ draft, digest, dashboard }: { draft: Rehearsa
       }
       if (!access) {
         setAccess(readAccess(await requestJson(path + '/preflight', { method: 'POST', timeoutMs: 60_000, body: keys })))
+        setChecks(undefined)
         return
       }
       const result = await requestJson(path, { method: 'POST', timeoutMs: 20000, body: {
@@ -94,6 +101,7 @@ export function ManagedMigration({ draft, digest, dashboard }: { draft: Rehearsa
       } })
       setStatus(parseStatus(result, draft.revision))
     } catch (error) {
+      if (!access) void loadChecks()
       setProblem(error instanceof ApiError && error.status < 500 ? error.message
         : !access ? 'Could not verify destination access. No move was requested.'
         : 'Start result unknown. Check status and both hosts before retrying.')
@@ -107,9 +115,13 @@ export function ManagedMigration({ draft, digest, dashboard }: { draft: Rehearsa
   return <div className="flex min-w-0 flex-col gap-3 wrap-anywhere">
     <Heading level={4} size="base">Move the live stack</Heading>
     <Text>This operation stops the source, verifies an offline copy and starts the destination. DNS changes require current recovery proof, trusted dashboard HTTPS, matching resource markers, recent Newt handshakes and CrowdSec enforcement when enabled.</Text>
-    <Text color="subtle">Use a separate controller over HTTPS or localhost. Both hosts need Docker Compose, non-root SSH with passwordless sudo, GNU tools and free disk space. The source needs Python 3 and a trusted /opt/pangolin project named pangolin with local bind mounts, no symlinks or external data. The destination must be empty. Mounted rehearsal credentials are optional.</Text>
+    <Text color="subtle">Use a separate controller over HTTPS or localhost. Both hosts need Docker Compose, non-root SSH with passwordless sudo, GNU tools and free disk space. Both hosts need Python 3.8 or newer. The source needs a trusted /opt/pangolin project named pangolin with local bind mounts, no symlinks or external data. The destination must be empty. Mounted rehearsal credentials are optional.</Text>
     <Text color="subtle">Select every source record. Use individual Cloudflare DNS-only A names, one address per name, matching the public SSH IPv4 addresses. Include the dashboard. Freeze other changes and keep an independent backup.</Text>
     {problem && <Banner type="warning" title={problem} />}
+    {checks && <div className="flex flex-col gap-3">
+      <MissingList title={'Source ' + draft.source.name} check={checks.find(c => c.hostId === draft.source.id)} features={['migrationSource']} />
+      <MissingList title={'Destination ' + draft.destination.name} check={checks.find(c => c.hostId === draft.destination.id)} features={['migrationDestination']} />
+    </div>}
     {status && status.stage !== 'idle' && <div role="status" className="flex flex-col gap-2">
       <Text weight="semibold">{status.stage} · {status.changed} of {draft.records.length} DNS changes verified</Text>
       {!status.running && <Text>{Object.hasOwn(outcomes, status.outcome) ? outcomes[status.outcome] : 'Check both hosts and DNS before proceeding.'}</Text>}

@@ -40,7 +40,22 @@ Use [Hosts & DNS setup](docs/host-and-domain-setup.md) to enroll an SSH identity
 
 After the first successful publication, use `hhftechnology/pangolin-backup-update:dev` for development or a pinned stable version from [Releases](https://github.com/hhftechnology/pangolin-backup-update/releases) for Linux amd64 and arm64. The [release guide](docs/releases.md) covers automatic version bumps, changelogs, verification and rollback.
 
-## Run the dev preview
+## Start with Compose
+
+For a fresh install, save [compose.yml](compose.yml) in a private project directory. Use an image built from this revision or newer. Until the updated image is published, build it from this checkout with `docker build -t pabu:local .` and set `PABU_IMAGE=pabu:local` in your shell or Compose `.env` file.
+
+```sh
+docker compose up -d
+docker compose exec controller /pangolin-backup operator-token
+```
+
+Run the second command in a private terminal. Sign in at **http://127.0.0.1:8088/** as `operator` with the displayed password. The controller creates the credential once in its private data volume. Keep the volume secure and backed up. Losing the credential on an existing installation requires restoring it. Keep existing installations on their original credential and volume.
+
+In **Hosts & DNS**, save the source and receiving VPS with independently verified SSH fingerprints. Choose **Check prerequisites** on each host. **Overview** shows missing tools and commands for that host's distribution. Apply the relevant fixes on the named machine and check again. The controller sends its own checks over SSH, even when Python is missing. No Python files need to be downloaded or run by the operator.
+
+Read [Managed operations](docs/managed-operations.md) before enabling backups, updates or migration. The starter file does not provide external recovery evidence, DNS credentials or site-specific routing checks.
+
+## Run with a separately managed operator credential
 
 Requires Docker with the Compose plugin. Run this from a checkout of the development branch:
 
@@ -72,6 +87,7 @@ Open **http://127.0.0.1:8088/** and enter username `operator` and the value stor
 | `PABU_BACKUP_DIRECTORY` | `/data/backups` | Override and lock the backup path shown in Settings. Staged archive creation uses its separately configured vault. |
 | `PABU_STATE_PATH` | `/data/controller.sqlite` | Local SQLite state in the private persistent volume |
 | `PABU_PUBLIC_ORIGIN` | Loopback only unless configured | Exact trusted HTTPS origin (or loopback HTTP) for settings changes |
+| `PABU_GENERATE_OPERATOR_TOKEN` | off | Standalone Compose sets `1` with `/data/operator_token` and the default state path. Only a new installation can generate a password. |
 | `PABU_OPERATOR_TOKEN_FILE` | `/run/secrets/operator_token` | One line of 32–256 bytes, in a regular file readable only by the owner or trusted group |
 
 Project and directory preferences and the last 500 activity events are stored in SQLite. The private state volume also holds encrypted worker settings, receiver records and operation results. Activity includes redacted manual and scheduled backup outcomes: sealed or not confirmed. A process interrupted before recording the result leaves a reserved attempt in Backups; it does not generate a completion notice. A save is rejected if another tab has changed the saved values; reload before reapplying your edits. Environment overrides lock the project and directory controls. Managed worker selections take precedence over deployment defaults. The app uses one SQLite driver, `modernc.org/sqlite`, so both target architectures build without CGO. The database does not contain the operator credential. Keep the Docker volume private.

@@ -70,7 +70,7 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 			return HTTPSReport{}, errors.New("invalid trusted CA bundle")
 		}
 	}
-	docker, err := rescueDocker()
+	docker, err := findDocker()
 	if err != nil {
 		return HTTPSReport{}, err
 	}
@@ -203,6 +203,9 @@ func RunHTTPS(ctx context.Context, archive io.Reader, profile backup.HTTPSRescue
 		ArchiveSHA256: digest, LeafSHA256: profile.LeafSHA256, Origin: profile.Origin, SetupComplete: true, AccountPresent: true, RelayVerified: profile.Relay != nil, TunnelVerified: newt != nil, CrowdSecVerified: crowdsec != nil, HTTPGuardVerified: profile.Enforcement, HTTPGuardLifecycle: profile.Enforcement, NoCrowdSecState: profile.RequireNoCrowdSec,
 	}, nil
 }
+
+// findDocker locates the trusted Docker CLI. Tests replace it with a fake.
+var findDocker = rescueDocker
 
 func rescueDocker() (string, error) {
 	socket, err := os.Lstat("/var/run/docker.sock")

@@ -53,7 +53,7 @@ func ObserveSQLiteUpdate(ctx context.Context, enrollment []byte) (_ SQLiteUpdate
 	if err := rehearsalHost(); err != nil {
 		return SQLiteUpdateScope{}, err
 	}
-	docker, err := rescueDocker()
+	docker, err := findDocker()
 	if err != nil {
 		return SQLiteUpdateScope{}, err
 	}
@@ -115,7 +115,7 @@ func RehearseSQLiteUpdate(ctx context.Context, archive io.ReadSeeker, identity, 
 	if !digestPattern.MatchString(archiveDigest) || !digestPattern.MatchString(accountDigest) {
 		return Rehearsal{}, errors.New("trusted archive and account ID SHA-256 values are required")
 	}
-	docker, err := rescueDocker()
+	docker, err := findDocker()
 	if err != nil {
 		return Rehearsal{}, err
 	}

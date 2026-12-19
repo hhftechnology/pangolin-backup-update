@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -221,13 +222,18 @@ func (e *inventoryEndpoints) startManagedMigration(w http.ResponseWriter, r *htt
 		return
 	}
 	e.jobs.Unlock()
+	recordAudit(e.db, "migration_started", fmt.Sprintf("revision %d", id))
+	total := len(plan.records)
 	go func(token string) {
 		defer release()
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Minute)
 		defer cancel()
-		runManagedMove(ctx, plan, source, dest, token, func(s moveStatus) {
+		e.runManagedMove(ctx, plan, source, dest, token, func(s moveStatus) {
 			s.Revision = id
 			e.jobs.reportMove(s)
+			if !s.Running && s.Outcome != "" {
+				recordAudit(e.db, "migration_finished", fmt.Sprintf("%s %d/%d records", s.Outcome, s.Changed, total))
+			}
 		})
 	}(body.Token)
 	respondJSON(w, 202, status)

@@ -28,6 +28,8 @@ import { NotificationSettings } from './NotificationDelivery'
 import { Settings } from './Settings'
 import { Activity } from './Activity'
 import { ErrorBoundary, lazyWithRetry } from './ErrorBoundary'
+import { OperationBanner } from './OperationBanner'
+import { SessionOrigin } from './SessionOrigin'
 import { logoutSession, subscribeUnauthorized } from './api'
 import { readOverview, type ControllerOverview } from './controller'
 
@@ -328,6 +330,8 @@ function App() {
                   </Banner>
                 </div>
               )}
+              <OperationBanner />
+              <SessionOrigin />
               <ErrorBoundary routeKey={route.hash}>
                 {route.hash === '#overview' && <div className="flex flex-col gap-4">
                   <DashboardSetup />

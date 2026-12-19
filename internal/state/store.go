@@ -21,7 +21,7 @@ import (
 const (
 	maxHistory      = 500
 	maxRetentionCap = 10000
-	schemaVersion   = 17
+	schemaVersion   = 18
 	applicationID   = 0x50414255 // PABU
 	openTimeout     = 5 * time.Second
 )
@@ -367,6 +367,12 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 	if version == 16 {
 		if _, err := tx.ExecContext(ctx, stateV17Schema); err != nil {
 			return fmt.Errorf("upgrade state schema to v17: %w", err)
+		}
+		version = 17
+	}
+	if version == 17 {
+		if _, err := tx.ExecContext(ctx, stateV18Schema); err != nil {
+			return fmt.Errorf("upgrade state schema to v18: %w", err)
 		}
 	}
 

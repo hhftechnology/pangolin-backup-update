@@ -16,6 +16,10 @@ import (
 
 type moveSSH struct{ *ssh.Client }
 
+// dialMove opens the pinned SSH session for a move. Tests replace it to reach
+// in-process hosts.
+var dialMove = connectMove
+
 func connectMove(ctx context.Context, h state.Host, signer ssh.Signer) (moveSSH, error) {
 	addr := net.JoinHostPort(h.IP, strconv.Itoa(int(h.SSHPort)))
 	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)
@@ -63,7 +67,7 @@ const (
 	sourceCheck = `cd /opt/pangolin
 test "$(pwd -P)" = /opt/pangolin
 test ! -e /opt/.pabu-source && test ! -L /opt/.pabu-source || exit 1
-docker compose config --format json | python3 -c '
+docker compose config --format json | python3 -I -c '
 import json,sys,os
 p=json.load(sys.stdin)
 s=p["services"]
@@ -74,7 +78,8 @@ for v in s.values():
   if m["type"]!="bind" or not (m["source"]=="/var/run/docker.sock" or os.path.realpath(m["source"]).startswith("/opt/pangolin/")): sys.exit(1)
 '
 test "$(docker compose config --services | sort)" = "$(docker compose ps --status running --services | sort)"
-test -z "$(find . ! -type d ! -type f -print -quit)"
+special=$(find . ! -type d ! -type f -print -quit)
+test -z "$special"
 n=$(du -sb . | cut -f1)
 test "$(df -B1 --output=avail /opt | tail -1)" -gt "$((n*2+1073741824))"
 echo "$n"`
@@ -82,7 +87,8 @@ echo "$n"`
 test "$(pwd -P)" = /opt
 for p in pangolin .pabu-stage; do test ! -e "$p"; test ! -L "$p"; done
 docker compose version >/dev/null
-test -z "$(docker ps -aq --filter label=com.docker.compose.project=pangolin)"
+existing=$(docker ps -aq --filter label=com.docker.compose.project=pangolin)
+test -z "$existing"
 ports=$(ss -Hlnut 'sport = :80 or sport = :443 or sport = :51820 or sport = :21820')
 test -z "$ports"
 df -B1 --output=avail /opt | tail -1`

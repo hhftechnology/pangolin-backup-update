@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"filippo.io/age"
@@ -23,14 +24,25 @@ import (
 
 // One controller owns the state volume. Never overlap a capture, upgrade
 // or cutover with another operation on a managed VPS.
-var hostOperation sync.Mutex
+var (
+	hostOperation       sync.Mutex
+	hostOperationActive atomic.Bool
+)
 
 func beginHostOperation() (func(), bool) {
 	if !hostOperation.TryLock() {
 		return nil, false
 	}
-	return hostOperation.Unlock, true
+	hostOperationActive.Store(true)
+	return func() {
+		hostOperationActive.Store(false)
+		hostOperation.Unlock()
+	}, true
 }
+
+// HostOperationRunning reports whether a backup capture over SSH, a Pangolin
+// upgrade or a VPS migration is in progress, so shutdown can warn about it.
+func HostOperationRunning() bool { return hostOperationActive.Load() }
 
 type workerConfig struct {
 	Backup  *remoteSource
@@ -39,6 +51,7 @@ type workerConfig struct {
 
 type ManagedOptions struct {
 	backupTransport    backupTransport
+	hostCheckEvery     time.Duration
 	LoopbackBridge     bool
 	Inventory          InventoryOptions
 	Schedule           BackupScheduleOptions
@@ -51,6 +64,7 @@ type runtimeSet struct {
 	schedule       *BackupSchedule
 	automatic      *AutomaticUpdate
 	hook           *notices.Webhook
+	watch          func(context.Context)
 	activeRevision int64
 	cancel         context.CancelFunc
 	done           sync.WaitGroup
@@ -66,6 +80,9 @@ func (s *runtimeSet) start(ctx context.Context) {
 	}
 	if s.hook != nil {
 		s.done.Go(func() { s.hook.Run(ctx) })
+	}
+	if s.watch != nil {
+		s.done.Go(func() { s.watch(ctx) })
 	}
 }
 func (s *runtimeSet) stop() { s.cancel(); s.done.Wait() }
@@ -95,6 +112,13 @@ func NewManaged(ctx context.Context, web fs.FS, defaults Overview, token, origin
 		return nil, openErr
 	}
 	m.jobs = jobs
+	for _, op := range jobs.interrupted {
+		if op == "migration" {
+			recordAudit(db, "migration_finished", "interrupted by a controller restart")
+		} else {
+			recordAudit(db, "pangolin_upgrade_finished", "unknown after a controller restart")
+		}
+	}
 	m.build = func(o InventoryOptions) (http.Handler, error) {
 		return WithSettings(web, defaults, token, origin, db, o)
 	}
@@ -153,6 +177,7 @@ func (m *Managed) prepare(c workerConfig, hook *notices.Webhook, revision int64)
 		version = *c.Version
 	}
 	if b := c.Backup; b != nil {
+		env := o.StageArchive
 		o.StageArchive = StageArchiveOptions{}
 		schedule = BackupScheduleOptions{}
 		if b.ID != "" {
@@ -164,9 +189,9 @@ func (m *Managed) prepare(c workerConfig, hook *notices.Webhook, revision int64)
 					return nil, errors.New("managed archive directory is unavailable")
 				}
 			}
-			o.StageArchive = StageArchiveOptions{ID: b.ID, StageDirectory: m.paths("scratch"), SQLiteSourceDirectory: m.paths("source"), VaultDirectory: m.paths("vault"), Recipient: b.Recipient, RetentionScopeID: b.scopeID(), AllowEncryptedExport: "1", remote: b}
+			o.StageArchive = managedArchiveOptions(b, env, m.paths)
 			if b.Time != "" {
-				schedule = BackupScheduleOptions{Time: b.Time, Timezone: "UTC", AllowPause: true, AllowEdit: true}
+				schedule = managedScheduleOptions(b, m.opts.Schedule)
 			}
 		}
 	}
@@ -187,7 +212,16 @@ func (m *Managed) prepare(c workerConfig, hook *notices.Webhook, revision int64)
 	if err != nil {
 		return nil, err
 	}
-	return &runtimeSet{handler: h, schedule: o.BackupSchedule, automatic: o.AutomaticUpdate, hook: hook, activeRevision: revision}, nil
+	set := &runtimeSet{handler: h, schedule: o.BackupSchedule, automatic: o.AutomaticUpdate, hook: hook, activeRevision: revision}
+	if b := c.Backup; b != nil && b.ID != "" {
+		jobs, every := m.jobs, m.opts.hostCheckEvery
+		if every <= 0 {
+			every = backupHostInterval
+		}
+		db := m.db
+		set.watch = func(ctx context.Context) { watchBackupHost(ctx, b, jobs, every, db) }
+	}
+	return set, nil
 }
 
 type exclusiveRequest struct{}
@@ -215,7 +249,23 @@ func (m *Managed) status(w http.ResponseWriter, r *http.Request) {
 		info["hostId"] = b.Host.ID
 		info["stageId"] = b.ID
 		info["time"] = b.Time
+		info["timezone"] = b.zone()
 		info["recipient"] = b.Recipient
+		info["sudo"] = b.Sudo
+	}
+	env, archive := m.opts.Schedule, m.opts.Inventory.StageArchive
+	freshness := env.FreshnessHours
+	if freshness <= 0 && b != nil && b.Time != "" {
+		freshness = defaultManagedFreshnessHours
+	}
+	timeout := archive.CaptureTimeout
+	if timeout == "" && b != nil {
+		timeout = remoteCaptureTimeout
+	}
+	info["safety"] = map[string]any{
+		"freshnessHours": freshness, "maxRetries": env.MaxRetries, "catchUp": env.CatchUp,
+		"keepRecent": archive.RetentionKeep, "maxArchiveMb": archive.MaxArchiveMB, "captureTimeout": timeout,
+		"secondaryVault": env.ReplicaDirectory != "",
 	}
 	version := ""
 	if a := m.current.automatic; a != nil {
@@ -234,6 +284,8 @@ type workerChange struct {
 	PrivateKey    string `json:"privateKey"`
 	Recipient     string `json:"recipient"`
 	Time          string `json:"time"`
+	Timezone      string `json:"timezone"`
+	Identity      string `json:"identity"`
 }
 
 func (e *settingsEndpoints) changeWorker(w http.ResponseWriter, r *http.Request) {
@@ -256,6 +308,11 @@ func (e *settingsEndpoints) changeWorker(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	module := r.PathValue("module")
+	if module == "recovery-key" && in.Action == "verify" {
+		respondJSON(w, 200, map[string]bool{"matches": identityMatches(in.Identity, in.Recipient)})
+		in.Identity = ""
+		return
+	}
 	if module == "recovery-key" && in.Action == "generate" {
 		key, err := age.GenerateHybridIdentity()
 		if err != nil {
@@ -347,4 +404,59 @@ func (e *settingsEndpoints) changeWorker(w http.ResponseWriter, r *http.Request)
 		slog.Warn("could not record settings change")
 	}
 	m.status(w, r)
+}
+
+// remoteCaptureTimeout leaves room for an SSH sign-in, the online SQLite
+// snapshot and the transfer over a slow link.
+const remoteCaptureTimeout = "5m"
+
+// managedArchiveOptions keeps the operator's environment safety settings
+// (size limit, retention, ledger export, capture timeout) for SSH backups.
+func managedArchiveOptions(b *remoteSource, env StageArchiveOptions, paths func(string) string) StageArchiveOptions {
+	timeout := env.CaptureTimeout
+	if timeout == "" {
+		timeout = remoteCaptureTimeout
+	}
+	return StageArchiveOptions{
+		ID: b.ID, StageDirectory: paths("scratch"), SQLiteSourceDirectory: paths("source"), VaultDirectory: paths("vault"),
+		Recipient: b.Recipient, RetentionScopeID: b.scopeID(), AllowEncryptedExport: "1", remote: b,
+		RetentionKeep: env.RetentionKeep, MaxArchiveMB: env.MaxArchiveMB, CaptureTimeout: timeout,
+		LedgerExport: env.LedgerExport,
+	}
+}
+
+// defaultManagedFreshnessHours warns a little after one missed daily run.
+const defaultManagedFreshnessHours = 26
+
+// managedScheduleOptions keeps retries, catch-up, freshness alerts and the
+// secondary vault from the environment. Automatic quarantine needs the
+// recovery verifier, which SSH database backups do not have.
+func managedScheduleOptions(b *remoteSource, env BackupScheduleOptions) BackupScheduleOptions {
+	freshness := env.FreshnessHours
+	if freshness <= 0 {
+		freshness = defaultManagedFreshnessHours
+	}
+	return BackupScheduleOptions{
+		Time: b.Time, Timezone: b.zone(), AllowPause: true, AllowEdit: true,
+		MaxRetries: env.MaxRetries, CatchUp: env.CatchUp,
+		FreshnessHours: freshness, ReplicaDirectory: env.ReplicaDirectory, ReplicaMarker: env.ReplicaMarker,
+	}
+}
+
+// identityMatches reports whether a saved recovery key file holds the private
+// identity for recipient. Nothing is stored or logged.
+func identityMatches(identity, recipient string) bool {
+	if len(identity) > 16<<10 || backup.ValidateRecipient(recipient) != nil {
+		return false
+	}
+	ids, err := age.ParseIdentities(strings.NewReader(identity))
+	if err != nil {
+		return false
+	}
+	for _, id := range ids {
+		if h, ok := id.(*age.HybridIdentity); ok && h.Recipient().String() == strings.TrimSpace(recipient) {
+			return true
+		}
+	}
+	return false
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 	"golang.org/x/crypto/ssh"
 )
@@ -27,10 +28,33 @@ type remoteSource struct {
 	transport                       backupTransport
 	Host                            state.Host
 	ID, Recipient, PrivateKey, Time string
+	// Timezone is the IANA zone of Time. Empty means UTC for older settings.
+	Timezone string `json:",omitempty"`
+	// Sudo runs the read-only database snapshot through sudo -n when the SSH
+	// user cannot read the database directly.
+	Sudo bool `json:",omitempty"`
 }
 
+func (b *remoteSource) zone() string {
+	if b.Timezone == "" {
+		return "UTC"
+	}
+	return b.Timezone
+}
+
+// python returns the fixed snapshot command, run through sudo when needed.
+func (b *remoteSource) python(script string) string {
+	if b.Sudo {
+		return "sudo -n " + script
+	}
+	return script
+}
+
+// scopeID binds archives to the connection identity only, so renaming the
+// host or another edit that keeps the same machine keeps its archives in scope.
 func (b *remoteSource) scopeID() string {
-	return fmt.Sprintf("ssh-%x", sha256.Sum256([]byte(fmt.Sprint(b.Host))))[:42]
+	identity := fmt.Sprint(b.Host.IP, "|", b.Host.SSHPort, "|", b.Host.SSHUser, "|", b.Host.HostKeyFingerprint)
+	return fmt.Sprintf("ssh-%x", sha256.Sum256([]byte(identity)))[:42]
 }
 
 func (m *Managed) checkSource(parent context.Context, in workerChange) (*remoteSource, error) {
@@ -42,9 +66,13 @@ func (m *Managed) checkSource(parent context.Context, in workerChange) (*remoteS
 	if backup.ValidateRecipient(in.Recipient) != nil {
 		return nil, errors.New("provide a public hybrid age recipient")
 	}
+	zone := in.Timezone
+	if zone == "" {
+		zone = "UTC"
+	}
 	if in.Time != "" {
-		if _, err := NewBackupSchedule(BackupScheduleOptions{Time: in.Time, Timezone: "UTC"}); err != nil {
-			return nil, errors.New("select a valid daily time in UTC")
+		if _, err := NewBackupSchedule(BackupScheduleOptions{Time: in.Time, Timezone: zone}); err != nil {
+			return nil, errors.New("select a valid daily time and time zone")
 		}
 	}
 	if in.PrivateKey == "" && m.config.Backup != nil && m.config.Backup.Host == h {
@@ -56,11 +84,24 @@ func (m *Managed) checkSource(parent context.Context, in workerChange) (*remoteS
 	var nonce [10]byte
 	rand.Read(nonce[:])
 	b := &remoteSource{transport: m.opts.backupTransport, Host: h, ID: "vps-" + hex.EncodeToString(nonce[:]), Recipient: in.Recipient, PrivateKey: in.PrivateKey, Time: in.Time}
-	ctx, cancel := context.WithTimeout(parent, 7*time.Second)
+	if in.Time != "" && zone != "UTC" {
+		b.Timezone = zone
+	}
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
+	rec, facts, err := probeHost(ctx, h, b.run)
+	if err != nil {
+		m.jobs.failedCheck(h)
+		return nil, errors.New("could not sign in to the VPS. Check the SSH user, key and pinned host fingerprint")
+	}
+	m.jobs.recordCheck(rec)
+	if summary := missingSummary(rec.Result, hostcheck.Backups); summary != "" {
+		return nil, errors.New(summary)
+	}
+	b.Sudo = hostcheck.DatabaseNeedsSudo(facts)
 	var result strings.Builder
-	if err := b.run(ctx, probeSQLite, &boundedSnapshot{dst: &result, left: 16}); err != nil || result.String() != "ready\n" {
-		return nil, errors.New("could not verify the host, SSH login or readable Pangolin SQLite database. Check the SSH fingerprint, permissions and Python 3")
+	if err := b.run(ctx, b.python(probeSQLite), &boundedSnapshot{dst: &result, left: 16}); err != nil || result.String() != "ready\n" {
+		return nil, errors.New("the VPS passed its prerequisite check, but the Pangolin database could not be opened read-only. Check that Pangolin uses SQLite in /opt/pangolin")
 	}
 	return b, nil
 }
@@ -80,7 +121,7 @@ import os,sqlite3,tempfile,sys,shutil,time
 p='/opt/pangolin/config/db/db.sqlite'
 if os.path.realpath(p)!=p or not os.path.isfile(p): raise ValueError()
 src=sqlite3.connect('file:'+p+'?mode=ro',uri=True,timeout=3)
-end=time.monotonic()+24
+end=time.monotonic()+120
 size=src.execute('pragma page_size').fetchone()[0]
 def check(code,left,total):
  if time.monotonic()>end or total*size>67108864: raise ValueError()
@@ -144,7 +185,29 @@ func (b *remoteSource) run(ctx context.Context, command string, out io.Writer) e
 	return s.Run(command)
 }
 
-func (b *remoteSource) capture(ctx context.Context, store inventoryStore, stage string, limit int64) error {
+// Recheck on each capture as well as on the background schedule. Never
+// silently elevate the snapshot command beyond the original enrollment.
+func (b *remoteSource) checkBackupHost(ctx context.Context, jobs *operationHistory, db any) (hostCheckRecord, error) {
+	rec, facts, err := probeHost(ctx, b.Host, b.run)
+	if err != nil {
+		jobs.failedCheck(b.Host)
+		return hostCheckRecord{}, err
+	}
+	if hostcheck.DatabaseNeedsSudo(facts) != b.Sudo && rec.Result.Features[hostcheck.Backups].Ready {
+		feature := rec.Result.Features[hostcheck.Backups]
+		feature.Ready = false
+		feature.Checks = append(feature.Checks, hostcheck.Check{ID: "backup_access", Label: "Database access changed", Fix: "Review the new database permissions and activate the backup source again in Settings."})
+		rec.Result.Features[hostcheck.Backups] = feature
+	}
+	previous := jobs.check(rec.HostID)
+	jobs.recordCheck(rec)
+	if backupsNewlyMissing(previous, rec) {
+		recordAudit(db, "host_prerequisites_missing", fmt.Sprintf("host %d backups", rec.HostID))
+	}
+	return rec, nil
+}
+
+func (b *remoteSource) capture(ctx context.Context, store inventoryStore, jobs *operationHistory, stage string, limit int64) error {
 	release, ok := beginHostOperation()
 	if !ok {
 		return errors.New("host operation busy")
@@ -153,6 +216,15 @@ func (b *remoteSource) capture(ctx context.Context, store inventoryStore, stage 
 	h, err := store.Host(ctx, b.Host.ID)
 	if err != nil || h != b.Host {
 		return errors.New("VPS enrollment changed")
+	}
+	probe, cancel := context.WithTimeout(ctx, hostCheckTimeout)
+	rec, err := b.checkBackupHost(probe, jobs, store)
+	cancel()
+	if err != nil {
+		return errors.New("backup prerequisite check did not finish")
+	}
+	if summary := missingSummary(rec.Result, hostcheck.Backups); summary != "" {
+		return errors.New(summary)
 	}
 	dir := filepath.Join(stage, "config", "db")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -163,7 +235,7 @@ func (b *remoteSource) capture(ctx context.Context, store inventoryStore, stage 
 	if err != nil {
 		return err
 	}
-	err = b.run(ctx, snapshotSQLite, &boundedSnapshot{dst: f, left: limit})
+	err = b.run(ctx, b.python(snapshotSQLite), &boundedSnapshot{dst: f, left: limit})
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}

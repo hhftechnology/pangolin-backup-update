@@ -3,6 +3,10 @@ import { Download, Plus, RefreshCw } from 'lucide-react'
 import { CopyButton } from './CopyButton'
 import { ConfirmDialog } from './ConfirmDialog'
 import { formatDateTime } from './format'
+import { readHostChecks, type HostCheck } from './host-checks'
+import { HostPrerequisites } from './HostPrerequisites'
+import { useManaged } from './managed'
+import { useResource } from './useResource'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
@@ -285,6 +289,12 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
     return () => window.clearInterval(timer)
   }, [hasObservations])
   const [checking, setChecking] = useState<{ resource: 'hosts' | 'domains' | 'provider'; id: number }>()
+  const hostChecks = useResource(readHostChecks)
+  const managed = useManaged()
+  const backupHostId = managed.data?.backups.managed && managed.data.backups.enabled ? managed.data.backups.hostId : undefined
+  function rememberCheck(next: HostCheck) {
+    hostChecks.setData(previous => [...(previous ?? []).filter(c => c.hostId !== next.hostId), next])
+  }
   const [notice, setNotice] = useState<{ type: 'success' | 'danger'; text: string }>()
   const [exporting, setExporting] = useState(false)
   const inFlight = useRef(false)
@@ -471,7 +481,7 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
           <ul className="flex flex-col gap-3">{data.hosts.map(host => {
             const linked = data.domains.filter(domain => domain.hostId === host.id).length
             const preflight = hostResults[host.id]
-            const persistedHostObs = latestObservation(data.hostObservations, 'host_preflight', host.id)
+            const persistedHostObs = latestObservation(data.hostObservations, 'preflight', host.id)
             const enrolled = Boolean(host.credentialRef) && data.credentialRefs.includes(host.credentialRef)
             const probing = checking?.resource === 'hosts' && checking.id === host.id
             return <li key={host.id}><Card padding={4} className="gap-3 sm:p-6">
@@ -486,7 +496,7 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
               </div>
               {persistedHostObs && !preflight && (
                 <Text size="sm" color="subtle">
-                  Last saved check ({formatDateTime(persistedHostObs.observedAt)}): {persistedHostObs.summary ?? persistedHostObs.status}
+                  Last saved check ({formatDateTime(persistedHostObs.observedAt)}): {persistedHostObs.status === 'ok' ? 'SSH preflight passed' : persistedHostObs.status}
                   {!persistedHostObs.fresh ? ' (stale — run preflight again)' : ''}
                 </Text>
               )}
@@ -498,6 +508,11 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
                 </li>)}</ul>
                 <Text size="sm" color="subtle">Checked {formatDateTime(preflight.observedAt)}. A local bind observation does not prove that the port is reachable from outside.</Text>
               </Card>}
+              {host.id === backupHostId && <Banner type="info" title="Backups use this VPS">
+                Changing its address, SSH port, user or fingerprint pauses backups until you confirm them again in Settings, Backups &amp; schedule.
+              </Banner>}
+              <HostPrerequisites host={host} report={hostChecks.data?.find(c => c.hostId === host.id)} savedKey={host.id === backupHostId}
+                disabled={busy} onChecked={rememberCheck} />
               {!enrolled && <Text size="sm" color="subtle">Assign a mounted SSH credential in Edit before running SSH preflight.</Text>}
               {linked > 0 && <Text size="sm" color="subtle">Move or remove the {linked === 1 ? 'linked domain' : 'linked domains'} before removing this VPS.</Text>}
               <div className="flex flex-wrap gap-2">
@@ -519,7 +534,7 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
         </Card> :
           <ul className="flex flex-col gap-3">{data.domains.map(domain => {
           const observed = dnsResults[domain.id]
-          const persistedDnsObs = latestObservation(data.domainObservations, 'dns_check', domain.id)
+          const persistedDnsObs = latestObservation(data.domainObservations, 'dns', domain.id)
           const probing = checking?.resource === 'domains' && checking.id === domain.id
           const checkingProvider = checking?.resource === 'provider' && checking.id === domain.id
           const providerResult = providerResults[domain.id]
@@ -535,7 +550,7 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
             )}
             {persistedDnsObs && !observed && (
               <Text size="sm" color="subtle">
-                Last saved DNS check ({formatDateTime(persistedDnsObs.observedAt)}): {persistedDnsObs.summary ?? persistedDnsObs.status}
+                Last saved DNS check ({formatDateTime(persistedDnsObs.observedAt)}): {persistedDnsObs.status === 'match' ? 'expected answer' : persistedDnsObs.status.replace('_', ' ')}
                 {!persistedDnsObs.fresh ? ' (stale — run check again)' : ''}
               </Text>
             )}

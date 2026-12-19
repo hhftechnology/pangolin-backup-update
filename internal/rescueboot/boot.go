@@ -48,7 +48,7 @@ func boot(ctx context.Context, input io.Reader, identity, archiveDigest, account
 	if !digestPattern.MatchString(archiveDigest) || !digestPattern.MatchString(accountDigest) {
 		return Report{}, errors.New("trusted archive and account ID SHA-256 values are required")
 	}
-	docker, err := rescueDocker()
+	docker, err := findDocker()
 	if err != nil {
 		return Report{}, err
 	}

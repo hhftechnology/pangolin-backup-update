@@ -424,6 +424,8 @@ func (e *settingsEndpoints) healthStatus(w http.ResponseWriter, r *http.Request)
 		VaultReachable   bool                `json:"vaultReachable,omitempty"`
 		RescueWorker     workerSummary       `json:"rescueWorker"`
 		Notifications    state.WebhookStatus `json:"notifications"`
+		Operations       *operationsSummary  `json:"operations,omitempty"`
+		HostChecks       []hostCheckSummary  `json:"hostChecks,omitempty"`
 	}
 	res := response{
 		OK:            true,
@@ -505,6 +507,10 @@ func (e *settingsEndpoints) healthStatus(w http.ResponseWriter, r *http.Request)
 		if latest, err := s.db.LatestScheduledArchive(r.Context()); err == nil {
 			res.BackupStale = s.isBackupStale(latest, now)
 		}
+	}
+	if e.inventory != nil {
+		res.Operations = e.inventory.operations()
+		res.HostChecks = e.inventory.hostCheckSummaries(r.Context())
 	}
 	respondJSON(w, http.StatusOK, res)
 }

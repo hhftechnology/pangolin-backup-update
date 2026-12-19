@@ -23,11 +23,22 @@ import (
 )
 
 func command(ctx context.Context, args []string, out io.Writer) error {
-	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, verify-route-parity, probe-staged-pangolin, boot-rescue, check-upstream, service-inventory, discover-updates, plan-update, recheck-update, rehearse-sqlite-update, prepare-https-rescue, rehearse-https-rescue, stage-enrolled-rescue, serve-enrolled-rescue, verify-enrolled-rescue, healthcheck, check-config, or doctor"
+	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, verify-route-parity, probe-staged-pangolin, boot-rescue, check-upstream, service-inventory, discover-updates, plan-update, recheck-update, rehearse-sqlite-update, prepare-https-rescue, rehearse-https-rescue, stage-enrolled-rescue, serve-enrolled-rescue, verify-enrolled-rescue, operator-token, healthcheck, check-config, or doctor"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
 	switch args[0] {
+	case "operator-token":
+		info, err := os.Stdout.Stat()
+		if len(args) != 1 || env("PABU_GENERATE_OPERATOR_TOKEN", "") != "1" || env("PABU_OPERATOR_TOKEN_FILE", "") != "/data/operator_token" || err != nil || info.Mode()&os.ModeCharDevice == 0 || out != os.Stdout {
+			return errors.New("use docker compose exec controller /pangolin-backup operator-token in a private interactive terminal on a generated-token installation")
+		}
+		token, err := readCredential("/data/operator_token")
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(out, token)
+		return err
 	case "healthcheck":
 		return healthcheckCommand(args[1:], out)
 	case "check-config":

@@ -13,7 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
 	"golang.org/x/crypto/ssh"
 )
@@ -94,25 +96,39 @@ func (e *inventoryEndpoints) applyManagedUpgrade(w http.ResponseWriter, r *http.
 		return
 	}
 	started = true
+	recordAudit(e.db, "pangolin_upgrade_started", s.Target)
 	go func(s upgradeStatus) {
 		defer release()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer cancel()
-		report, err := upstream.Check(ctx, installed)
+		report, err := checkRelease(ctx, installed)
 		if err != nil || !approvedUpgrade(report, installed, s.Target) {
 			s.State = "release_rejected"
 		} else {
 			s.Backup = "pabu-" + rand.Text()
-			s.State = runUpgrade(ctx, peer, signer, installed, s.Target, s.Backup)
+			var check *hostCheckRecord
+			s.State, check = runUpgrade(ctx, host, peer, signer, installed, s.Target, s.Backup)
+			if check != nil {
+				e.jobs.recordCheck(*check)
+			} else if s.State == "connection_failed" {
+				e.jobs.failedCheck(host)
+			}
+			if s.State == "prerequisites_missing" || s.State == "connection_failed" {
+				s.Backup = ""
+			}
 			if s.State == "updated" {
 				s.Installed = s.Target
 			}
 		}
 		s.At = time.Now().UTC()
 		_ = e.jobs.reportUpgrade(s)
+		recordAudit(e.db, "pangolin_upgrade_finished", s.State+" "+s.Target)
 	}(s)
 	respondJSON(w, http.StatusAccepted, s)
 }
+
+// checkRelease asks upstream for the latest release. Tests replace it.
+var checkRelease = upstream.Check
 
 func approvedUpgrade(report upstream.Report, installed, target string) bool {
 	return report.Status == upstream.UpdateAvailable && report.SameMajor && report.Installed == installed && report.Latest == target && upstream.ValidInstalled(target)
@@ -121,14 +137,22 @@ func approvedUpgrade(report upstream.Report, installed, target string) bool {
 //go:embed managed_upgrade.py
 var upgradeScript string
 
-func runUpgrade(ctx context.Context, peer enrollment, signer ssh.Signer, installed, target, id string) string {
-	raw, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", peer.Address)
+// upgradeDial opens the TCP connection for an upgrade. Tests replace it.
+var upgradeDial = func(ctx context.Context, address string) (net.Conn, error) {
+	return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", address)
+}
+
+// runUpgrade checks the host's prerequisites over the pinned connection, then
+// runs the fixed upgrade script. A missing prerequisite stops it before any
+// change, and the report goes to the dashboard.
+func runUpgrade(ctx context.Context, host state.Host, peer enrollment, signer ssh.Signer, installed, target, id string) (string, *hostCheckRecord) {
+	raw, err := upgradeDial(ctx, peer.Address)
 	if err != nil {
-		return "connection_failed"
+		return "connection_failed", nil
 	}
 	defer func() { _ = raw.Close() }()
 	if raw.SetDeadline(time.Now().Add(20*time.Second)) != nil {
-		return "connection_failed"
+		return "connection_failed", nil
 	}
 	alg := ssh.SupportedAlgorithms()
 	conn, channels, requests, err := ssh.NewClientConn(raw, peer.Address, &ssh.ClientConfig{
@@ -142,17 +166,28 @@ func runUpgrade(ctx context.Context, peer enrollment, signer ssh.Signer, install
 		},
 	})
 	if err != nil {
-		return "connection_failed"
+		return "connection_failed", nil
 	}
 	client := ssh.NewClient(conn, channels, requests)
 	defer func() { _ = client.Close() }()
-	session, err := client.NewSession()
-	if err != nil {
-		return "connection_failed"
-	}
 	deadline, _ := ctx.Deadline()
 	if raw.SetDeadline(deadline) != nil {
-		return "connection_failed"
+		return "connection_failed", nil
+	}
+	rec, facts, err := probeHost(ctx, host, sshRunner(client))
+	if err != nil {
+		return "connection_failed", nil
+	}
+	if !rec.Result.Features[hostcheck.Upgrades].Ready {
+		return "prerequisites_missing", &rec
+	}
+	command := "python3 -I -"
+	if hostcheck.NeedsSudo(facts) {
+		command = "sudo -n python3 -I -"
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		return "connection_failed", &rec
 	}
 	// The command never includes request input. Only normalized numeric tags
 	// and a server-generated base32 identifier enter the script.
@@ -160,8 +195,13 @@ func runUpgrade(ctx context.Context, peer enrollment, signer ssh.Signer, install
 	// Only the fixed script's exit status is accepted. Discard diagnostics.
 	var receipt bytes.Buffer
 	session.Stdout = &upgradeReceipt{buf: &receipt}
-	err = session.Run("python3 -I -")
-	if receipt.String() != id+"\n" {
+	err = session.Run(command)
+	return upgradeOutcome(receipt.String() == id+"\n", err), &rec
+}
+
+// upgradeOutcome maps the script's receipt and exit status to a state.
+func upgradeOutcome(receipt bool, err error) string {
+	if !receipt {
 		return "unknown"
 	}
 	if err == nil {

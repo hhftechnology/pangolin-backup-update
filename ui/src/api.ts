@@ -125,6 +125,65 @@ export type HealthSummary = {
     eventAt?: string
     pending?: number
   }
+  operations?: OperationsSummary
+  hostChecks: HostCheckSummary[]
+}
+
+export type OperationsSummary = {
+  running: boolean
+  upgrade: { state: string; host?: string; target?: string; at?: string }
+  migration: { revision: number; running: boolean; stage: string; outcome: string; changed: number }
+}
+
+export type HostCheckSummary = {
+  hostId: number
+  hostName: string
+  checkedAt: string
+  current: boolean
+  backupHost: boolean
+  ready: Record<string, boolean>
+  missing: number
+}
+
+/** Upgrade and migration results that need the operator before anything else. */
+export const failedUpgradeStates = ['recovery_required', 'rollback_failed', 'unknown'] as const
+export const failedMigrationOutcomes = ['interrupted', 'check-source', 'check-destination', 'check-writers', 'check-dns'] as const
+
+function parseOperations(value: unknown): OperationsSummary | undefined {
+  if (!isRecord(value) || typeof value.running !== 'boolean' || !isRecord(value.upgrade) || !isRecord(value.migration)) return undefined
+  const u = value.upgrade
+  const m = value.migration
+  const word = (v: unknown) => typeof v === 'string' && /^[a-z_-]{0,40}$/.test(v) ? v : ''
+  return {
+    running: value.running,
+    upgrade: {
+      state: word(u.state),
+      host: typeof u.host === 'string' && u.host.length <= 64 ? u.host : undefined,
+      target: typeof u.target === 'string' && u.target.length <= 64 ? u.target : undefined,
+      at: isValidDateStamp(u.at) ? u.at : undefined,
+    },
+    migration: {
+      revision: Number.isSafeInteger(m.revision) ? m.revision as number : 0,
+      running: m.running === true,
+      stage: typeof m.stage === 'string' && m.stage.length <= 160 ? m.stage : '',
+      outcome: word(m.outcome),
+      changed: Number.isSafeInteger(m.changed) ? m.changed as number : 0,
+    },
+  }
+}
+
+function parseHostCheckSummary(value: unknown): HostCheckSummary | undefined {
+  if (!isRecord(value) || !Number.isSafeInteger(value.hostId) || typeof value.hostName !== 'string' ||
+    !isValidDateStamp(value.checkedAt) || !isRecord(value.ready)) return undefined
+  const ready: Record<string, boolean> = {}
+  for (const [key, flag] of Object.entries(value.ready)) {
+    if (/^[a-zA-Z]{1,32}$/.test(key) && typeof flag === 'boolean') ready[key] = flag
+  }
+  return {
+    hostId: value.hostId as number, hostName: value.hostName.slice(0, 64), checkedAt: value.checkedAt,
+    current: value.current === true, backupHost: value.backupHost === true, ready,
+    missing: Number.isSafeInteger(value.missing) ? value.missing as number : 0,
+  }
 }
 
 function parseHealthArchive(value: unknown): HealthArchiveSummary | undefined {
@@ -174,6 +233,9 @@ export async function readHealth(signal?: AbortSignal): Promise<HealthSummary> {
       eventAt: typeof raw.notifications.eventAt === 'string' ? raw.notifications.eventAt : undefined,
       pending: typeof raw.notifications.pending === 'number' ? raw.notifications.pending : undefined,
     },
+    operations: parseOperations(raw.operations),
+    hostChecks: Array.isArray(raw.hostChecks) ? raw.hostChecks.slice(0, 64).map(parseHostCheckSummary)
+      .filter((c): c is HostCheckSummary => c !== undefined) : [],
   }
 }
 

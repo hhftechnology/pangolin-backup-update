@@ -16,6 +16,9 @@ type operationHistory struct {
 	review  moveReview
 	Move    moveStatus
 	Upgrade upgradeStatus
+	Checks  map[int64]hostCheckRecord `json:"checks,omitempty"`
+	// interrupted names operations a controller restart cut short.
+	interrupted []string
 }
 
 func openHistory(path string) (*operationHistory, error) {
@@ -24,7 +27,7 @@ func openHistory(path string) (*operationHistory, error) {
 	if os.IsNotExist(err) {
 		return h, nil
 	}
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 64<<10 {
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 2<<20 {
 		return nil, errors.New("invalid operation history")
 	}
 	data, err := os.ReadFile(path)
@@ -34,9 +37,11 @@ func openHistory(path string) (*operationHistory, error) {
 	if h.Move.Running {
 		h.Move.Running = false
 		h.Move.Outcome = "interrupted"
+		h.interrupted = append(h.interrupted, "migration")
 	}
 	if h.Upgrade.State == "running" {
 		h.Upgrade.State = "unknown"
+		h.interrupted = append(h.interrupted, "upgrade")
 	}
 	return h, nil
 }

@@ -4,7 +4,9 @@ import { AutomaticReleaseStatus } from './AutomaticReleaseStatus'
 import { BackupSchedule } from './BackupSchedule'
 import { ConfirmDialog } from './ConfirmDialog'
 import { readInventory } from './hosts-dns-api'
-import { useManaged, saveManaged, type Managed } from './managed'
+import { useManaged, saveManaged, verifyRecoveryKey, type Managed } from './managed'
+import { readHostChecks } from './host-checks'
+import { MissingList } from './HostPrerequisites'
 import { useResource } from './useResource'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
@@ -75,20 +77,46 @@ export function BackupSetup({ readOnly }: { readOnly?: boolean }) {
   const [generating, setGenerating] = useState(false)
   const [saved, setSaved] = useState(false)
   const [time, setTime] = useState<string>()
+  const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  const [zone, setZone] = useState<string>()
+  const [generated, setGenerated] = useState<string>()
+  const [keyCheck, setKeyCheck] = useState<'idle' | 'checking' | 'matched' | 'mismatch'>('idle')
+  const checks = useResource(readHostChecks)
   const settings = control.data?.backups
   const hosts = inventory.data?.hosts.filter(h => h.role !== 'destination') ?? []
   const host = hosts.find(h => h.id === (selected ?? settings?.hostId))
   const same = settings?.enabled && host && settings.hostId === host.id
   const at = time ?? settings?.time ?? ''
+  const timezone = zone ?? settings?.timezone ?? browserZone
   const publicKey = recipient ?? settings?.recipient ?? ''
+  // A key generated here must be read back from the saved file before backups can use it.
+  const needsProof = !!generated && generated === publicKey.trim() && keyCheck !== 'matched'
   const locked = readOnly || control.busy || !control.data || generating
   async function apply() {
     const ok = await control.submit(async () => ({
       hostId: host?.id, hostRevision: host?.revision, privateKey: key ? await key.text() : '',
-      time: at, recipient: publicKey.trim(),
+      time: at, timezone: at ? timezone : '', recipient: publicKey.trim(),
     }), 'VPS verified and capture enabled. Open Backups to confirm your first archive.')
-    if (ok) { setKey(undefined); setSaved(false); setRecipient(undefined); setTime(undefined); select(undefined) }
+    if (ok) {
+      setKey(undefined); setSaved(false); setRecipient(undefined); setTime(undefined); setZone(undefined); select(undefined)
+      setGenerated(undefined); setKeyCheck('idle')
+    }
+    checks.refresh()
   }
+  async function proveKey(file: File | undefined) {
+    if (!file || !control.data) return
+    setKeyCheck('checking')
+    try {
+      const matches = await verifyRecoveryKey(control.data.revision, await file.text(), publicKey.trim())
+      setKeyCheck(matches ? 'matched' : 'mismatch')
+      if (matches) setSaved(true)
+    } catch {
+      setKeyCheck('idle')
+      control.setError('Could not check the key file. Check the private controller connection and retry.')
+    }
+  }
+  const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [browserZone]
+  const safety = settings?.safety
   return <>
     <Heading level={2} size="xl">Backups &amp; schedule</Heading>
     {control.feedback}
@@ -127,21 +155,44 @@ export function BackupSetup({ readOnly }: { readOnly?: boolean }) {
         if (!control.data) return
         setGenerating(true)
         setSaved(false)
-        try { setRecipient(await generateKey(control.data.revision)) }
+        try {
+          const next = await generateKey(control.data.revision)
+          setRecipient(next); setGenerated(next); setKeyCheck('idle')
+        }
         catch { control.setError('Key generation failed. Check the private controller connection and retry.') }
         finally { setGenerating(false) }
       }} className="h-auto min-h-8 whitespace-normal">Download new recovery key</Button></div>
-      <Checkbox disabled={locked} checked={saved} onCheckedChange={v => setSaved(v === true)} label="I have the matching private recovery key stored safely" />
+      {generated && generated === publicKey.trim() && <Card emphasis="subtle" padding={4} className="gap-2">
+        <Text weight="semibold">Confirm you saved the key</Text>
+        <Text>Choose the file you just downloaded. The controller checks that it unlocks this recipient and does not keep it. If the download did not appear, download a new key.</Text>
+        <FileInput disabled={locked || keyCheck === 'checking'} maxSize={16000} onValueChange={files => { void proveKey(files[0]) }} />
+        {keyCheck === 'checking' && <Text role="status">Checking the key file…</Text>}
+        {keyCheck === 'matched' && <Banner type="success" title="The saved file matches. Keep it somewhere safe and offline." />}
+        {keyCheck === 'mismatch' && <Banner type="danger" title="That file does not unlock this recipient. Choose the file you just downloaded." />}
+      </Card>}
+      <Checkbox disabled={locked || needsProof} checked={saved && !needsProof} onCheckedChange={v => setSaved(v === true)} label="I have the matching private recovery key stored safely" />
       <Checkbox disabled={locked} checked={!!at} onCheckedChange={v => setTime(v ? '02:15' : '')} label="Schedule daily backups" />
-      {at && <Field label="Daily backup time (UTC)"><Input type="time" disabled={locked} value={at} onChange={e => setTime(e.target.value)} /></Field>}
-      <div><Button disabled={locked || !host?.revision || (!key && !same) || !publicKey.trim() || !saved}
+      {at && <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Daily backup time"><Input type="time" disabled={locked} value={at} onChange={e => setTime(e.target.value)} /></Field>
+        <Field label="Time zone" description={timezone === browserZone ? 'Your browser’s time zone' : 'Browser: ' + browserZone}>
+          <Input disabled={locked} value={timezone} list="backup-time-zones" maxLength={64} onChange={e => setZone(e.target.value)} />
+          <datalist id="backup-time-zones">{zones.map(z => <option key={z} value={z} />)}</datalist>
+        </Field>
+      </div>}
+      {safety && <Text color="subtle" size="sm">
+        From your controller settings: alert after {safety.freshnessHours || 'no'} hours without a backup · {safety.maxRetries} retries ·
+        catch-up {safety.catchUp ? 'on' : 'off'} · keep newest {safety.keepRecent || '7'} · {safety.secondaryVault ? 'secondary vault copy on' : 'no secondary vault'} ·
+        capture budget {safety.captureTimeout || '5m'}.
+      </Text>}
+      {host && <MissingList title={host.name} check={checks.data?.find(c => c.hostId === host.id)} features={['backups']} />}
+      <div><Button disabled={locked || needsProof || !host?.revision || (!key && !same) || !publicKey.trim() || !saved}
         onClick={() => control.setAction('activate')}>Review backup settings</Button></div>
     </Card>
     <ConfirmDialog open={!!control.action} busy={control.busy} destructive={control.action === 'disable'}
       onOpenChange={open => { if (!open) control.setAction(undefined) }} onConfirm={() => { void apply() }}
       title={control.action === 'disable' ? 'Disable backup capture?' : 'Verify the VPS and enable capture?'}
       description={control.action === 'disable' ? 'Manual and scheduled capture stop. Archived files stay in the vault. Keep the recovery keys.' :
-        'Replace the current capture configuration with ' + host?.name + (at ? ' at ' + at + ' UTC daily.' : ' for manual capture.') + ' Existing pause and cadence overrides may apply. Check the effective schedule below.'}
+        'The controller first checks that ' + host?.name + ' has everything backups need, then replaces the current capture configuration' + (at ? ' with a daily backup at ' + at + ' ' + timezone + '.' : ' for manual capture.') + ' Existing pause and cadence overrides may apply. Check the effective schedule below.'}
       confirmLabel={control.action === 'disable' ? 'Disable' : 'Verify and activate'} />
     <BackupSchedule key={control.data?.revision} readOnly={readOnly} />
     <div className="flex flex-wrap gap-4"><Link href="#backups">Manage archives and history</Link><Link href="#incident">Review recovery evidence</Link></div>
