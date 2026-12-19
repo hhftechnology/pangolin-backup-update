@@ -81,3 +81,32 @@ func TestPreMigrationCopyMustBePrivate(t *testing.T) {
 		t.Fatal("migrated without clearing the stale temporary copy")
 	}
 }
+
+func TestPreMigrationCopyNeedsAWritableDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	dir := privateTempDir(t)
+	path := filepath.Join(dir, "state.sqlite")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(t.Context(), "PRAGMA user_version = 17"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+	if reopened, err := Open(path); err == nil {
+		_ = reopened.Close()
+		t.Fatal("migrated without a pre-migration copy")
+	}
+	if _, err := os.Stat(path + ".v17.bak"); !os.IsNotExist(err) {
+		t.Fatalf("left a partial copy: %v", err)
+	}
+}
