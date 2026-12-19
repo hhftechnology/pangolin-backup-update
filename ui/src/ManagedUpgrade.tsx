@@ -24,11 +24,11 @@ const messages = {
   backup_failed: 'Preparation failed. The previous image is healthy. Check backup permissions and space.',
   updated: 'Updated and verified the running image, container health and SQLite connection. Check public routes.',
   rolled_back: 'The new version failed to start, so the previous version and its pre-update files were put back automatically. Pangolin is running the previous version. The failed attempt is kept in the snapshot folder on the VPS.',
-  recovery_required: 'The new version failed to start and the automatic rollback could not finish, so Pangolin is stopped. Keep it stopped. The pre-update snapshot and the failed attempt are on the VPS. Restore the snapshot under supervision and check the login and routes before reopening traffic.',
+  recovery_required: 'The new version failed to start and the automatic rollback could not finish, so Pangolin is stopped. Keep it stopped. The pre-update snapshot and the failed attempt are on the VPS. Restore the snapshot under supervision. Verify the original login and routes before reopening traffic.',
   rollback_failed: 'Service state uncertain. Check the VPS immediately. Stop Pangolin before recovery. Never start the old image on changed data.',
   unknown: 'Outcome unknown. Inspect the VPS and its outcome file before retrying.',
 }
-type Status = { state: keyof typeof messages; host: string; target: string; at: string; backup?: string }
+type Status = { state: keyof typeof messages; host: string; hostId?: number; target: string; at: string; backup?: string }
 
 async function readStatus(response: Response): Promise<Status> {
   if (!response.ok) throw await parseProblem(response, 'Could not check the update. Inspect the VPS before retrying.')
@@ -124,7 +124,7 @@ export function ManagedUpgrade() {
         {status.host && status.host + ' → ' + status.target + ' · ' + new Date(status.at).toLocaleString()}
       </Banner>}
       {status?.state === 'idle' && <Text color="subtle">{messages.idle}</Text>}
-      {status?.backup && <Text>Check /opt/pangolin/.pabu/{status.backup}/ on the VPS for the manifest and outcome.</Text>}
+      {status?.backup && <Text>Check {(hosts.find(h => h.id === status.hostId)?.stackPath || '/opt/pangolin')}/.pabu/{status.backup}/ on the VPS for the manifest and outcome.</Text>}
       {status?.state === 'updated' && <Link href="#settings/updates">Track this installed version</Link>}
       {error && <Text>{error}</Text>}
     </div>
