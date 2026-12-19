@@ -1,0 +1,179 @@
+package controller
+
+import (
+	"context"
+	"net/netip"
+	"time"
+
+	"github.com/hhftechnology/pangolin-backup-update/internal/dnsobserve"
+	"github.com/hhftechnology/pangolin-backup-update/internal/migration"
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
+	"golang.org/x/crypto/ssh"
+)
+
+type moveProvider interface {
+	lookup(context.Context, state.Domain, string) string
+	change(context.Context, state.Domain, string, string) bool
+}
+
+// observeDNS checks public DNS before a move. Tests replace it.
+var observeDNS = dnsobserve.Check
+
+func (e *inventoryEndpoints) runManagedMove(ctx context.Context, p movePlan, source, dest ssh.Signer, token string, report func(moveStatus)) {
+	src, err := dialMove(ctx, p.src, source)
+	if err != nil {
+		report(moveStatus{Stage: "Source SSH identity or authentication", Outcome: "unchanged"})
+		return
+	}
+	src.stack = p.stack()
+	defer func() { _ = src.Close() }()
+	dst, err := dialMove(ctx, p.dst, dest)
+	if err != nil {
+		report(moveStatus{Stage: "Destination SSH identity or authentication", Outcome: "unchanged"})
+		return
+	}
+	dst.stack = p.stack()
+	defer func() { _ = dst.Close() }()
+	probe := func(ip string) bool {
+		return migration.ProbeStagedPangolin(ctx, p.dashboard, netip.AddrPortFrom(netip.MustParseAddr(ip), 443), nil) == nil
+	}
+	for _, d := range p.records {
+		observation, err := observeDNS(ctx, nil, d.Name, netip.MustParseAddr(p.src.IP))
+		if err != nil || observation.Status != "match" {
+			report(moveStatus{Stage: "Public source DNS for " + d.Name, Outcome: "unchanged"})
+			return
+		}
+	}
+	// A reviewed VPS can lose a prerequisite before the operator confirms.
+	checkCtx, cancel := context.WithTimeout(ctx, 2*hostCheckTimeout)
+	defer cancel()
+	if gaps := e.checkMoveHosts(checkCtx, p, src.Client, dst.Client); gaps != "" {
+		report(moveStatus{Stage: "VPS prerequisites changed. Review Hosts & DNS.", Outcome: "unchanged"})
+		return
+	}
+	executeMove(ctx, p, src, dst, newMoveDNS(token), probe, report)
+}
+
+func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns moveProvider, probe func(string) bool, report func(moveStatus)) {
+	status := moveStatus{Running: true}
+	step := func(s string) { status.Stage = s; report(status) }
+	outcome := "unchanged"
+	defer func() {
+		if outcome == "restart" {
+			outcome = "check-source"
+			if src.run(restartSource, nil, nil) == nil && probe(p.src.IP) {
+				outcome = "restored"
+			}
+		}
+		status.Running = false
+		status.Outcome = outcome
+		report(status)
+	}()
+	step("Source layout, running services and free space")
+	size := measureMove(src, sourceCheck)
+	if size <= 0 || size > 1<<60 {
+		return
+	}
+	step("Destination ports, empty install path and free space")
+	if measureMove(dst, destinationCheck) < size*3+(1<<30) {
+		return
+	}
+	step("Source Pangolin HTTPS and initial setup")
+	if !probe(p.src.IP) {
+		return
+	}
+	step("Verifying source resource markers, Newt peers and protection profile")
+	if !p.verify(ctx, p.src.IP, src) {
+		return
+	}
+	ids := map[int64]string{}
+	for _, d := range p.records {
+		step("Checking Cloudflare for " + d.Name)
+		ids[d.ID] = dns.lookup(ctx, d, p.src.IP)
+		if ids[d.ID] == "" {
+			return
+		}
+	}
+	step("Rechecking saved identities")
+	if !p.current(ctx) {
+		return
+	}
+	step("Rechecking destination folder, sudo, owner, group and mode")
+	if access, ok := verifyAccess(src, dst, p.dst.SSHUser, p.stack()); !ok || access != p.access {
+		return
+	}
+	step("Stopping source services")
+	outcome = "restart"
+	if src.run(stopSource, nil, nil) != nil {
+		return
+	}
+	step("Creating, transferring and verifying the offline backup")
+	if !copyMove(src, dst) {
+		return
+	}
+	step("Confirming restored folder ownership and permissions")
+	if access, ok := readAccess(dst, p.dst.SSHUser, p.stack()); !ok || access != p.access || !p.current(ctx) || src.run(sourceStopped, nil, nil) != nil {
+		return
+	}
+	// A lost SSH reply may mean the destination already started. Never
+	// automatically bring the old writer online beyond this boundary.
+	outcome = "check-destination"
+	step("Starting destination services")
+	if dst.run(startDestination, nil, nil) != nil {
+		return
+	}
+	oneWriter := func() bool {
+		if src.run(sourceStopped, nil, nil) != nil {
+			outcome = "check-writers"
+			return false
+		}
+		return true
+	}
+	step("Verifying destination dashboard, resource markers, Newt and CrowdSec")
+	ready := func() bool {
+		return probe(p.dst.IP) && p.verify(ctx, p.dst.IP, dst) && p.checks.verifyDenial(src, p.src.IP, p.dst.IP)
+	}
+	for attempt := 0; ; attempt++ {
+		if !oneWriter() {
+			return
+		}
+		if ready() {
+			break
+		}
+		if attempt >= 11 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
+	}
+	step("Rechecking DNS and saved identities before cutover")
+	if !p.current(ctx) {
+		return
+	}
+	for _, d := range p.records {
+		if dns.lookup(ctx, d, p.src.IP) != ids[d.ID] {
+			return
+		}
+	}
+	for _, d := range p.records {
+		step("Updating and verifying " + d.Name)
+		if !oneWriter() || !ready() || !p.current(ctx) || !oneWriter() ||
+			dns.lookup(ctx, d, p.src.IP) != ids[d.ID] || ctx.Err() != nil {
+			return
+		}
+		outcome = "check-dns"
+		if !dns.change(ctx, d, ids[d.ID], p.dst.IP) {
+			return
+		}
+		status.Changed++
+	}
+	step("Confirming services and source shutdown after DNS changes")
+	if !oneWriter() || !ready() {
+		return
+	}
+	outcome = "complete"
+	status.Stage = "Destination healthy and Cloudflare records verified"
+}

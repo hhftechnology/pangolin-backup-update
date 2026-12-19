@@ -1,0 +1,529 @@
+package controller
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hhftechnology/pangolin-backup-update/internal/rescuestage"
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
+	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
+)
+
+type Overview struct {
+	Version               string `json:"version"`
+	Project               string `json:"project"`
+	BackupDirectory       string `json:"backupDirectory"`
+	ProjectLocked         bool   `json:"projectLocked"`
+	BackupDirectoryLocked bool   `json:"backupDirectoryLocked"`
+	VaultDirectory        string `json:"vaultDirectory,omitempty"`
+	StageDirectory        string `json:"stageDirectory,omitempty"`
+	SecondaryVault        string `json:"secondaryVaultDirectory,omitempty"`
+	ReadOnly              bool   `json:"readOnly,omitempty"`
+}
+
+const themeInitJS = `(() => {
+  try {
+    const saved = localStorage.getItem('pabu.theme');
+    if (saved === 'light' || saved === 'dark') {
+      document.documentElement.dataset.theme = saved;
+    }
+  } catch {}
+})();
+`
+
+type authFailureLimiter struct {
+	mu      sync.Mutex
+	buckets map[string]*authBucket
+}
+
+type authBucket struct {
+	tokens   float64
+	lastTick time.Time
+	lastWarn time.Time
+}
+
+func newAuthFailureLimiter() *authFailureLimiter {
+	return &authFailureLimiter{buckets: make(map[string]*authBucket)}
+}
+
+func (l *authFailureLimiter) allowAttempt(ip string, now time.Time) (allowed bool, warn bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.buckets) > 4096 {
+		for k, b := range l.buckets {
+			if now.Sub(b.lastTick) > 15*time.Minute {
+				delete(l.buckets, k)
+			}
+		}
+	}
+	b, ok := l.buckets[ip]
+	if !ok {
+		b = &authBucket{tokens: 10, lastTick: now}
+		l.buckets[ip] = b
+	} else {
+		elapsed := now.Sub(b.lastTick).Seconds()
+		if elapsed > 0 {
+			b.tokens += elapsed / 3.0 // Refill 1 failed attempt token every 3s up to burst 10.
+			if b.tokens > 10 {
+				b.tokens = 10
+			}
+			b.lastTick = now
+		}
+	}
+	if b.tokens < 1 {
+		if now.Sub(b.lastWarn) >= time.Minute {
+			b.lastWarn = now
+			return false, true
+		}
+		return false, false
+	}
+	b.tokens -= 1
+	if now.Sub(b.lastWarn) >= time.Minute {
+		b.lastWarn = now
+		return true, true
+	}
+	return true, false
+}
+
+func clientAddress(r *http.Request, trustedProxies []netip.Prefix) string {
+	remote := remoteAddrIP(r.RemoteAddr)
+	if len(trustedProxies) > 0 && remote.IsValid() && ipInPrefixes(remote, trustedProxies) {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				if addr, err := netip.ParseAddr(strings.TrimSpace(parts[i])); err == nil {
+					if i == 0 || !ipInPrefixes(addr, trustedProxies) {
+						return addr.String()
+					}
+				}
+			}
+		}
+	}
+	if remote.IsValid() {
+		return remote.String()
+	}
+	return "unknown"
+}
+
+func remoteAddrIP(remoteAddr string) netip.Addr {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(host))
+	if err != nil {
+		return netip.Addr{}
+	}
+	return addr.Unmap()
+}
+
+func ipInPrefixes(addr netip.Addr, prefixes []netip.Prefix) bool {
+	for _, p := range prefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func effectiveRequestOrigin(r *http.Request, trustedProxies []netip.Prefix) string {
+	host := r.Host
+	proto := "http"
+	if r.TLS != nil {
+		proto = "https"
+	}
+	remote := remoteAddrIP(r.RemoteAddr)
+	if len(trustedProxies) > 0 && remote.IsValid() && ipInPrefixes(remote, trustedProxies) {
+		if fh := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); fh != "" && !strings.ContainsAny(fh, ", /\r\n\x00") {
+			host = fh
+		}
+		if fp := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))); fp == "http" || fp == "https" {
+			proto = fp
+		}
+	}
+	if host == "" {
+		return ""
+	}
+	return canonicalOriginString(proto + "://" + host)
+}
+
+func canonicalOriginString(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		port = ""
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return u.Scheme + "://" + host
+}
+
+func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler, error) {
+	if len(token) < 32 || len(token) > 256 || strings.ContainsAny(token, "\r\n\x00") {
+		return nil, errors.New("operator credential must contain 32 to 256 bytes")
+	}
+	if len(distinctBytes(token)) < 8 {
+		slog.Warn("operator credential has low character diversity; consider using at least 24 random bytes")
+	}
+	entry, err := fs.Stat(web, "index.html")
+	if err != nil || !entry.Mode().IsRegular() {
+		return nil, errors.New("UI build missing index.html")
+	}
+	expected := sha256.Sum256([]byte(token))
+	limiter := newAuthFailureLimiter()
+	mux := http.NewServeMux()
+	if settings.managed != nil {
+		mux.HandleFunc("GET /api/v1/managed", settings.managed.status)
+		mux.HandleFunc("POST /api/v1/managed/{module}", settings.changeWorker)
+	}
+	mux.HandleFunc("GET /api/v1/session", func(w http.ResponseWriter, r *http.Request) {
+		respondJSON(w, http.StatusOK, struct {
+			Authenticated bool   `json:"authenticated"`
+			ReadOnly      bool   `json:"readOnly,omitempty"`
+			Origin        string `json:"origin,omitempty"`
+		}{Authenticated: true, ReadOnly: settings.readOnly, Origin: settings.origin})
+	})
+	mux.HandleFunc("POST /api/v1/logout", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="Pangolin Backup", charset="UTF-8"`)
+		w.Header().Set("Clear-Site-Data", `"cache"`)
+		respondJSON(w, http.StatusUnauthorized, struct {
+			Error     string `json:"error"`
+			SignedOut bool   `json:"signedOut"`
+		}{Error: "Operator signed out", SignedOut: true})
+	})
+	mux.HandleFunc("GET /api/v1/overview", settings.overview)
+	mux.HandleFunc("GET /api/v1/health", settings.healthStatus)
+	mux.HandleFunc("PUT /api/v1/settings", settings.put)
+	mux.HandleFunc("GET /api/v1/activity", settings.activity)
+	mux.HandleFunc("GET /api/v1/notification-status", func(w http.ResponseWriter, r *http.Request) {
+		status := state.WebhookStatus{Outcome: "off"}
+		if settings.notificationStatus != nil {
+			var err error
+			status, err = settings.notificationStatus(r.Context())
+			if err != nil {
+				problem(w, http.StatusServiceUnavailable, "Could not read notification delivery status")
+				return
+			}
+		}
+		var attempts []state.WebhookAttempt
+		if settings.notificationHistory != nil {
+			var err error
+			attempts, err = settings.notificationHistory(r.Context())
+			if err != nil {
+				problem(w, http.StatusServiceUnavailable, "Could not read notification delivery history")
+				return
+			}
+		}
+		respondJSON(w, http.StatusOK, struct {
+			state.WebhookStatus
+			RecentAttempts []state.WebhookAttempt `json:"recentAttempts,omitempty"`
+		}{status, attempts})
+	})
+	mux.HandleFunc("POST /api/v1/notification-test", settings.testNotification)
+	mux.HandleFunc("GET /api/v1/notification-setup", settings.notificationSetup)
+	mux.HandleFunc("POST /api/v1/notification-setup/review", settings.reviewNotificationSetup)
+	mux.HandleFunc("PUT /api/v1/notification-setup/draft", settings.saveNotificationDraft)
+	releaseChecker := newUpdateCheck(settings.acceptsMutation)
+	if settings.automatic != nil {
+		settings.automatic.shared = releaseChecker
+	}
+	mux.HandleFunc("POST /api/v1/pangolin-update-check", releaseChecker.serveHTTP)
+	mux.HandleFunc("GET /api/v1/pangolin-update-status", settings.automatic.status)
+	mux.HandleFunc("POST /api/v1/update-plan", settings.updatePreview)
+	mux.HandleFunc("GET /api/v1/service-release-observations", func(w http.ResponseWriter, _ *http.Request) {
+		status := "off"
+		var snapshot upstream.Snapshot
+		if settings.updateSnapshot != "" {
+			snapshot, status = upstream.ReadSnapshot(settings.updateSnapshot, time.Now())
+		}
+		respondJSON(w, http.StatusOK, struct {
+			State      string                     `json:"state"`
+			ObservedAt time.Time                  `json:"observedAt,omitzero"`
+			Services   []upstream.SnapshotService `json:"services,omitempty"`
+		}{status, snapshot.ObservedAt, snapshot.Services})
+	})
+	if settings.inventory != nil {
+		settings.inventory.routes(mux)
+	}
+	mux.HandleFunc("GET /assets/{name}", func(w http.ResponseWriter, r *http.Request) {
+		name := "assets/" + r.PathValue("name")
+		if !fs.ValidPath(name) {
+			http.NotFound(w, r)
+			return
+		}
+		f, err := fs.Stat(web, name)
+		if err != nil || !f.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
+		// Vite emits content-hashed filenames under /assets/; allow private
+		// caching for hashed chunks, keeping TestHandler's no-store default intact.
+		if strings.Count(r.PathValue("name"), "-") >= 1 {
+			w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+		}
+		http.ServeFileFS(w, r, web, name)
+	})
+	mux.HandleFunc("GET /theme-init.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte(themeInitJS))
+	})
+	mux.HandleFunc("GET /logo.svg", func(w http.ResponseWriter, r *http.Request) {
+		const name = "logo.svg"
+		f, err := fs.Stat(web, name)
+		if err != nil || !f.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "image/svg+xml")
+		http.ServeFileFS(w, r, web, name)
+	})
+	page := func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, web, "index.html")
+	}
+	mux.HandleFunc("GET /{$}", page)
+	mux.HandleFunc("GET /guide", page)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()")
+		w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		if r.TLS != nil || strings.HasPrefix(settings.origin, "https://") {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		// Unauthenticated container/orchestrator liveness probe (C-17).
+		if r.Method == http.MethodGet && r.URL.Path == "/healthz" {
+			if settings.isDraining() {
+				respondJSON(w, http.StatusServiceUnavailable, struct {
+					OK       bool `json:"ok"`
+					Draining bool `json:"draining"`
+				}{OK: false, Draining: true})
+				return
+			}
+			respondJSON(w, http.StatusOK, struct {
+				OK bool `json:"ok"`
+			}{OK: true})
+			return
+		}
+		user, password, ok := r.BasicAuth()
+		received := sha256.Sum256([]byte(password))
+		match := subtle.ConstantTimeCompare(received[:], expected[:])
+		if !ok || user != "operator" || match != 1 {
+			allowed, warn := limiter.allowAttempt(clientAddress(r, settings.trustedProxies), time.Now())
+			if warn {
+				slog.Warn("operator authentication failed", "remote", clientAddress(r, settings.trustedProxies), "path", r.URL.Path)
+			}
+			w.Header().Set("WWW-Authenticate", `Basic realm="Pangolin Backup", charset="UTF-8"`)
+			if !allowed {
+				w.Header().Set("Retry-After", "3")
+				http.Error(w, "Too many authentication attempts", http.StatusTooManyRequests)
+				return
+			}
+			http.Error(w, "Operator sign-in required", http.StatusUnauthorized)
+			return
+		}
+		// Reject mutations cleanly during graceful shutdown drain (M-3) or read-only mode (§7.2).
+		if isMutationMethod(r.Method) {
+			if settings.isDraining() {
+				w.Header().Set("Retry-After", "5")
+				problem(w, http.StatusServiceUnavailable, "Controller is shutting down; retry after restart")
+				return
+			}
+			if settings.readOnly {
+				problem(w, http.StatusForbidden, "Controller is running in read-only mode (PABU_READ_ONLY=1)")
+				return
+			}
+		}
+		// Enforce Host/Origin consistency on requests with an explicit configured origin (C-9).
+		if settings.origin != "" && r.Host != "" && !loopbackHost(r.Host) && len(settings.trustedProxies) > 0 {
+			reqOrigin := effectiveRequestOrigin(r, settings.trustedProxies)
+			if reqOrigin != "" && reqOrigin != settings.origin && r.Header.Get("Origin") != "" {
+				problemWithHint(w, http.StatusForbidden, "Request host does not match configured controller origin", settings.origin)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	}), nil
+}
+
+func isMutationMethod(method string) bool {
+	return method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
+}
+
+func distinctBytes(s string) map[byte]struct{} {
+	seen := make(map[byte]struct{}, len(s))
+	for i := range len(s) {
+		seen[s[i]] = struct{}{}
+	}
+	return seen
+}
+
+func problemWithHint(w http.ResponseWriter, status int, message, expectedOrigin string) {
+	if expectedOrigin == "" {
+		problem(w, status, message)
+		return
+	}
+	respondJSON(w, status, struct {
+		Error          string `json:"error"`
+		ExpectedOrigin string `json:"expectedOrigin"`
+	}{Error: message, ExpectedOrigin: expectedOrigin})
+}
+
+// healthStatus reports operator recovery readiness for the Overview card (H-5).
+func (e *settingsEndpoints) healthStatus(w http.ResponseWriter, r *http.Request) {
+	type archiveSummary struct {
+		ID         string     `json:"id"`
+		FinishedAt *time.Time `json:"finishedAt,omitempty"`
+		AgeHours   float64    `json:"ageHours,omitempty"`
+		Protected  bool       `json:"protected,omitempty"`
+	}
+	type workerSummary struct {
+		Enrolled  bool       `json:"enrolled"`
+		Healthy   bool       `json:"healthy"`
+		UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+		Profile   string     `json:"profile,omitempty"`
+	}
+	type response struct {
+		OK               bool                `json:"ok"`
+		ReadOnly         bool                `json:"readOnly,omitempty"`
+		NewestSealed     *archiveSummary     `json:"newestSealed,omitempty"`
+		NewestVerified   *archiveSummary     `json:"newestVerified,omitempty"`
+		BackupStale      bool                `json:"backupStale,omitempty"`
+		FreshnessHours   int                 `json:"freshnessHours,omitempty"`
+		ScheduleEnabled  bool                `json:"scheduleEnabled"`
+		SchedulePaused   bool                `json:"schedulePaused,omitempty"`
+		ScheduleTimezone string              `json:"scheduleTimezone,omitempty"`
+		NextScheduledUTC *time.Time          `json:"nextScheduledUtc,omitempty"`
+		LastSkipReason   string              `json:"lastSkipReason,omitempty"`
+		VaultConfigured  bool                `json:"vaultConfigured"`
+		VaultReachable   bool                `json:"vaultReachable,omitempty"`
+		RescueWorker     workerSummary       `json:"rescueWorker"`
+		Notifications    state.WebhookStatus `json:"notifications"`
+		Operations       *operationsSummary  `json:"operations,omitempty"`
+		HostChecks       []hostCheckSummary  `json:"hostChecks,omitempty"`
+	}
+	res := response{
+		OK:            true,
+		ReadOnly:      e.readOnly,
+		Notifications: state.WebhookStatus{Outcome: "off"},
+	}
+	if e.notificationStatus != nil {
+		if st, err := e.notificationStatus(r.Context()); err == nil {
+			res.Notifications = st
+		}
+	}
+	now := time.Now().UTC()
+	if e.inventory != nil && e.inventory.archive != nil {
+		a := e.inventory.archive
+		res.VaultConfigured = a.config.VaultDirectory != ""
+		if _, ok := canonicalArchiveDirectory(a.config.VaultDirectory, true); res.VaultConfigured && ok {
+			if vault, err := os.OpenRoot(a.config.VaultDirectory); err == nil {
+				res.VaultReachable = true
+				defer func() { _ = vault.Close() }()
+				// These are ledger records whose current primary-vault files look
+				// reachable. Readiness never hashes archives or attempts a write.
+				present := func(id string) bool {
+					if !state.ValidStageID(id) {
+						return false
+					}
+					file, err := vault.Lstat(id + ".age")
+					if err != nil || !file.Mode().IsRegular() || file.Mode().Perm()&0077 != 0 ||
+						file.Size() <= 0 || file.Size() > a.maxCiphertextBytes() {
+						return false
+					}
+					_, err = vault.Lstat(quarantineDir + "/" + id + ".age")
+					return errors.Is(err, fs.ErrNotExist)
+				}
+				if a.db != nil {
+					if history, err := a.db.StageArchiveHistory(r.Context()); err == nil {
+						for _, entry := range history {
+							if entry.Status == "sealed" && entry.Substatus != "retired" && entry.RetentionScope == a.scope &&
+								entry.QuarantinedAt == nil && entry.FinishedAt != nil && present(entry.ID) {
+								res.NewestSealed = &archiveSummary{
+									ID: entry.ID, FinishedAt: entry.FinishedAt,
+									AgeHours: max(now.Sub(*entry.FinishedAt).Hours(), 0), Protected: entry.Protected,
+								}
+								break
+							}
+						}
+					}
+				}
+				if a.verifier != nil && a.scope != "" {
+					id, receipt, err := a.verifier.db.LatestRecoveryReceipt(r.Context(), a.scope, a.verifier.fingerprint)
+					if err == nil && present(id) {
+						completed := time.Unix(receipt.CompletedAt, 0).UTC()
+						res.NewestVerified = &archiveSummary{ID: id, FinishedAt: &completed, AgeHours: max(now.Sub(completed).Hours(), 0)}
+					}
+				}
+			}
+		}
+		if a.config.RescueMailbox != "" {
+			res.RescueWorker.Enrolled = true
+			if hb, fresh, err := rescuestage.ReadHeartbeat(a.config.RescueMailbox, now, 2*time.Minute); err == nil && hb != nil {
+				ts := hb.UpdatedAt.UTC()
+				res.RescueWorker.UpdatedAt = &ts
+				res.RescueWorker.Profile = hb.Profile
+				res.RescueWorker.Healthy = fresh && hb.Profile == a.rescueWorkerProfile()
+			}
+		}
+	}
+	if e.inventory != nil && e.inventory.schedule != nil {
+		s := e.inventory.schedule
+		res.ScheduleEnabled = true
+		res.FreshnessHours = s.freshnessHours
+		res.LastSkipReason = s.lastSkipReason
+		if eff, ctrl, err := s.effective(r.Context()); err == nil {
+			res.SchedulePaused = ctrl.Paused
+			res.ScheduleTimezone = eff.location.String()
+			if !ctrl.Paused {
+				res.NextScheduledUTC = eff.nextSlot(now)
+			}
+		}
+		if latest, err := s.db.LatestScheduledArchive(r.Context()); err == nil {
+			res.BackupStale = s.isBackupStale(latest, now)
+		}
+	}
+	if e.inventory != nil {
+		res.Operations = e.inventory.operations()
+		res.HostChecks = e.inventory.hostCheckSummaries(r.Context())
+	}
+	respondJSON(w, http.StatusOK, res)
+}
+
+func respondJSON(w http.ResponseWriter, status int, payload any) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		http.Error(w, "Unable to prepare response", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if _, err := w.Write(data); err != nil {
+		return // A disconnected client cannot receive a second response.
+	}
+}

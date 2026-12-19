@@ -1,0 +1,27 @@
+[Unit]
+Description=Pangolin Backup & Move isolated Quick Rescue worker
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pabu-rescue
+Group=pabu-rescue
+# Set PABU_RESCUE_MAILBOX_DIR, PABU_RESCUE_TARGET_BASE, PABU_AGE_IDENTITY_FILE, and PABU_RESCUE_TOKEN_FILE in /etc/pabu/rescue-worker.env
+EnvironmentFile=/etc/pabu/rescue-worker.env
+ExecStart=/usr/local/bin/pangolin-backup rescue-worker --verbose
+Restart=on-failure
+RestartSec=10
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/pabu-rescue-mailbox /var/lib/pabu-rescue-targets
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target
