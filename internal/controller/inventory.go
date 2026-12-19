@@ -69,7 +69,7 @@ type inventoryExtendedStore interface {
 	DeleteHostAtRevision(context.Context, int64, int64) error
 	DeleteDomainAtRevision(context.Context, int64, int64) error
 	SaveObservation(context.Context, string, int64, string, string, string, time.Time) error
-	AllObservations(context.Context, string, time.Time, time.Duration) ([]state.Observation, error)
+	AllObservations(context.Context, time.Time, time.Duration) ([]state.Observation, error)
 }
 
 type inventoryEndpoints struct {
@@ -232,8 +232,8 @@ func (e *inventoryEndpoints) hosts(w http.ResponseWriter, r *http.Request) {
 	slices.Sort(refs)
 	var obs []state.Observation
 	if ext, ok := e.db.(inventoryExtendedStore); ok {
-		if saved, err := ext.AllObservations(r.Context(), "preflight", time.Now(), 15*time.Minute); err == nil {
-			obs = saved
+		if saved, err := ext.AllObservations(r.Context(), time.Now(), 15*time.Minute); err == nil {
+			obs = observationsOfKind(saved, "preflight")
 		}
 	}
 	respondJSON(w, http.StatusOK, struct {
@@ -273,8 +273,8 @@ func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {
 	}
 	var obs []state.Observation
 	if ext, ok := e.db.(inventoryExtendedStore); ok {
-		if saved, err := ext.AllObservations(r.Context(), "dns", time.Now(), 15*time.Minute); err == nil {
-			obs = saved
+		if saved, err := ext.AllObservations(r.Context(), time.Now(), 15*time.Minute); err == nil {
+			obs = observationsOfKind(saved, "dns")
 		}
 	}
 	if anyMismatch {
@@ -580,4 +580,15 @@ func inventoryProblem(w http.ResponseWriter, err error) {
 	default:
 		problem(w, http.StatusServiceUnavailable, "Could not access inventory")
 	}
+}
+
+// observationsOfKind keeps the saved checks for one list (hosts or domains).
+func observationsOfKind(all []state.Observation, kind string) []state.Observation {
+	out := make([]state.Observation, 0, len(all))
+	for _, o := range all {
+		if o.Kind == kind {
+			out = append(out, o)
+		}
+	}
+	return out
 }

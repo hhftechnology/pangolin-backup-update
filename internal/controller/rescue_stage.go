@@ -115,7 +115,7 @@ func (e *stagedArchiveEndpoints) rescueJobStatus(w http.ResponseWriter, r *http.
 		problem(w, http.StatusBadRequest, "Select a valid backup stage ID")
 		return
 	}
-	job, err := ext.ReadRescueJob(r.Context(), id)
+	job, err := e.readRescueJob(r.Context(), ext, id)
 	if err != nil {
 		problem(w, http.StatusServiceUnavailable, "Could not read saved rescue job state")
 		return
@@ -153,7 +153,11 @@ func (e *stagedArchiveEndpoints) abandonRescueJob(w http.ResponseWriter, r *http
 		problem(w, http.StatusBadRequest, "Select a valid backup stage ID")
 		return
 	}
-	if err := ext.DeleteRescueJob(r.Context(), id); err != nil {
+	entry, err := e.lookupArchiveEntry(r.Context(), id)
+	if err == nil && entry != nil {
+		err = ext.DeleteRescueJob(r.Context(), id, entry.CiphertextSHA256, "")
+	}
+	if err != nil {
 		problem(w, http.StatusServiceUnavailable, "Could not abandon saved rescue job")
 		return
 	}
@@ -169,15 +173,40 @@ func (e *stagedArchiveEndpoints) persistRescueReview(ctx context.Context, backup
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
+	profile := rev.Profile
+	if profile == "" {
+		profile = e.rescueWorkerProfile()
+	}
+	// A reviewed, not yet approved job is stored unsubmitted with no state.
 	_ = ext.SaveRescueJob(saveCtx, state.RescueJobRecord{
 		BackupID:         backupID,
 		CiphertextSHA256: digest,
 		JobID:            rev.JobID,
 		DestinationID:    rev.DestinationID,
-		State:            "reviewed",
+		Profile:          profile,
 		ReviewSHA256:     rev.ReviewSHA256,
-		UpdatedAt:        time.Now().UTC().Format(time.RFC3339Nano),
-	})
+	}, time.Now())
+}
+
+// readRescueJob returns the saved job for the archive's current fingerprint,
+// with the state the UI expects: reviewed before approval, submitted while
+// the result is unknown, then the worker's final state.
+func (e *stagedArchiveEndpoints) readRescueJob(ctx context.Context, ext stageArchiveExtendedStore, backupID string) (*state.RescueJobRecord, error) {
+	entry, err := e.lookupArchiveEntry(ctx, backupID)
+	if err != nil || entry == nil {
+		return nil, err
+	}
+	job, err := ext.ReadRescueJob(ctx, backupID, entry.CiphertextSHA256)
+	if err != nil || job == nil {
+		return job, err
+	}
+	if job.State == "" {
+		job.State = "reviewed"
+		if job.Submitted {
+			job.State = "submitted"
+		}
+	}
+	return job, nil
 }
 
 func (e *stagedArchiveEndpoints) persistRescueOutcome(ctx context.Context, backupID, digest, jobID string, out rescuestage.Outcome) {
@@ -187,18 +216,28 @@ func (e *stagedArchiveEndpoints) persistRescueOutcome(ctx context.Context, backu
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	existing, _ := ext.ReadRescueJob(saveCtx, backupID)
+	existing, _ := ext.ReadRescueJob(saveCtx, backupID, digest)
 	rec := state.RescueJobRecord{
 		BackupID:         backupID,
 		CiphertextSHA256: digest,
 		JobID:            jobID,
+		Profile:          e.rescueWorkerProfile(),
+		Submitted:        true,
 		State:            out.State,
 		Reason:           out.Reason,
-		UpdatedAt:        time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	// The store keeps final worker states only. A held request stays
+	// submitted with its reason until the worker confirms a result.
+	if rec.State != "prepared" && rec.State != "failed" && rec.State != "unconfirmed" {
+		rec.State = ""
 	}
 	if existing != nil && existing.JobID == jobID {
 		rec.DestinationID = existing.DestinationID
 		rec.ReviewSHA256 = existing.ReviewSHA256
+		rec.Profile = existing.Profile
+	}
+	if out.Review.Profile != "" {
+		rec.Profile = out.Review.Profile
 	}
 	if out.Review.JobID != "" {
 		rec.JobID = out.Review.JobID
@@ -209,7 +248,7 @@ func (e *stagedArchiveEndpoints) persistRescueOutcome(ctx context.Context, backu
 	if out.Review.ReviewSHA256 != "" {
 		rec.ReviewSHA256 = out.Review.ReviewSHA256
 	}
-	_ = ext.SaveRescueJob(saveCtx, rec)
+	_ = ext.SaveRescueJob(saveCtx, rec, time.Now())
 }
 
 func (e *stagedArchiveEndpoints) rescueWorkerProfile() string {

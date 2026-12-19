@@ -481,7 +481,7 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
           <ul className="flex flex-col gap-3">{data.hosts.map(host => {
             const linked = data.domains.filter(domain => domain.hostId === host.id).length
             const preflight = hostResults[host.id]
-            const persistedHostObs = latestObservation(data.hostObservations, 'host_preflight', host.id)
+            const persistedHostObs = latestObservation(data.hostObservations, 'preflight', host.id)
             const enrolled = Boolean(host.credentialRef) && data.credentialRefs.includes(host.credentialRef)
             const probing = checking?.resource === 'hosts' && checking.id === host.id
             return <li key={host.id}><Card padding={4} className="gap-3 sm:p-6">
@@ -496,7 +496,7 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
               </div>
               {persistedHostObs && !preflight && (
                 <Text size="sm" color="subtle">
-                  Last saved check ({formatDateTime(persistedHostObs.observedAt)}): {persistedHostObs.summary ?? persistedHostObs.status}
+                  Last saved check ({formatDateTime(persistedHostObs.observedAt)}): {persistedHostObs.status === 'ok' ? 'SSH preflight passed' : persistedHostObs.status}
                   {!persistedHostObs.fresh ? ' (stale — run preflight again)' : ''}
                 </Text>
               )}
@@ -534,7 +534,7 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
         </Card> :
           <ul className="flex flex-col gap-3">{data.domains.map(domain => {
           const observed = dnsResults[domain.id]
-          const persistedDnsObs = latestObservation(data.domainObservations, 'dns_check', domain.id)
+          const persistedDnsObs = latestObservation(data.domainObservations, 'dns', domain.id)
           const probing = checking?.resource === 'domains' && checking.id === domain.id
           const checkingProvider = checking?.resource === 'provider' && checking.id === domain.id
           const providerResult = providerResults[domain.id]
@@ -550,7 +550,7 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
             )}
             {persistedDnsObs && !observed && (
               <Text size="sm" color="subtle">
-                Last saved DNS check ({formatDateTime(persistedDnsObs.observedAt)}): {persistedDnsObs.summary ?? persistedDnsObs.status}
+                Last saved DNS check ({formatDateTime(persistedDnsObs.observedAt)}): {persistedDnsObs.status === 'match' ? 'expected answer' : persistedDnsObs.status.replace('_', ' ')}
                 {!persistedDnsObs.fresh ? ' (stale — run check again)' : ''}
               </Text>
             )}

@@ -55,14 +55,14 @@ type stageArchiveStore interface {
 // minimal test doubles continue to satisfy stageArchiveStore cleanly.
 type stageArchiveExtendedStore interface {
 	StageArchiveEntryByID(context.Context, string) (*state.StageArchiveEntry, error)
-	FinishStageArchiveWithCleanup(context.Context, string, string, string, time.Time) error
+	FinishStageArchiveWithCleanup(context.Context, string, string, bool, time.Time) error
 	ActiveManualStageID(context.Context, string) (string, error)
 	AllocateManualStageID(context.Context, string, time.Time) (string, error)
 	AcknowledgeStageArchive(context.Context, string, time.Time) error
 	RetireMissingArchive(context.Context, string, string, string, time.Time) error
-	SaveRescueJob(context.Context, state.RescueJobRecord) error
-	ReadRescueJob(context.Context, string) (*state.RescueJobRecord, error)
-	DeleteRescueJob(context.Context, string) error
+	SaveRescueJob(context.Context, state.RescueJobRecord, time.Time) error
+	ReadRescueJob(context.Context, string, string) (*state.RescueJobRecord, error)
+	DeleteRescueJob(context.Context, string, string, string) error
 	RecordAudit(context.Context, string, string, time.Time) error
 }
 
@@ -450,7 +450,7 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 
 func (e *stagedArchiveEndpoints) finishStageArchive(ctx context.Context, id, digest, substatus string, now time.Time) error {
 	if ext := e.extDB(); ext != nil {
-		return ext.FinishStageArchiveWithCleanup(ctx, id, digest, substatus, now)
+		return ext.FinishStageArchiveWithCleanup(ctx, id, digest, substatus == "cleanup_warning", now)
 	}
 	return e.db.FinishStageArchive(ctx, id, digest, now)
 }
@@ -533,3 +533,20 @@ func (e *stagedArchiveEndpoints) exportLedgerSnapshot(ctx context.Context) {
 		_ = os.Remove(staged)
 	}
 }
+
+// The controller reaches optional store features through these interfaces.
+// Assert at compile time that the real store has them, so a signature drift
+// cannot silently switch a feature off in production.
+var (
+	_ stageArchiveExtendedStore     = (*state.Store)(nil)
+	_ scheduledArchiveExtendedStore = (*state.Store)(nil)
+	_ inventoryExtendedStore        = (*state.Store)(nil)
+	_ recoveryReceiptExtendedStore  = (*state.Store)(nil)
+	_ recoveryReceiptStore          = (*state.Store)(nil)
+	_ rehearsalRecoveryStore        = (*state.Store)(nil)
+	_ scheduledArchiveStore         = (*state.Store)(nil)
+	_ scheduledReplicaStore         = (*state.Store)(nil)
+	_ activityPageStore             = (*state.Store)(nil)
+	_ stageArchiveStore             = (*state.Store)(nil)
+	_ auditRecorder                 = (*state.Store)(nil)
+)

@@ -25,7 +25,7 @@ type scheduledArchiveStore interface {
 }
 
 type scheduledArchiveExtendedStore interface {
-	EnsureScheduleBootCutoff(context.Context, time.Time) (int64, error)
+	EnsureScheduleBootCutoff(context.Context, time.Time) error
 	ClampScheduleCutoff(context.Context, time.Time, time.Duration) (bool, error)
 	ReserveScheduledDetailed(context.Context, string, time.Time, time.Time, string, int64) (bool, state.ScheduleSkipReason, error)
 	ScheduledSlotAttempts(context.Context, string) ([]state.StageArchiveEntry, error)
@@ -46,7 +46,6 @@ type BackupSchedule struct {
 	archive        *stagedArchiveEndpoints
 	db             scheduledArchiveStore
 	lastSkipReason string
-	bootAtMS       int64
 }
 
 type BackupScheduleOptions struct {
@@ -175,8 +174,8 @@ func (s *BackupSchedule) configure(archive *stagedArchiveEndpoints) error {
 	s.archive, s.db = archive, db
 	if ext, ok := db.(scheduledArchiveExtendedStore); ok {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		if bootMS, err := ext.EnsureScheduleBootCutoff(ctx, time.Now()); err == nil {
-			s.bootAtMS = bootMS
+		if err := ext.EnsureScheduleBootCutoff(ctx, time.Now()); err != nil {
+			slog.Warn("could not record the schedule boot cutoff")
 		}
 		cancel()
 	}
