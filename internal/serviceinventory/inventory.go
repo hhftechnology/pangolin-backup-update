@@ -109,21 +109,28 @@ func runLocal(ctx context.Context, manifest []byte, official func(string) (strin
 	return report, err
 }
 
-func withLocalDocker(run func(string, string) error) (resultErr error) {
+// findDocker locates the trusted system Docker CLI behind the local socket.
+// Tests replace it with a fake CLI.
+var findDocker = trustedDocker
+
+func trustedDocker() (string, error) {
 	info, err := os.Lstat(socket)
 	if err != nil || info.Mode()&os.ModeSocket == 0 {
-		return errors.New("the explicit local Docker socket is not available")
+		return "", errors.New("the explicit local Docker socket is not available")
 	}
-	var docker string
 	for _, candidate := range []string{"/usr/bin/docker", "/usr/local/bin/docker"} {
 		file, err := os.Stat(candidate)
 		if err == nil && file.Mode().IsRegular() && file.Mode().Perm()&0100 != 0 {
-			docker = candidate
-			break
+			return candidate, nil
 		}
 	}
-	if docker == "" {
-		return errors.New("a trusted system Docker CLI was not found")
+	return "", errors.New("a trusted system Docker CLI was not found")
+}
+
+func withLocalDocker(run func(string, string) error) (resultErr error) {
+	docker, err := findDocker()
+	if err != nil {
+		return err
 	}
 	dir, err := os.MkdirTemp("", "pabu-service-inventory-")
 	if err != nil {
