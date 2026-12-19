@@ -100,7 +100,7 @@ func (e *inventoryEndpoints) readMigrationGate(w http.ResponseWriter, r *http.Re
 	}
 	sum := sha256.Sum256(append([]byte("pabu:migration-gate:v1\x00"), payload...))
 	result.PlanSHA256 = hex.EncodeToString(sum[:])
-	rememberMoveReview(draft, result.PlanSHA256, project)
+	e.rememberMoveReview(draft, result.PlanSHA256, project)
 	respondJSON(w, http.StatusOK, result)
 }
 

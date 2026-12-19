@@ -36,7 +36,14 @@ func (e *settingsEndpoints) privateNotificationReview(r *http.Request) bool {
 	if requestOrigin != e.canonicalOrigin {
 		return false
 	}
-	return strings.HasPrefix(requestOrigin, "https://") || (client.IsLoopback() && peer.IsLoopback())
+	// The loopback-only Compose port is NATed from the private bridge.
+	// Require the exact configured loopback authority, no forwarding headers
+	// and an explicitly private binding for this deployment mode.
+	bridge := e.managed != nil && e.managed.opts.LoopbackBridge && loopbackHost(r.Host) &&
+		peer.IsPrivate() && len(e.trustedProxies) == 0 && len(r.Header.Values("Forwarded")) == 0 &&
+		len(r.Header.Values("X-Forwarded-For")) == 0 && len(r.Header.Values("X-Forwarded-Host")) == 0 &&
+		len(r.Header.Values("X-Forwarded-Proto")) == 0
+	return strings.HasPrefix(requestOrigin, "https://") || (client.IsLoopback() && peer.IsLoopback()) || bridge
 }
 
 func (e *settingsEndpoints) notificationSetup(w http.ResponseWriter, r *http.Request) {

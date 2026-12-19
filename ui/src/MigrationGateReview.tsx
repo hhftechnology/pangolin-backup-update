@@ -77,8 +77,8 @@ export function MigrationGateReview({ draft }: { draft: RehearsalDraft }) {
     {problem && <Banner type="warning" title={problem} />}
     <div role="status" aria-label="Migration gate result" className="flex min-w-0 flex-col items-start gap-2">
       {gate && <>
-        <Badge color="amber">Rehearsal only · Traffic unchanged</Badge>
-        <Badge>{recovery[gate.recovery]}</Badge>
+        <Badge color="amber" className="max-w-full whitespace-normal">Review only · DNS unchanged</Badge>
+        <Badge className="max-w-full whitespace-normal">{recovery[gate.recovery]}</Badge>
         <Text>{gate.recovery === 'isolated-only' ? 'Verify destination services and public DNS independently. Keep the original host available.' : 'Rehearse a restore in isolation and attach the current recovery record before reviewing again.'}</Text>
         <div className="flex flex-wrap gap-3">
           <Link href="#backups">Review recovery records</Link>
@@ -87,7 +87,7 @@ export function MigrationGateReview({ draft }: { draft: RehearsalDraft }) {
         </div>
         <Text className="wrap-anywhere">Review fingerprint: {gate.planSha256}</Text>
         {gate.archiveSha256 && <Text className="wrap-anywhere">Verified isolated archive: {gate.archiveSha256}</Text>}
-        <Heading level={4} size="base">Remaining blockers</Heading>
+        <Heading level={4} size="base">Rehearsal checks</Heading>
         <ul className="list-disc ps-5">
           {gate.blockers.map(code => <li key={code}>{Object.hasOwn(blockers, code) ? blockers[code] : 'An additional check remains unverified.'}</li>)}
         </ul>

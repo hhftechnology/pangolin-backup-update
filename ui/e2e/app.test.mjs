@@ -27,6 +27,13 @@ let migrationDraftFixture
 let migrationGateRequests = []
 let inventoryFail = false
 let inventoryWrites = []
+let workerWrites = []
+let hostRequest
+const defaultWorkers = () => ({
+  revision: 1, backups: { enabled: false, managed: false },
+  notifications: { enabled: false, activeRevision: 0 }, updates: { enabled: false, installed: '' },
+})
+let workers = defaultWorkers()
 let inventoryHosts = []
 let inventoryDomains = []
 let observationRequests = []
@@ -76,6 +83,40 @@ before(async () => {
     ])
   }
   server = createServer(async (req, res) => {
+    if (req.url === '/api/v1/managed' || req.url.startsWith('/api/v1/managed/')) {
+      if (req.method === 'POST') {
+        const parts = []
+        for await (const part of req) parts.push(part)
+        const change = JSON.parse(Buffer.concat(parts).toString())
+        if (change.revision !== workers.revision || req.headers.origin !== origin) return res.writeHead(409).end()
+        const key = req.url.split('/').pop()
+        if (key === 'recovery-key') return res.writeHead(200).end(JSON.stringify({ identity: 'synthetic', recipient: 'public-fixture' }))
+        workerWrites.push({ key, ...change })
+        const enabled = change.action === 'activate'
+        if (key === 'updates') workers.updates = { enabled, installed: change.version ?? '' }
+        if (key === 'backups') workers.backups = { managed: true, enabled, stageId: 'vps-test', hostId: change.hostId, time: change.time, recipient: change.recipient }
+        if (key === 'notifications') workers.notifications = { enabled, activeRevision: change.draftRevision }
+        workers.revision++
+      }
+      return res.writeHead(200).end(JSON.stringify(workers))
+    }
+    if (req.method === 'POST' && ['/api/v1/updates/apply', '/api/v1/managed-migration/1'].includes(req.url)) {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      hostRequest = JSON.parse(Buffer.concat(chunks).toString())
+    }
+    if (req.url === '/api/v1/updates/apply' && hostRequest) {
+      return res.writeHead(200).end(JSON.stringify({ state: 'updated', host: '1.1.1.1', target: '1.2.4', installed: '1.2.4', at: new Date().toISOString() }))
+    }
+    if (req.url === '/api/v1/managed-migration/1' && hostRequest) {
+      return res.writeHead(200).end(JSON.stringify({ revision: 1, running: false, stage: 'Destination healthy', outcome: 'complete', changed: 1 }))
+    }
+    if (req.url === '/api/v1/updates/apply' && req.method === 'GET') {
+      return res.writeHead(200).end(JSON.stringify({ state: 'idle', host: '', target: '', at: '' }))
+    }
+    if (req.url.startsWith('/api/v1/managed-migration/') && req.method === 'GET') {
+      return res.writeHead(200).end(JSON.stringify({ revision: Number(req.url.split('/').pop()), stage: 'idle', running: false, changed: 0, outcome: '' }))
+    }
     if (req.url === '/api/v1/health' && req.method === 'GET') {
       if (healthMode === 'failed') return res.writeHead(503).end()
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
@@ -356,6 +397,9 @@ async function withPage(run) {
     inventoryFail = false
     inventoryWrites = []
     inventoryHosts = []
+    workers = defaultWorkers()
+    workerWrites = []
+    hostRequest = undefined
     inventoryDomains = []
     observationRequests = []
     unblock?.()
@@ -1093,7 +1137,7 @@ test('migration gates are checked explicitly and cleared when the draft revision
     assert.deepEqual(migrationGateRequests, [])
     await page.locator('::-p-aria([name="Review saved migration"][role="button"])').click()
     await page.waitForFunction(() => document.querySelector('[aria-label="Migration gate result"]')?.textContent.includes('No recovery evidence attached'))
-    assert.match(await page.$eval('[aria-label="Migration gate result"]', el => el.textContent), /cannot apply a cutover/)
+    assert.match(await page.$eval('[aria-label="Migration gate result"]', el => el.textContent), /rehearsal itself leaves traffic unchanged/)
     assert.deepEqual(migrationGateRequests, [1])
 
     await page.locator('::-p-aria([name="Save rehearsal draft"][role="button"])').click()
@@ -1109,29 +1153,34 @@ test('migration gates are checked explicitly and cleared when the draft revision
   }
 }))
 
-test('Settings prepares a local backup plan and leads to schedule and archive outcomes', () => withPage(async page => {
+test('Settings verifies and activates scheduled VPS backup only after confirmation', () => withPage(async page => {
+  inventoryHosts = [{ id: 1, revision: 1, name: 'Primary VPS', role: 'source', ip: '1.1.1.1', sshPort: 22,
+    sshUser: 'pabu', hostKeyFingerprint: 'SHA256:' + 'A'.repeat(43), credentialRef: '' }]
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
   await page.goto(origin + '/#settings')
-  await page.waitForSelector('#manage-panel')
-  await page.click('main a[href="#settings/backups"]')
-  await page.waitForSelector('input[name="stage"]')
-  await page.click('main [role="combobox"]')
-  await page.locator('::-p-aria([name="Pangolin SQLite"][role="option"])').click()
-  await page.type('[name="id"]', 'primary-01')
-  await page.type('[name="source"]', '/source')
-  await page.type('[name="stage"]', '/data/stage')
-  await page.type('[name="vault"]', '/data')
-  await page.click('[role="checkbox"]')
+  await page.waitForSelector('[role="alertdialog"]', { hidden: true })
+  await page.locator('main a[href="#settings/backups"]').click()
+  await page.locator('main [role="combobox"]').click()
+  await page.locator('[role="option"]').click()
+  await page.waitForSelector('main input[type="file"]')
+  await page.$eval('main input[type="file"]', input => {
+    const dt = new DataTransfer()
+    dt.items.add(new File(['fixture-key'], 'id_test'))
+    input.files = dt.files
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await page.locator('button::-p-text(Download new recovery key)').click()
+  await page.waitForFunction(() => [...document.querySelectorAll('main input')].some(el => el.value === 'public-fixture'))
+  for (const checkbox of await page.$$('main [role="checkbox"]')) await checkbox.click()
   await page.locator('button::-p-text(Review backup settings)').click()
-  await mainText(page, 'Use separate directories')
-  await page.type('[name="vault"]', '/vault')
-  await page.locator('button::-p-text(Review backup settings)').click()
-  await mainText(page, 'PABU_BACKUP_TIMEZONE=UTC')
-  await mainText(page, 'PABU_ARCHIVE_SQLITE_SOURCE_DIRECTORY=/source')
-  await mainText(page, 'has not reported this stage ID')
-  assert.equal(settingsRequests, 0)
+  await page.waitForSelector('[role="alertdialog"]')
+  assert.equal(workerWrites.length, 0)
+  await page.locator('[role="alertdialog"] button::-p-text(Verify and activate)').click()
+  await mainText(page, 'Active stage vps-test')
+  assert.deepEqual(workerWrites, [{ key: 'backups', revision: 1, action: 'activate', hostId: 1, hostRevision: 1, time: '02:15', privateKey: 'fixture-key', recipient: 'public-fixture' }])
   assert.deepEqual(inventoryWrites, [])
-  await page.click('main a[href="#backups"]')
+  await page.waitForSelector('[role="alertdialog"]', { hidden: true })
+  await page.locator('main a[href="#backups"]').click()
   await page.locator('button::-p-text(Manage schedule)').click()
   await page.waitForFunction(() => document.activeElement.id === 'backup-schedule-heading')
   await page.locator('button::-p-text(History & recovery)').click()
@@ -1142,14 +1191,96 @@ test('Settings separates planned update enrollment from current status and previ
   automaticReleaseMode = 'off'
   selectivePreviewRequests = []
   await page.goto(origin + '/#settings')
-  await page.click('main a[href="#settings/updates"]')
+  await page.waitForSelector('[role="alertdialog"]', { hidden: true })
+  await page.locator('main a[href="#settings/updates"]').click()
   await page.locator('input[placeholder="1.28.3"]').fill('1.28.3')
   await page.locator('button::-p-text(Review update settings)').click()
-  await mainText(page, 'PABU_AUTO_UPDATE_INSTALLED_VERSION=1.28.3')
-  await mainText(page, 'has not reported the requested version')
+  await page.waitForSelector('[role="alertdialog"]')
+  assert.equal(workerWrites.length, 0)
+  await page.locator('[role="alertdialog"] button::-p-text(Activate checks)').click()
+  await mainText(page, 'Daily release checks enabled')
+  assert.equal(workerWrites[0].version, '1.28.3')
+  await page.locator('button::-p-text(Disable automatic checks)').click()
+  await page.locator('[role="alertdialog"] button::-p-text(Disable)').click()
+  await mainText(page, 'Existing records are preserved')
+  assert.equal(workerWrites[1].action, 'disable')
   assert.equal(settingsRequests, 0)
-  await page.click('main a[href="#updates"]')
+  await page.waitForSelector('[role="alertdialog"]', { hidden: true })
+  await page.locator('main a[href="#updates"]').click()
   await page.locator('button::-p-text(Go to dry run)').click()
   await page.waitForFunction(() => document.activeElement.id === 'selective-update-preview-heading')
   assert.equal(selectivePreviewRequests.length, 0)
+}))
+
+test('Receiver activation and disable are separate from saving and sending a test', () => withPage(async page => {
+  notificationSetup = { mode: 'off', reviewAvailable: true, draftAvailable: true,
+    savedDraft: { revision: 2, addressFamily: 'ipv4', preset: 'standard', signed: true } }
+  try {
+    await page.goto(origin + '/#settings/notifications')
+    await page.locator('button::-p-text(Activate revision 2)').click()
+    await page.waitForSelector('[role="alertdialog"]')
+    assert.equal(workerWrites.length, 0)
+    await page.locator('[role="alertdialog"] button::-p-text(Activate receiver)').click()
+    await mainText(page, 'Delivery is enabled for revision 2')
+    await page.locator('button::-p-text(Disable delivery)').click()
+    await page.locator('[role="alertdialog"] button::-p-text(Disable delivery)').click()
+    await mainText(page, 'Delivery is disabled')
+    assert.deepEqual(workerWrites.map(c => c.draftRevision), [2, 0])
+    assert.equal(notificationTestRequests, 0)
+  } finally {
+    notificationSetup = { mode: 'off', reviewAvailable: false }
+  }
+}))
+
+const sampleVPS = { id: 1, revision: 1, name: 'Primary VPS', ip: '1.1.1.1', role: 'source', sshPort: 22,
+  sshUser: 'pabu', credentialRef: '', hostKeyFingerprint: 'SHA256:' + 'A'.repeat(43) }
+async function supplyKey(page, selector) {
+  await page.waitForSelector(selector)
+  await page.$eval(selector, input => {
+    const dt = new DataTransfer()
+    dt.items.add(new File(['fake-key'], 'id_fixture'))
+    input.files = dt.files
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+}
+
+test('VPS migration requires a saved review and explicit typed cutover before sending credentials', () => withPage(async page => {
+  const destination = { ...sampleVPS, id: 2, name: 'Next VPS', ip: '9.9.9.9', role: 'destination', hostKeyFingerprint: 'SHA256:' + 'B'.repeat(43) }
+  const record = { id: 1, name: 'dashboard.example.net', recordType: 'A', provider: 'cloudflare', hostId: 1, expectedIp: '1.1.1.1', zoneId: 'a'.repeat(32) }
+  inventoryHosts = [sampleVPS, destination]
+  inventoryDomains = [record]
+  migrationDraftFixture = { revision: 1, savedAt: '2026-12-17T00:00:00Z', stale: false, source: sampleVPS, destination,
+    selection: { sourceId: 1, destinationId: 2, destinationIpv4: '9.9.9.9', domainIds: [1] },
+    records: [{ ...record, sourceIp: '1.1.1.1', destinationIp: '9.9.9.9' }], blockers: ['cutover_not_available'] }
+  try {
+    await page.setViewport({ width: 320, height: 820, isMobile: true, hasTouch: true })
+    await page.goto(origin + '/#rehearsal')
+    await page.locator('button::-p-text(Review saved migration)').click()
+    await supplyKey(page, 'input[name="source"]')
+    await supplyKey(page, 'input[name="destination"]')
+    await page.type('input[name="token"]', 'synthetic')
+    assert.equal(hostRequest, undefined)
+    assert.equal(await page.$eval('main', el => el.scrollWidth <= el.clientWidth), true)
+    await page.type('input[name="moveConfirmation"]', 'MOVE 9.9.9.9')
+    await page.locator('button::-p-text(Stop source, move stack and switch DNS)').click()
+    await mainText(page, '1 of 1 DNS changes verified')
+    assert.deepEqual(hostRequest, { dashboard: record.name, confirmation: 'MOVE 9.9.9.9', token: 'synthetic', planSha256: 'a'.repeat(64), sourceKey: 'fake-key', destinationKey: 'fake-key' })
+  } finally { migrationDraftFixture = undefined; migrationGateRequests = [] }
+}))
+
+test('Pangolin upgrade requires an exact target and confirmation and shows the verified result', () => withPage(async page => {
+  inventoryHosts = [sampleVPS]
+  await page.goto(origin + '/#updates')
+  await page.locator('main [data-upgrade] [role="combobox"]').click()
+  await page.locator('[role="option"]').click()
+  await supplyKey(page, '#upgrade-key')
+  await page.type('[name="currentVersion"]', '1.2.3')
+  await page.type('[name="targetVersion"]', '1.2.4')
+  assert.equal(hostRequest, undefined)
+  await page.type('[name="updateConfirmation"]', 'UPDATE 1.1.1.1 TO 1.2.4')
+  await page.locator('button::-p-text(Back up and update Pangolin)').click()
+  await mainText(page, 'Updated and verified')
+  assert.equal(hostRequest.target, '1.2.4')
+  assert.equal(hostRequest.fingerprint, sampleVPS.hostKeyFingerprint)
+  assert.equal(hostRequest.privateKey, 'fake-key')
 }))

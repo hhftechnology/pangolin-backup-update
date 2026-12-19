@@ -4,11 +4,13 @@ import type { RehearsalDraft } from './hosts-dns-api'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Field } from './yads/components/Field/Field'
+import { FileInput } from './yads/components/FileInput'
 import { Input } from './yads/components/Input/Input'
 import { Select } from './yads/components/Select'
 import { Heading, Text } from './yads/components/Text'
 
 const outcomes: Record<string, string> = {
+  interrupted: 'Controller restarted during the move. Check both hosts and DNS before taking any further action.',
   unchanged: 'Preflight stopped before changing hosts or DNS. Check the reported requirement and review again.',
   restored: 'The source is healthy again. DNS was unchanged. Inspect the retained backup and staging paths before retrying.',
   'check-source': 'DNS was unchanged. Check source services now. Restart the source only after confirming the destination is offline.',
@@ -85,7 +87,7 @@ export function ManagedMigration({ draft, digest }: { draft: RehearsalDraft; dig
     }
   }
 
-  return <div className="flex min-w-0 flex-col gap-3">
+  return <div className="flex min-w-0 flex-col gap-3 wrap-anywhere">
     <Heading level={4} size="base">Move the live stack</Heading>
     <Text>This separate operation stops the source, copies an offline backup, checks its SHA-256 and extracted files, then starts the destination. Cloudflare changes only after the dashboard passes trusted HTTPS and setup checks.</Text>
     <Text color="subtle">Use a separate controller over HTTPS or localhost. Both hosts need Docker Compose, non-root SSH with passwordless sudo, GNU tools and free disk space. The source needs Python 3 and a trusted /opt/pangolin project named pangolin with local bind mounts, no symlinks or external data. The destination must be empty. Mounted rehearsal credentials are optional.</Text>
@@ -106,16 +108,16 @@ export function ManagedMigration({ draft, digest }: { draft: RehearsalDraft; dig
           </Select>
         </Field>
         <Text color="subtle">Provide unencrypted private keys and a zone-scoped DNS Edit token for this run only. The controller keeps these credentials in memory.</Text>
-        <Field label={'Source key · ' + draft.source.ip}><Input type="file" name="source" required disabled={busy} /></Field>
-        <Field label={'Destination key · ' + draft.destination.ip}><Input type="file" name="destination" required disabled={busy} /></Field>
+        <Field label={'Source key · ' + draft.source.ip}><FileInput name="source" required disabled={busy} /></Field>
+        <Field label={'Destination key · ' + draft.destination.ip}><FileInput name="destination" required disabled={busy} /></Field>
         <Field label="Cloudflare API token"><Input type="password" name="token" autoComplete="new-password" maxLength={512} required disabled={busy} /></Field>
         <Banner type="warning" title="Expect downtime and live DNS changes">
-          Root-only backups remain in /opt/.pabu-source and /opt/.pabu-stage. After destination startup begins the source stays stopped even on failure. Keep the controller running. Status lasts until restart or the next move.
+          Root-only backups remain in /opt/.pabu-source and /opt/.pabu-stage. After destination startup begins the source stays stopped even on failure. Keep the controller running. The last recorded step survives a controller restart.
         </Banner>
         <Field label={'Type ' + phrase + ' within 10 minutes of review'}>
-          <Input value={confirmation} onChange={e => setConfirmation(e.target.value)} required disabled={busy} />
+          <Input name="moveConfirmation" value={confirmation} onChange={e => setConfirmation(e.target.value)} required disabled={busy} />
         </Field>
-        <div><Button type="submit" disabled={busy || confirmation !== phrase}>{busy ? 'Submitting…' : 'Stop source, move stack and switch DNS'}</Button></div>
+        <div><Button type="submit" className="h-auto min-h-8 whitespace-normal" disabled={busy || confirmation !== phrase}>{busy ? 'Submitting…' : 'Stop source, move stack and switch DNS'}</Button></div>
       </form>}
   </div>
 }

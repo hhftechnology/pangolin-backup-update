@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -37,6 +38,8 @@ type workerConfig struct {
 }
 
 type ManagedOptions struct {
+	backupTransport    backupTransport
+	LoopbackBridge     bool
 	Inventory          InventoryOptions
 	Schedule           BackupScheduleOptions
 	Version, StatePath string
@@ -68,6 +71,7 @@ func (s *runtimeSet) start(ctx context.Context) {
 func (s *runtimeSet) stop() { s.cancel(); s.done.Wait() }
 
 type Managed struct {
+	jobs     *operationHistory
 	mu       sync.RWMutex
 	ctx      context.Context
 	current  *runtimeSet
@@ -86,6 +90,11 @@ func newRevision() uint64 {
 
 func NewManaged(ctx context.Context, web fs.FS, defaults Overview, token, origin string, db *state.Store, opts ManagedOptions) (*Managed, error) {
 	m := &Managed{ctx: ctx, db: db, opts: opts, revision: newRevision()}
+	jobs, openErr := openHistory(opts.StatePath + ".operations")
+	if openErr != nil {
+		return nil, openErr
+	}
+	m.jobs = jobs
 	m.build = func(o InventoryOptions) (http.Handler, error) {
 		return WithSettings(web, defaults, token, origin, db, o)
 	}
@@ -104,6 +113,9 @@ func NewManaged(ctx context.Context, web fs.FS, defaults Overview, token, origin
 			if json.Unmarshal(raw, &m.config) != nil {
 				return nil, errors.New("invalid saved worker settings")
 			}
+		}
+		if m.config.Backup != nil {
+			m.config.Backup.transport = opts.backupTransport
 		}
 		hook, revision, err = d.Restore(setup, db, opts.Receiver)
 	} else {
@@ -331,5 +343,8 @@ func (e *settingsEndpoints) changeWorker(w http.ResponseWriter, r *http.Request)
 	}
 	m.config, m.current, m.revision = next, candidate, newRevision()
 	candidate.start(m.ctx)
+	if err := m.db.RecordAudit(r.Context(), "settings_updated", module+" "+in.Action, time.Now()); err != nil {
+		slog.Warn("could not record settings change")
+	}
 	m.status(w, r)
 }

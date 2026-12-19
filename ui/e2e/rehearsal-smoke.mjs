@@ -33,7 +33,7 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
   const { draft } = await request('rehearsal-draft', 200)
   assert.equal(draft.revision, 1)
   assert.equal(draft.stale, false)
-  assert.equal(draft.records.length, 1)
+  assert.equal(draft.records.length, process.env.PABU_TEST_ROUTE_PARITY === '1' ? 3 : 1)
   assert.ok(draft.blockers.includes('sibling_address_record_not_selected'))
   console.log('PASS: Go-backed rehearsal draft persists across controller recreation')
 } else {
@@ -106,7 +106,7 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
     await page.focus('form button[type=submit]')
     await page.keyboard.press('Enter')
     await page.waitForFunction(() => document.activeElement?.textContent === 'Saved draft')
-    assert.ok((await page.$eval('main', el => el.textContent)).includes('Default Pangolin URLs and hostnames stay unchanged'))
+    assert.ok((await page.$eval('main', el => el.textContent)).includes('Saving a draft never contacts a VPS or changes DNS.'))
     assert.ok((await page.$eval('main', el => el.textContent)).includes('Optional DNS check'))
     const { draft } = await request('rehearsal-draft', 200)
     assert.equal(draft.revision, 1)

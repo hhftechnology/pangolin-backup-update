@@ -308,7 +308,7 @@ func run(ctx context.Context) (result error) {
 	handler, err := controller.NewManaged(ctx, root.FS(), controller.Overview{
 		Version: version, Project: project, BackupDirectory: directory,
 		ProjectLocked: projectLocked, BackupDirectoryLocked: backupDirectoryLocked,
-	}, token, origin, db, controller.ManagedOptions{Schedule: schedule, Version: env("PABU_AUTO_UPDATE_INSTALLED_VERSION", ""), StatePath: statePath, Receiver: receiver, Inventory: controller.InventoryOptions{
+	}, token, origin, db, controller.ManagedOptions{LoopbackBridge: env("PABU_ALLOW_PRIVATE_BIND", "") == "1", Schedule: schedule, Version: env("PABU_AUTO_UPDATE_INSTALLED_VERSION", ""), StatePath: statePath, Receiver: receiver, Inventory: controller.InventoryOptions{
 		NotificationDrafts: drafts,
 		UpdateSnapshotPath: env("PABU_UPDATE_SNAPSHOT", ""),
 		ReadOnly:           env("PABU_READ_ONLY", "") == "1",
@@ -349,7 +349,7 @@ func run(ctx context.Context) (result error) {
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		WriteTimeout:      40 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}

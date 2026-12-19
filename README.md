@@ -5,7 +5,9 @@
   <p><a href="#run-the-dev-preview">Run the dev preview</a> · <a href="docs/architecture.md">Architecture</a> · <a href="https://github.com/hhftechnology/pangolin-backup-update/releases">Releases</a> · <a href="https://forum.hhf.technology/">HHF community</a></p>
 </div>
 
-> **Development branch.** This is a clean rewrite in progress, not a replacement you can deploy for production recovery yet. This preview runs the authenticated YADS dashboard, VPS and DNS inventory, rehearsal planning, Settings, Activity, and safety guide. Optional archive creation seals an operator-prepared copy or captures an enrolled local Pangolin SQLite database into a private vault. Recovery bundles can also include prepared Compose and recovery files. Automated full-stack capture, backup scheduling, provider writes, CrowdSec migration, and automated upgrade are not enabled in the controller.
+> **Development branch.** The operator dashboard can now activate encrypted VPS database backups, notification receivers and release tracking. It can also install a verified Pangolin release and perform a confirmed offline transfer with Cloudflare DNS cutover on supported stacks. These operations can stop services and change live traffic. Validate them on disposable hosts first.
+
+Start with [Manage a Pangolin VPS from Settings](docs/managed-operations.md) for prerequisites, activation, failure handling and recovery. The environment options below describe initial deployment defaults and optional local capture tools.
 
 ## Screenshots from a running test deployment
 
@@ -34,6 +36,10 @@ See the [real isolated cold-recovery test](https://github.com/hhftechnology/pang
 
 Use [Hosts & DNS setup](docs/host-and-domain-setup.md) to enroll an SSH identity, map A/AAAA records across domains, and run independent provider and resolver checks. Saved inventory does not provision a VPS or change DNS.
 
+## Docker Hub and releases
+
+After the first successful publication, use `hhftechnology/pangolin-backup-update:dev` for development or a pinned stable version from [Releases](https://github.com/hhftechnology/pangolin-backup-update/releases) for Linux amd64 and arm64. The [release guide](docs/releases.md) covers automatic version bumps, changelogs, verification and rollback.
+
 ## Run the dev preview
 
 Requires Docker with the Compose plugin. Run this from a checkout of the development branch:
@@ -50,6 +56,12 @@ chmod 640 .secrets/operator_token
 docker compose -f compose.example.yml up --build
 ```
 
+To run a published image with the same token and volume, replace the last command with the following and choose the desired tag.
+
+```sh
+PABU_IMAGE=hhftechnology/pangolin-backup-update:dev docker compose -f compose.example.yml up --pull always --no-build -d
+```
+
 Open **http://127.0.0.1:8088/** and enter username `operator` and the value stored in `.secrets/operator_token`. The host directory is private to its owner. Docker mounts the credential file read-only for the non-root container. Grant the container’s trusted mapped group read access (65532 on ordinary Linux Docker); do not make the file world-readable. Do not move this secret into an environment variable, paste it into diagnostic output, or open the controller port on the Internet. If accessing it from elsewhere, use a private, authenticated TLS ingress or SSH tunnel.
 
 | Environment | Default | What it sets |
@@ -62,7 +74,7 @@ Open **http://127.0.0.1:8088/** and enter username `operator` and the value stor
 | `PABU_PUBLIC_ORIGIN` | Loopback only unless configured | Exact trusted HTTPS origin (or loopback HTTP) for settings changes |
 | `PABU_OPERATOR_TOKEN_FILE` | `/run/secrets/operator_token` | One line of 32–256 bytes, in a regular file readable only by the owner or trusted group |
 
-Settings saved through the UI and the last 500 activity events are stored in SQLite. Activity includes redacted manual and scheduled backup outcomes: sealed or not confirmed. A process interrupted before recording the result leaves a reserved attempt in Backups; it does not generate a completion notice. A save is rejected if another tab has changed the saved values; reload before reapplying your edits. An environment variable overrides the saved setting and locks its control. The app uses one SQLite driver, `modernc.org/sqlite`, so both target architectures build without CGO. The database does not contain the operator credential. Keep the Docker volume private.
+Project and directory preferences and the last 500 activity events are stored in SQLite. The private state volume also holds encrypted worker settings, receiver records and operation results. Activity includes redacted manual and scheduled backup outcomes: sealed or not confirmed. A process interrupted before recording the result leaves a reserved attempt in Backups; it does not generate a completion notice. A save is rejected if another tab has changed the saved values; reload before reapplying your edits. Environment overrides lock the project and directory controls. Managed worker selections take precedence over deployment defaults. The app uses one SQLite driver, `modernc.org/sqlite`, so both target architectures build without CGO. The database does not contain the operator credential. Keep the Docker volume private.
 
 See [runtime and recovery verification](docs/runtime-status.md) for what runs, what was tested, and which workflows remain disabled.
 
@@ -72,11 +84,7 @@ Use the [tailnet-only Tailscale Serve setup and phone recovery checklist](docs/p
 
 ## Optional automatic Pangolin release checks
 
-Set `PABU_AUTO_UPDATE_INSTALLED_VERSION` to the exact stable Pangolin version
-you have enrolled (for example, `1.28.3`) and restart the controller. Leave the
-variable unset to disable automatic checks. This does not discover the version
-running on a host, read any host files, download packages, or update Pangolin.
-Keep the enrolled value current yourself. The controller reads only the public
+Use **Settings → Updates** to start or stop monitoring without restarting. The optional `PABU_AUTO_UPDATE_INSTALLED_VERSION` supplies an initial default. Release checks are independent of the explicitly confirmed VPS upgrade action. The controller reads only the public
 official Pangolin GitHub release endpoint, at most once per 24 hours on
 the same persistent state database, including after restart. Network failures and
 rate limits preserve the last successful comparison as stale, if one exists for
@@ -126,7 +134,7 @@ open newer schema versions.
 
 ## Secure transfer tools (dev)
 
-See the [staged archive, independent recovery, and read-only SSH preflight guide](docs/secure-transfer.md). The tools require an already-consistent snapshot and a separately enrolled helper. They do not yet stop services, migrate a live VPS, or write DNS.
+See the [staged archive, independent recovery, and read-only SSH preflight guide](docs/secure-transfer.md). The tools require an already-consistent snapshot and a separately enrolled helper. For a live move, use the separate [managed migration workflow](docs/managed-operations.md#live-migration).
 
 ## Do’s and don’ts
 

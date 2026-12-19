@@ -38,7 +38,7 @@ Frozen install with scripts disabled, dependency audit, TypeScript production bu
 
 These checks do not establish full WCAG conformance. Live two-host recovery, external notifications and production DNS changes were outside this local verification.
 
-## Operator workflows
+## Operator workflows before backend integration
 
 The first pass measured layout but left operators to infer where to configure features and how to verify results. The second pass uses controller features from dev at `a79c70a`. Start in Settings. Each module shows its own loading, unavailable or current state. Project & storage jumps to the controller form.
 
@@ -60,3 +60,7 @@ The browser matrix covers 12 destinations in both themes at 375 and 1440 px. All
 Use the Chrome suite to exercise nested path rejection, schedule and history navigation, release enrollment mismatch, receiver review and confirmation, and invalidation of migration results after a new draft. The controller, notices and state Go packages cover the supporting services. These tests use local fixtures. They do not activate a deployment, send external notifications, install software or move traffic.
 
 Final workspace verification passed the dependency audit, production build, lint, nine unit tests and all 29 browser and source checks with zero skipped. The three Go packages passed.
+
+## Managed backend
+
+The [current UI workflows](managed-operations.md) supersede the host activation steps above. Controller-managed capture, delivery and version checks persist across restarts. Separate confirmation is required for each VPS update and live move. The setup walkthrough uses fixtures. Only local controller actions were exercised with real storage.

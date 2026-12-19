@@ -1,7 +1,7 @@
 services:
   controller:
     build: .
-    image: pangolin-backup-update-restore:dev
+    image: ${PABU_IMAGE:-pangolin-backup-update-restore:dev}
     user: "65532:65532"
     read_only: true
     cap_drop: [ALL]

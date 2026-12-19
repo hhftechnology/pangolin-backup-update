@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+Each successful main release publishes [its release notes](https://github.com/hhftechnology/pangolin-backup-update/releases) and a [cumulative changelog](https://github.com/hhftechnology/pangolin-backup-update/releases/latest/download/CHANGELOG.md). The download becomes available with the first automated release. The notes below are maintained by hand.
 
 ## Unreleased (`dev`)
 

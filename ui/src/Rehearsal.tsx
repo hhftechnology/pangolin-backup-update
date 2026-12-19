@@ -23,7 +23,7 @@ const blockerText: Readonly<Record<string, string>> = {
   source_and_destination_preflight_required: 'Verify both SSH identities and the destination’s capacity and port ownership.',
   authoritative_dns_required: 'Verify live DNS delegation and the current records before planning a change.',
   verified_restore_required: 'Restore and verify the application, certificates, routes, Newt and enabled protection in an isolated lab.',
-  cutover_not_available: 'This draft cannot execute a cutover.',
+  cutover_not_available: 'Review the saved migration before starting a live move.',
   record_already_points_to_candidate: 'At least one selected record already points to the candidate address.',
   manual_dns_record: 'Porkbun and other providers are check-only. An operator must apply any DNS changes there manually.',
   sibling_address_record_not_selected: 'An AAAA record stays unchanged. IPv6 clients may still reach the old host; review it before cutover.',
@@ -52,6 +52,13 @@ export function Rehearsal() {
   const [problem, setProblem] = useState('')
   const [loadError, setLoadError] = useState(false)
   const result = useRef<HTMLHeadingElement>(null)
+  const focusSaved = useRef(false)
+  useEffect(() => {
+    if (draft && focusSaved.current) {
+      focusSaved.current = false
+      result.current?.focus()
+    }
+  }, [draft])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -127,10 +134,10 @@ export function Rehearsal() {
     setProblem('')
     try {
       const saved = await saveRehearsal({ expectedRevision: draft?.revision ?? 0, sourceId: source, destinationId: destination, domainIds: ids, destinationIpv4: ipv4.trim() })
+      focusSaved.current = true
       setDraft(saved)
       setObservations({})
       setCheckError('')
-      requestAnimationFrame(() => result.current?.focus())
     } catch (err) {
       if (err instanceof InventoryError && err.status === 409) setConflict(true)
       setProblem(err instanceof InventoryError ? err.message : 'Could not save the draft. Reload before trying again.')
@@ -149,16 +156,16 @@ export function Rehearsal() {
   return <div className="flex flex-col gap-4">
     <Card padding={4} className="gap-3 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Heading level={2} size="xl">Plan a VPS rehearsal</Heading>
+        <Heading level={2} size="xl">Plan a VPS migration</Heading>
         <Link href="#hosts">Manage hosts and domains</Link>
       </div>
-      <Text color="subtle">Preview a new IPv4 address for existing A records. Default Pangolin URLs and hostnames stay unchanged. Saving a draft never contacts a VPS or changes DNS.</Text>
+      <Text color="subtle">Choose two hosts and all source A records. Save the draft and review it before starting a live move. The live workflow supports Cloudflare DNS-only records and a standard /opt/pangolin stack. Saving a draft never contacts a VPS or changes DNS.</Text>
       <TaskLinks label="Migration steps" tasks={[
         { label: '1. Set up hosts', href: '#hosts/vps' },
         { label: '2. Map domains', href: '#hosts/domains' },
         { label: '3. Plan move', target: 'rehearsal-selection-title', disabled: !inventory || !!loadError },
         { label: '4. Verify recovery', target: 'rehearsal-checks', disabled: !savedSelectionVisible },
-        { label: '5. Review outcome', target: 'migration-outcome', disabled: !savedSelectionVisible },
+        { label: '5. Review & move', target: 'migration-outcome', disabled: !savedSelectionVisible },
       ]} />
       <Text role="status" color="subtle">{draft?.stale || conflict ? 'The saved plan is outdated. Review the latest profiles before saving again.'
         : savedSelectionVisible ? 'Revision ' + draft?.revision + ' saved. Run checks and review the outcome before making any change.'
@@ -176,7 +183,7 @@ export function Rehearsal() {
         destination={destinationOptions.find(host => host.id === destination)} credentialRefs={inventory.credentialRefs} mapped={records.length} />
       <Card padding={4} className="gap-3 sm:p-6">
         <form className="flex flex-col gap-4" aria-labelledby="rehearsal-selection-title" onSubmit={submit}>
-          <Heading id="rehearsal-selection-title" tabIndex={-1} className="scroll-mt-4" level={3} size="lg">Choose what to rehearse</Heading>
+          <Heading id="rehearsal-selection-title" tabIndex={-1} className="scroll-mt-4" level={3} size="lg">Choose the hosts and records</Heading>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Source VPS" nativeLabel={false} className="min-w-0" disabled={busy || !sourceOptions.length}>
               <Select placeholder="Choose source…" value={source || null} onValueChange={value => {

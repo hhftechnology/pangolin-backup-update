@@ -57,7 +57,7 @@ func (c moveDNS) call(ctx context.Context, d state.Domain, id, target string, re
 	if err != nil {
 		return false
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 131073))
 	return err == nil && resp.StatusCode == 200 && len(b) <= 131072 && json.Unmarshal(b, result) == nil
 }

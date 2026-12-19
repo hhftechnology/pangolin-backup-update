@@ -261,7 +261,7 @@ function App() {
   useEffect(() => subscribeUnauthorized(() => setSessionExpired(true)), [])
 
   const panel = hash === '#settings/backups' ? <BackupSetup readOnly={controller.snapshot?.readOnly} />
-    : hash === '#settings/updates' ? <UpdateSetup />
+    : hash === '#settings/updates' ? <UpdateSetup readOnly={controller.snapshot?.readOnly} />
     : hash === '#settings/notifications' ? <NotificationSettings /> : null
   const themeLabel = theme === 'dark' ? 'Light mode' : 'Dark mode'
   const themeIcon = theme === 'dark' ? Sun : Moon

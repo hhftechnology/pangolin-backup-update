@@ -12,7 +12,7 @@ import { Heading, Text } from './yads/components/Text'
 
 const endpoint = '/api/v1/updates/apply'
 const messages = {
-  idle: 'No updates recorded since the controller started.',
+  idle: 'No saved update result.',
   running: 'Updating Pangolin. Allow up to 15 minutes. Leaving this page does not cancel the update.',
   release_rejected: 'Could not verify the latest same-major upgrade. Check both versions and try again.',
   connection_failed: 'SSH failed. Check the host key, SSH user and selected private key.',
@@ -99,7 +99,7 @@ export function ManagedUpgrade() {
     } finally { setSending(false) }
   }
 
-  return <Card padding={4} className="gap-4 sm:p-6">
+  return <Card padding={4} className="min-w-0 gap-4 wrap-anywhere sm:p-6">
     <Heading level={2} size="lg" id="managed-upgrade" tabIndex={-1}>Update Pangolin on a VPS</Heading>
     <Text>Use a private controller connection and a saved source VPS with Python 3.11+, Docker Compose v2 and a healthy SQLite deployment in /opt/pangolin/docker-compose.yml. Confirm the release notes and schedule downtime.</Text>
     <Text color="subtle">The controller pulls the latest same-major image, stops Pangolin, verifies a private local copy of config and Compose files, then writes docker-compose.override.yml. Failed health checks trigger image rollback. Database changes may require manual recovery. Keep an off-host backup.</Text>
@@ -112,8 +112,8 @@ export function ManagedUpgrade() {
     <div><Button appearance="secondary" disabled={sending} onClick={() => {
       setError(''); setRefresh(v => v + 1); setConfirmation(''); setFile(undefined)
     }}>Refresh hosts and status</Button></div>
-    {hosts.length === 0 ? <Text>Save a source VPS with a verified SSH host fingerprint to enable updates.</Text> :
-      <form onSubmit={submit} className="flex flex-col gap-4">
+    {hosts.length === 0 ? <Text>Save a source VPS with a verified SSH host fingerprint to enable updates. <Link href="#hosts/vps">Set up a host</Link></Text> :
+      <form data-upgrade="" onSubmit={submit} className="flex flex-col gap-4">
         <Field label="VPS to update" nativeLabel={false} disabled={busy}>
           <Select placeholder="Choose a source VPS" value={selected || null} onValueChange={value => {
             setSelected(Number(value)); setFile(undefined); setConfirmation('')
@@ -124,18 +124,18 @@ export function ManagedUpgrade() {
         {host && <>
           <Text className="wrap-anywhere">Verify {host.sshUser}@{host.ip} on port {host.sshPort} with fingerprint {host.hostKeyFingerprint}</Text>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Current Pangolin version"><Input required disabled={busy} value={installed} maxLength={63}
+            <Field label="Current Pangolin version"><Input required disabled={busy} name="currentVersion" value={installed} maxLength={63}
               onChange={e => { setInstalled(e.target.value); setConfirmation('') }} /></Field>
-            <Field label="Latest stable target version"><Input required disabled={busy} value={target} maxLength={63}
+            <Field label="Latest stable target version"><Input required disabled={busy} name="targetVersion" value={target} maxLength={63}
               onChange={e => { setTarget(e.target.value); setConfirmation('') }} /></Field>
           </div>
           <Field label="One-time SSH private key" description="Choose an unencrypted key with Docker and stack directory access. The controller uses it in memory for this operation only.">
             <FileInput id="upgrade-key" disabled={busy} value={file ? [file] : []} onValueChange={files => setFile(files[0])} />
           </Field>
           {phrase && <Field label={'To confirm downtime and the update, type ' + phrase}>
-            <Input disabled={busy} autoComplete="off" value={confirmation} onChange={e => setConfirmation(e.target.value)} />
+            <Input disabled={busy} autoComplete="off" name="updateConfirmation" value={confirmation} onChange={e => setConfirmation(e.target.value)} />
           </Field>}
-          <div><Button type="submit" disabled={busy || !status || !file || !installed || !phrase || phrase !== confirmation}>Back up and update Pangolin</Button></div>
+          <div><Button type="submit" className="h-auto min-h-8 whitespace-normal" disabled={busy || !status || !file || !installed || !phrase || phrase !== confirmation}>Back up and update Pangolin</Button></div>
         </>}
       </form>}
   </Card>

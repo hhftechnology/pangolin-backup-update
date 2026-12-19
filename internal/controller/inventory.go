@@ -72,6 +72,7 @@ type inventoryExtendedStore interface {
 }
 
 type inventoryEndpoints struct {
+	jobs            *operationHistory
 	provider        providerRead
 	settings        *settingsEndpoints
 	db              inventoryStore
@@ -117,6 +118,10 @@ func makeInventory(settings *settingsEndpoints, db inventoryStore, opts Inventor
 		observe: func(ctx context.Context, name string, ip netip.Addr) (dnsobserve.Observation, error) {
 			return dnsobserve.Check(ctx, nil, name, ip)
 		},
+	}
+	e.jobs = &operationHistory{Upgrade: upgradeStatus{State: "idle"}}
+	if opts.managed != nil {
+		e.jobs = opts.managed.jobs
 	}
 	providerDir := opts.DNSSecretDirectory
 	if providerDir == "" {

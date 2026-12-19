@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
@@ -26,27 +25,19 @@ type moveStatus struct {
 	Changed  int    `json:"changed"`
 }
 
-// One controller per process. Keep the latest non-secret result available
-// across HTTP handler reloads. Credentials live only in the worker.
-var managedMove struct {
-	sync.Mutex
-	review moveReview
-	status moveStatus
-}
-
-func rememberMoveReview(d *state.RehearsalDraft, digest, project string) {
-	managedMove.Lock()
-	defer managedMove.Unlock()
-	managedMove.review = moveReview{d.Revision, digest, d.InventoryIdentitySHA256, project, time.Now().Add(10 * time.Minute)}
+func (e *inventoryEndpoints) rememberMoveReview(d *state.RehearsalDraft, digest, project string) {
+	e.jobs.Lock()
+	defer e.jobs.Unlock()
+	e.jobs.review = moveReview{d.Revision, digest, d.InventoryIdentitySHA256, project, time.Now().Add(10 * time.Minute)}
 }
 func (e *inventoryEndpoints) managedMigrationStatus(w http.ResponseWriter, r *http.Request) {
 	id, ok := requestID(w, r)
 	if !ok {
 		return
 	}
-	managedMove.Lock()
-	status := managedMove.status
-	managedMove.Unlock()
+	e.jobs.Lock()
+	status := e.jobs.Move
+	e.jobs.Unlock()
 	if status.Revision != id {
 		status = moveStatus{Revision: id, Stage: "idle"}
 	}
@@ -126,7 +117,8 @@ func (e *inventoryEndpoints) movePlan(ctx context.Context, d *state.RehearsalDra
 }
 
 func (e *inventoryEndpoints) startManagedMigration(w http.ResponseWriter, r *http.Request) {
-	if !e.requireOrigin(w, r) {
+	if e.settings.readOnly || !e.settings.acceptsPrivateNotificationSetup(r) {
+		problem(w, 403, "Use a private controller origin with write access.")
 		return
 	}
 	id, ok := requestID(w, r)
@@ -148,9 +140,9 @@ func (e *inventoryEndpoints) startManagedMigration(w http.ResponseWriter, r *htt
 	if d == nil {
 		return
 	}
-	managedMove.Lock()
-	review := managedMove.review
-	managedMove.Unlock()
+	e.jobs.Lock()
+	review := e.jobs.review
+	e.jobs.Unlock()
 	if body.Digest == "" || body.Digest != review.digest || body.Confirmation != "MOVE "+d.Selection.DestinationIPv4 {
 		problem(w, 409, "Review the saved move and confirm the exact destination")
 		return
@@ -172,25 +164,31 @@ func (e *inventoryEndpoints) startManagedMigration(w http.ResponseWriter, r *htt
 		return
 	}
 	status := moveStatus{Revision: id, Running: true, Stage: "Preflight"}
-	managedMove.Lock()
-	if managedMove.review != review {
-		managedMove.Unlock()
+	e.jobs.Lock()
+	if e.jobs.review != review || (e.jobs.Move.Revision == id && e.jobs.Move.Outcome != "" && e.jobs.Move.Outcome != "unchanged" && e.jobs.Move.Outcome != "restored") {
+		e.jobs.Unlock()
 		release()
 		problem(w, 409, "Review the saved move again")
 		return
 	}
-	managedMove.review = moveReview{}
-	managedMove.status = status
-	managedMove.Unlock()
+	e.jobs.review = moveReview{}
+	previous := e.jobs.Move
+	e.jobs.Move = status
+	if e.jobs.persist() != nil {
+		e.jobs.Move = previous
+		e.jobs.Unlock()
+		release()
+		problem(w, 503, "Could not record the operation before starting.")
+		return
+	}
+	e.jobs.Unlock()
 	go func(token string) {
 		defer release()
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Minute)
 		defer cancel()
 		runManagedMove(ctx, plan, source, dest, token, func(s moveStatus) {
 			s.Revision = id
-			managedMove.Lock()
-			managedMove.status = s
-			managedMove.Unlock()
+			e.jobs.reportMove(s)
 		})
 	}(body.Token)
 	respondJSON(w, 202, status)

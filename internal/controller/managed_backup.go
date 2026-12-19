@@ -21,7 +21,10 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+type backupTransport func(context.Context, *remoteSource, string, io.Writer) error
+
 type remoteSource struct {
+	transport                       backupTransport
 	Host                            state.Host
 	ID, Recipient, PrivateKey, Time string
 }
@@ -34,30 +37,30 @@ func (m *Managed) checkSource(parent context.Context, in workerChange) (*remoteS
 	h, err := m.db.Host(parent, in.HostID)
 	addr, ipErr := netip.ParseAddr(h.IP)
 	if err != nil || ipErr != nil || !publicAddress(addr) || h.Revision != in.HostRevision || h.Role == "destination" {
-		return nil, errors.New("Select a current public source VPS profile with a verified host fingerprint.")
+		return nil, errors.New("select a current public source VPS profile with a verified host fingerprint")
 	}
 	if backup.ValidateRecipient(in.Recipient) != nil {
-		return nil, errors.New("Provide a public hybrid age recipient.")
+		return nil, errors.New("provide a public hybrid age recipient")
 	}
 	if in.Time != "" {
 		if _, err := NewBackupSchedule(BackupScheduleOptions{Time: in.Time, Timezone: "UTC"}); err != nil {
-			return nil, errors.New("Select a valid daily time in UTC.")
+			return nil, errors.New("select a valid daily time in UTC")
 		}
 	}
 	if in.PrivateKey == "" && m.config.Backup != nil && m.config.Backup.Host == h {
 		in.PrivateKey = m.config.Backup.PrivateKey
 	}
 	if _, err := ssh.ParsePrivateKey([]byte(in.PrivateKey)); err != nil {
-		return nil, errors.New("Choose a valid, unencrypted SSH private key for this VPS.")
+		return nil, errors.New("choose a valid, unencrypted SSH private key for this VPS")
 	}
 	var nonce [10]byte
 	rand.Read(nonce[:])
-	b := &remoteSource{Host: h, ID: "vps-" + hex.EncodeToString(nonce[:]), Recipient: in.Recipient, PrivateKey: in.PrivateKey, Time: in.Time}
+	b := &remoteSource{transport: m.opts.backupTransport, Host: h, ID: "vps-" + hex.EncodeToString(nonce[:]), Recipient: in.Recipient, PrivateKey: in.PrivateKey, Time: in.Time}
 	ctx, cancel := context.WithTimeout(parent, 7*time.Second)
 	defer cancel()
 	var result strings.Builder
 	if err := b.run(ctx, probeSQLite, &boundedSnapshot{dst: &result, left: 16}); err != nil || result.String() != "ready\n" {
-		return nil, errors.New("Could not verify the host, SSH login or readable Pangolin SQLite database. Check the SSH fingerprint, permissions and Python 3.")
+		return nil, errors.New("could not verify the host, SSH login or readable Pangolin SQLite database. Check the SSH fingerprint, permissions and Python 3")
 	}
 	return b, nil
 }
@@ -103,6 +106,9 @@ func (b *boundedSnapshot) Write(p []byte) (int, error) {
 	return n, err
 }
 func (b *remoteSource) run(ctx context.Context, command string, out io.Writer) error {
+	if b.transport != nil {
+		return b.transport(ctx, b, command, out)
+	}
 	signer, err := ssh.ParsePrivateKey([]byte(b.PrivateKey))
 	if err != nil {
 		return err
@@ -112,7 +118,7 @@ func (b *remoteSource) run(ctx context.Context, command string, out io.Writer) e
 	if err != nil {
 		return err
 	}
-	defer raw.Close()
+	defer func() { _ = raw.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
 	defer stop()
 	alg := ssh.SupportedAlgorithms()
@@ -129,7 +135,7 @@ func (b *remoteSource) run(ctx context.Context, command string, out io.Writer) e
 		return err
 	}
 	c := ssh.NewClient(conn, ch, req)
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	s, err := c.NewSession()
 	if err != nil {
 		return err

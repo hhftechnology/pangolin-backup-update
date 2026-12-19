@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
@@ -39,21 +38,10 @@ type upgradeStatus struct {
 	At        time.Time `json:"at"`
 }
 
-var lastUpgrade = struct {
-	sync.Mutex
-	status upgradeStatus
-}{status: upgradeStatus{State: "idle"}}
-
-func publishUpgrade(s upgradeStatus) {
-	lastUpgrade.Lock()
-	defer lastUpgrade.Unlock()
-	lastUpgrade.status = s
-}
-
 func (e *inventoryEndpoints) managedUpgradeStatus(w http.ResponseWriter, r *http.Request) {
-	lastUpgrade.Lock()
-	result := lastUpgrade.status
-	lastUpgrade.Unlock()
+	e.jobs.Lock()
+	result := e.jobs.Upgrade
+	e.jobs.Unlock()
 	respondJSON(w, http.StatusOK, result)
 }
 
@@ -101,7 +89,10 @@ func (e *inventoryEndpoints) applyManagedUpgrade(w http.ResponseWriter, r *http.
 	s := upgradeStatus{State: "running", HostID: host.ID, Host: host.IP, Target: strings.TrimPrefix(in.Target, "v"), At: time.Now().UTC()}
 	installed := strings.TrimPrefix(in.Installed, "v")
 	peer := enrollment{Address: netip.AddrPortFrom(ip, host.SSHPort).String(), SSHUser: host.SSHUser, HostKeyFingerprint: host.HostKeyFingerprint}
-	publishUpgrade(s)
+	if e.jobs.reportUpgrade(s) != nil {
+		problem(w, 503, "Could not record the operation before starting.")
+		return
+	}
 	started = true
 	go func(s upgradeStatus) {
 		defer release()
@@ -118,7 +109,7 @@ func (e *inventoryEndpoints) applyManagedUpgrade(w http.ResponseWriter, r *http.
 			}
 		}
 		s.At = time.Now().UTC()
-		publishUpgrade(s)
+		_ = e.jobs.reportUpgrade(s)
 	}(s)
 	respondJSON(w, http.StatusAccepted, s)
 }

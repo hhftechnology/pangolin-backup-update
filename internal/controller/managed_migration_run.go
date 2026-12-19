@@ -22,13 +22,13 @@ func runManagedMove(ctx context.Context, p movePlan, source, dest ssh.Signer, to
 		report(moveStatus{Stage: "Source SSH identity or authentication", Outcome: "unchanged"})
 		return
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 	dst, err := connectMove(ctx, p.dst, dest)
 	if err != nil {
 		report(moveStatus{Stage: "Destination SSH identity or authentication", Outcome: "unchanged"})
 		return
 	}
-	defer dst.Close()
+	defer func() { _ = dst.Close() }()
 	probe := func(ip string) bool {
 		return migration.ProbeStagedPangolin(ctx, p.dashboard, netip.AddrPortFrom(netip.MustParseAddr(ip), 443), nil) == nil
 	}

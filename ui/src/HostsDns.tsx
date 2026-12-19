@@ -177,7 +177,7 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
           {refs.map(ref => <Select.Item className="wrap-anywhere" key={ref} value={ref}>{ref}</Select.Item>)}
         </Select>
       </Field>
-      {!refs.length && <Banner type="warning" title="No mounted SSH credentials configured">You can save this profile as not enrolled. Configure a mounted credential before running preflight.</Banner>}
+      {!refs.length && <Banner type="warning" title="Use a key during setup">Save as not enrolled. Supply your key when configuring backups, updating a VPS or starting a move.</Banner>}
     </>}
   </Wizard>
 }
@@ -440,7 +440,7 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
     </div>
     <details>
       <summary className="cursor-pointer font-semibold">Connect credentials and run checks</summary>
-      <Text color="subtle">An administrator mounts private credentials on the controller and configures PABU_SSH_ENROLLMENTS for the exact address, SSH user and verified fingerprint. Edit the host, select the mounted credential and save. Run SSH preflight separately.</Text>
+      <Text color="subtle">Save a public VPS with its verified fingerprint. You can supply the key in Backups, Updates or VPS migration. The optional read-only SSH preflight uses a separately mounted credential.</Text>
       <Text color="subtle">For provider checks, configure a read-only reference in PABU_DNS_READ_ENROLLMENTS. Save the mapped record, then check public DNS and the provider separately. Never paste API keys here.</Text>
     </details>
     <span className="sr-only" role="status">{loading ? 'Loading host and DNS profiles' : ''}</span>

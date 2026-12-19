@@ -52,7 +52,7 @@ func (h moveSSH) run(script string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 	s.Stdin = in
 	s.Stdout = out
 	// Scripts are fixed constants. No inventory or request data is interpolated.

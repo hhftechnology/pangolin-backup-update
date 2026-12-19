@@ -1,169 +1,185 @@
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
+import { isRecord, requestJson } from './api'
 import { AutomaticReleaseStatus } from './AutomaticReleaseStatus'
 import { BackupSchedule } from './BackupSchedule'
-import { CopyButton } from './CopyButton'
-import { fetchStageArchive } from './stage-archive-api'
+import { ConfirmDialog } from './ConfirmDialog'
+import { readInventory } from './hosts-dns-api'
+import { useManaged, saveManaged, type Managed } from './managed'
 import { useResource } from './useResource'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
 import { Checkbox } from './yads/components/Checkbox'
 import { Field } from './yads/components/Field'
+import { FileInput } from './yads/components/FileInput'
 import { Input } from './yads/components/Input'
 import { Link } from './yads/components/Link'
 import { Select } from './yads/components/Select'
 import { Heading, Text } from './yads/components/Text'
 
-function DeploymentReview({ settings, clear, children }: {
-  settings: string; clear: () => void; children: React.ReactNode
-}) {
-  return <Card padding={4} className="gap-3 sm:p-6">
-    <Heading level={3} size="lg">2. Review deployment changes</Heading>
-    <Text>These values are a local draft. A controller administrator must update the deployment environment, check the mounted paths and restart the controller.</Text>
-    <pre className="whitespace-pre-wrap wrap-anywhere rounded-input bg-surface-background-subtle p-3">{settings}</pre>
-    <div className="flex flex-wrap items-center gap-3">
-      <CopyButton label="Copy settings" value={settings} />
-      <Button appearance="secondary" onClick={clear}>Edit draft</Button>
-    </div>
-    {children}
-  </Card>
+function useChange(module: 'backups' | 'updates') {
+  const resource = useManaged()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
+  const [action, setAction] = useState<'activate' | 'disable'>()
+  async function submit(input: () => Promise<object>, message: string) {
+    if (!resource.data || busy || !action) return false
+    setBusy(true)
+    setSuccess('')
+    setError('')
+    try {
+      const result = await saveManaged(module, { revision: resource.data.revision, action,
+        ...(action === 'activate' ? await input() : {}) })
+      if (result[module].enabled !== (action === 'activate')) throw new Error('Could not verify the change.')
+      resource.setData(result)
+      setSuccess(action === 'activate' ? message : 'Disabled. Existing records are preserved.')
+      return true
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to verify this change.')
+      return false
+    } finally {
+      setBusy(false)
+      setAction(undefined)
+    }
+  }
+  const feedback = <>
+    {resource.loading && <Text role="status">Checking settings…</Text>}
+    {(resource.error || error) && <Banner type="danger" title={error || 'Settings unavailable'}>
+      <Button appearance="secondary" onClick={() => { setError(''); setSuccess(''); resource.refresh() }}>Refresh settings</Button>
+    </Banner>}
+    {success && <Banner type="success" title={success} />}
+  </>
+  return { data: resource.data, busy, action, setAction, submit, feedback, setError }
+}
+
+async function generateKey(revision: number) {
+  const value = await requestJson('/api/v1/managed/recovery-key', { method: 'POST', body: { action: 'generate', revision } })
+  if (!isRecord(value) || typeof value.recipient !== 'string' || typeof value.identity !== 'string') throw new Error('Invalid key response.')
+  const file = new Blob([value.identity + '\n'], { type: 'application/octet-stream' })
+  const url = URL.createObjectURL(file)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = 'pangolin-recovery-' + Date.now() + '.txt'
+  anchor.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000)
+  return value.recipient
 }
 
 export function BackupSetup({ readOnly }: { readOnly?: boolean }) {
-  const archive = useResource(signal => fetchStageArchive('GET', signal))
-  const [mode, setMode] = useState('staged')
-  const [daily, setDaily] = useState(false)
-  const [plannedId, setPlannedId] = useState('')
-  const [draft, setDraft] = useState('')
-  const [error, setError] = useState('')
-  const [editing, setEditing] = useState(false)
-  const active = archive.data?.enabled
-  const sqlite = mode !== 'staged'
-
-  function prepare(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    const get = (name: string) => String(form.get(name) ?? '').trim()
-    const paths = ['stage', 'vault', ...(sqlite ? ['source'] : []), ...(mode === 'bundle' ? ['stack'] : [])]
-    const values = paths.map(get)
-    if (values.some(path => !/^\/(?:[\w.-]+\/)*[\w.-]+$/.test(path) || path.split('/').some(part => part === '.' || part === '..'))) {
-      setError('Use absolute Linux directories without spaces, dot segments or trailing slashes.')
-      return
-    }
-    if (values.some((a, i) => values.some((b, j) => i !== j && (a === b || a.startsWith(b + '/'))))) {
-      setError('Use separate directories. None may contain another.')
-      return
-    }
-    if (archive.data?.enabled && get('id') === archive.data.stageId) {
-      setError('Choose a fresh stage ID for this configuration.')
-      return
-    }
-    const lines = [
-      'PABU_ARCHIVE_STAGE_ID=' + get('id'),
-      'PABU_ARCHIVE_STAGE_DIRECTORY=' + get('stage'),
-      'PABU_ARCHIVE_VAULT_DIRECTORY=' + get('vault'),
-      ...(sqlite ? ['PABU_ARCHIVE_SQLITE_SOURCE_DIRECTORY=' + get('source')] : []),
-      ...(mode === 'bundle' ? ['PABU_ARCHIVE_STACK_STAGE_DIRECTORY=' + get('stack')] : []),
-      ...(daily && sqlite ? ['PABU_BACKUP_TIME=' + get('time'), 'PABU_BACKUP_TIMEZONE=UTC',
-        'PABU_BACKUP_ALLOW_OPERATOR_PAUSE=1', 'PABU_BACKUP_ALLOW_OPERATOR_SCHEDULE=1'] : []),
-    ]
-    setPlannedId(get('id'))
-    setDraft(lines.join('\n'))
-    setError('')
+  const control = useChange('backups')
+  const inventory = useResource(readInventory)
+  const [selected, select] = useState<number>()
+  const [key, setKey] = useState<File>()
+  const [recipient, setRecipient] = useState<string>()
+  const [generating, setGenerating] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [time, setTime] = useState<string>()
+  const settings = control.data?.backups
+  const hosts = inventory.data?.hosts.filter(h => h.role !== 'destination') ?? []
+  const host = hosts.find(h => h.id === (selected ?? settings?.hostId))
+  const same = settings?.enabled && host && settings.hostId === host.id
+  const at = time ?? settings?.time ?? ''
+  const publicKey = recipient ?? settings?.recipient ?? ''
+  const locked = readOnly || control.busy || !control.data || generating
+  async function apply() {
+    const ok = await control.submit(async () => ({
+      hostId: host?.id, hostRevision: host?.revision, privateKey: key ? await key.text() : '',
+      time: at, recipient: publicKey.trim(),
+    }), 'VPS verified and capture enabled. Open Backups to confirm your first archive.')
+    if (ok) { setKey(undefined); setSaved(false); setRecipient(undefined); setTime(undefined); select(undefined) }
   }
-
   return <>
     <Heading level={2} size="xl">Backups &amp; schedule</Heading>
-    <Card padding={4} className="gap-3 sm:p-6">
-      <Heading level={3} size="lg">1. Configure capture</Heading>
-      <Text role="status">{archive.loading ? 'Checking capture…' : archive.error ? 'Capture status unavailable.' :
-        archive.data?.enabled ? 'Configured source: ' + archive.data.source + ' · Stage ' + archive.data.stageId : 'No capture source configured.'}</Text>
-      {active && !editing && <div className="flex flex-wrap items-center gap-3">
-        <Link href="#backups">Manage archives</Link>
-        <Button appearance="secondary" onClick={() => setEditing(true)}>Plan a configuration change</Button>
-      </div>}
-      {(!active || editing || draft) && archive.data && <form hidden={!!draft} onSubmit={prepare}>
-        <div className="flex flex-col gap-3">
-          <Field label="Backup source" nativeLabel={false}>
-            <Select value={mode} onValueChange={value => { if (typeof value === 'string') setMode(value) }}>
-              <Select.Item value="staged">Prepared files</Select.Item>
-              <Select.Item value="sqlite">Pangolin SQLite</Select.Item>
-              <Select.Item value="bundle">SQLite and prepared stack</Select.Item>
-            </Select>
-          </Field>
-          <div className="grid gap-3 md:grid-cols-2">
-            <Field label="New stage ID" description="Lowercase letters, digits, hyphens and underscores.">
-              <Input required name="id" pattern="[a-z0-9][a-z0-9_\-]{0,62}" maxLength={63} placeholder="primary-01" />
-            </Field>
-            <Field label="Encrypted vault" description="Private, writable and persistent.">
-              <Input required name="vault" placeholder="/data/vault" />
-            </Field>
-            <Field label={sqlite ? 'Private scratch directory' : 'Prepared files directory'}
-              description={sqlite ? 'Use a writable directory outside the source.' : 'Mount a consistent copy read-only. Never use live data.'}>
-              <Input required name="stage" placeholder="/data/stage" />
-            </Field>
-            {sqlite && <Field label="SQLite source" description="Read-only Pangolin Compose root on Linux.">
-              <Input required name="source" placeholder="/source/pangolin" />
-            </Field>}
-            {mode === 'bundle' && <Field label="Prepared stack directory" description="Use a separate, up-to-date copy of the stack configuration.">
-              <Input required name="stack" placeholder="/data/stack" />
-            </Field>}
-          </div>
-          {sqlite && <Checkbox checked={daily} onCheckedChange={checked => setDaily(checked === true)} label="Enable daily backups and operator schedule controls" />}
-          {sqlite && daily && <Field label="Daily backup time (UTC)"><Input name="time" type="time" required defaultValue="02:15" /></Field>}
-          {error && <Banner type="danger" title={error} />}
-          <div><Button type="submit" disabled={archive.loading || !!archive.error}>Review backup settings</Button></div>
-        </div>
-      </form>}
-    </Card>
-    {draft && <DeploymentReview settings={draft} clear={() => setDraft('')}>
-      <Text>Before restarting, configure the exact trusted PABU_PUBLIC_ORIGIN and PABU_ARCHIVE_PUBLIC_RECIPIENT with a public hybrid age recipient. Keep the private recovery key off the controller. Remove obsolete source and schedule variables, including legacy daily UTC settings.</Text>
-      <Text>Use one controller per vault. Check private directory permissions and mounts. The controller validates paths and recipients at startup.</Text>
-    </DeploymentReview>}
-    <Card padding={4} className="gap-3 sm:p-6">
-      <Heading level={3} size="lg">{draft ? '3. ' : ''}Verify capture and review the first run</Heading>
-      {draft && <Text role="status">{archive.loading ? 'Checking deployment…' : archive.error ? 'Could not verify the current configuration.'
-        : archive.data?.enabled && archive.data.stageId === plannedId &&
-          archive.data.source === (mode === 'staged' ? 'staged' : mode === 'sqlite' ? 'pangolin-sqlite' : 'pangolin-bundle')
-          ? 'The controller reports the planned stage ID and source type. Verify storage and schedule separately.'
-          : 'The controller has not reported this stage ID and source type yet.'}</Text>}
-      <Text>After restarting, recheck the source and stage ID above. Open Backups, review the proposed archive and confirm creation. Check its history before retrying an uncertain result. Test recovery separately.</Text>
+    {control.feedback}
+    <Card padding={4} className="min-w-0 gap-3 wrap-anywhere sm:p-6">
+      <Heading level={3} size="lg">1. Choose the source VPS</Heading>
+      <Text>Capture a consistent SQLite snapshot from /opt/pangolin/config/db/db.sqlite over SSH. The controller encrypts it in its persistent vault. The 64 MiB limit applies to the database. This backup excludes stack configuration and other files.</Text>
+      {settings?.enabled && <Text weight="semibold">{settings.managed ? 'Active stage ' + settings.stageId : 'Using the deployment source'}</Text>}
       <div className="flex flex-wrap items-center gap-3">
-        <Button appearance="secondary" disabled={archive.loading} onClick={archive.refresh}>Recheck capture</Button>
+        <Link href="#hosts/vps">Add or edit a VPS</Link>
         <Link href="#backups">Open Backups</Link>
-        <Link href="#incident">Review recovery evidence</Link>
+        {settings?.enabled && <Button appearance="secondary" disabled={locked} onClick={() => control.setAction('disable')}>Disable capture</Button>}
       </div>
+      {inventory.error && <Button appearance="secondary" onClick={inventory.refresh}>Retry loading hosts</Button>}
+      {!hosts.length && !inventory.loading && <Text>Save a public source VPS with a verified SSH fingerprint first. Leave the mounted key reference empty.</Text>}
+      {hosts.length > 0 && <Field label="Backup source" nativeLabel={false}>
+        <Select disabled={locked} placeholder="Select a VPS" value={host?.id ?? null}
+          onValueChange={v => { select(Number(v)); setKey(undefined); setSaved(false) }}>
+          {hosts.map(h => <Select.Item key={h.id} value={h.id}>{h.name} · {h.ip}</Select.Item>)}
+        </Select>
+      </Field>}
+      {host && <>
+        <Text className="wrap-anywhere">{host.sshUser}@{host.ip} · {host.hostKeyFingerprint}</Text>
+        <Field label="SSH private key" description={'Use a dedicated account with Python 3 and database read access. The controller stores this key encrypted for scheduled runs.' + (same ? ' Leave blank to reuse the saved key for this unchanged host.' : '')}>
+          <FileInput disabled={locked} value={key ? [key] : []} maxSize={12000} onValueChange={files => setKey(files[0])}
+            onFileReject={() => control.setError('Choose a private key under 12 KB.')} />
+        </Field>
+      </>}
     </Card>
-    <BackupSchedule readOnly={readOnly} />
+    <Card padding={4} className="min-w-0 gap-3 wrap-anywhere sm:p-6">
+      <Heading level={3} size="lg">2. Secure recovery and choose a schedule</Heading>
+      <Text>Enter your public hybrid age recipient or download a new private recovery key. The controller generates the key once and retains only the public recipient. Store the file offline.</Text>
+      <Field label="Public age recipient">
+        <Input autoComplete="off" disabled={locked} value={publicKey} onChange={event => { setRecipient(event.target.value); setSaved(false) }} />
+      </Field>
+      <div><Button appearance="secondary" disabled={locked} onClick={async () => {
+        if (!control.data) return
+        setGenerating(true)
+        setSaved(false)
+        try { setRecipient(await generateKey(control.data.revision)) }
+        catch { control.setError('Key generation failed. Check the private controller connection and retry.') }
+        finally { setGenerating(false) }
+      }} className="h-auto min-h-8 whitespace-normal">Download new recovery key</Button></div>
+      <Checkbox disabled={locked} checked={saved} onCheckedChange={v => setSaved(v === true)} label="I have the matching private recovery key stored safely" />
+      <Checkbox disabled={locked} checked={!!at} onCheckedChange={v => setTime(v ? '02:15' : '')} label="Schedule daily backups" />
+      {at && <Field label="Daily backup time (UTC)"><Input type="time" disabled={locked} value={at} onChange={e => setTime(e.target.value)} /></Field>}
+      <div><Button disabled={locked || !host?.revision || (!key && !same) || !publicKey.trim() || !saved}
+        onClick={() => control.setAction('activate')}>Review backup settings</Button></div>
+    </Card>
+    <ConfirmDialog open={!!control.action} busy={control.busy} destructive={control.action === 'disable'}
+      onOpenChange={open => { if (!open) control.setAction(undefined) }} onConfirm={() => { void apply() }}
+      title={control.action === 'disable' ? 'Disable backup capture?' : 'Verify the VPS and enable capture?'}
+      description={control.action === 'disable' ? 'Manual and scheduled capture stop. Archived files stay in the vault. Keep the recovery keys.' :
+        'Replace the current capture configuration with ' + host?.name + (at ? ' at ' + at + ' UTC daily.' : ' for manual capture.') + ' Existing pause and cadence overrides may apply. Check the effective schedule below.'}
+      confirmLabel={control.action === 'disable' ? 'Disable' : 'Verify and activate'} />
+    <BackupSchedule key={control.data?.revision} readOnly={readOnly} />
+    <div className="flex flex-wrap gap-4"><Link href="#backups">Manage archives and history</Link><Link href="#incident">Review recovery evidence</Link></div>
   </>
 }
 
-export function UpdateSetup() {
-  const [version, setVersion] = useState('')
-  const [review, setReview] = useState(false)
+export function UpdateSetup({ readOnly }: { readOnly?: boolean }) {
+  const control = useChange('updates')
+  const [version, setVersion] = useState<string>()
+  const last = useResource(async signal => {
+    const status = await requestJson('/api/v1/updates/apply', { signal })
+    return isRecord(status) && status.state === 'updated' && typeof status.installed === 'string' ? status.installed : ''
+  })
+  const active: Managed['updates'] | undefined = control.data?.updates
+  const installed = version ?? (last.data || active?.installed || '')
+  const locked = control.busy || readOnly || !control.data
   return <>
     <Heading level={2} size="xl">Update settings</Heading>
-    <Card padding={4} className="gap-3 sm:p-6">
-      <Heading level={3} size="lg">1. Track a Pangolin release</Heading>
-      <Text>Use the exact version installed on your host. The controller checks daily and never installs a release. Change the enrolled version after an upgrade.</Text>
-      <form hidden={review} onSubmit={event => { event.preventDefault(); setReview(true) }}>
-        <div className="flex flex-wrap items-end gap-3">
-          <Field label="Version to track" className="max-w-80">
-            <Input value={version} onChange={event => setVersion(event.target.value)} placeholder="1.28.3" maxLength={62}
-              pattern="v?(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)" required />
-          </Field>
-          <Button type="submit">Review update settings</Button>
-        </div>
+    {control.feedback}
+    <Card padding={4} className="min-w-0 gap-3 wrap-anywhere sm:p-6">
+      <Heading level={3} size="lg">Automatic release checks</Heading>
+      <Text>{active?.enabled ? 'Tracking Pangolin ' + active.installed + '.' : 'Automatic checks are off.'} Daily checks compare your installed version with upstream releases. Installation requires separate approval on Updates.</Text>
+      {last.data && <Text>Last successful VPS upgrade installed {last.data}. Confirm this matches your deployment.</Text>}
+      <form className="flex flex-wrap items-end gap-3" onSubmit={e => { e.preventDefault(); control.setAction('activate') }}>
+        <Field label="Version to track" className="max-w-80">
+          <Input disabled={locked} value={installed} onChange={e => setVersion(e.target.value)} placeholder="1.28.3" maxLength={62}
+            pattern="v?(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)" required />
+        </Field>
+        <Button disabled={locked} type="submit">Review update settings</Button>
+        {active?.enabled && <Button type="button" disabled={locked} appearance="secondary" onClick={() => control.setAction('disable')}>Disable automatic checks</Button>}
       </form>
     </Card>
-    {review && <DeploymentReview settings={'PABU_AUTO_UPDATE_INSTALLED_VERSION=' + version} clear={() => setReview(false)}>
-      <Text>To stop automatic checks, remove this variable and restart. Existing comparison results may be stale.</Text>
-    </DeploymentReview>}
-    <Card padding={4} className="gap-3 sm:p-6">
-      <Heading level={3} size="lg">{review ? '3. ' : ''}Verify enrollment and review changes</Heading>
-      <AutomaticReleaseStatus planned={review ? version : undefined} />
-      <Text>For per-service observations, mount the inventory snapshot read-only and set PABU_UPDATE_SNAPSHOT to its absolute path. Refresh the snapshot after changes.</Text>
-      <div className="flex flex-wrap gap-4"><Link href="#updates">Compare versions and preview changes</Link><Link href="#backups">Check the recovery point</Link></div>
-    </Card>
+    <ConfirmDialog open={!!control.action} busy={control.busy} onOpenChange={open => { if (!open) control.setAction(undefined) }}
+      title={control.action === 'disable' ? 'Disable daily checks?' : 'Track Pangolin ' + installed + '?'}
+      description="This changes release monitoring immediately. Your VPS stays on its current version."
+      confirmLabel={control.action === 'disable' ? 'Disable' : 'Activate checks'}
+      onConfirm={() => { void control.submit(async () => ({ version: installed }), 'Daily release checks enabled.') }} />
+    <AutomaticReleaseStatus key={control.data?.revision} />
+    <div className="flex flex-wrap gap-4"><Link href="#updates">Compare versions and update a VPS</Link><Link href="#backups">Check the recovery point</Link></div>
   </>
 }

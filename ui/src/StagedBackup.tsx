@@ -6,6 +6,7 @@ import { RescueStage } from './RescueStage'
 import { RecoveryEvidence, recoveryProfileLabel } from './RecoveryEvidence'
 import { CopyButton } from './CopyButton'
 import { formatBytes, formatDateTime, formatElapsedSince } from './format'
+import { Link } from './yads/components/Link'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
 import { Button } from './yads/components/Button'
@@ -315,7 +316,7 @@ export function StagedBackup({ readOnly = false }: { readOnly?: boolean }) {
         <Skeleton className="h-10 w-full" />
       </div> : !value.enabled ? <>
         <Heading level={3} size="lg">No stage configured</Heading>
-        <Text color="subtle">An administrator must configure a private stage, vault, and public age recipient on this controller.</Text>
+        <Text color="subtle">Choose a VPS, save your recovery key and enable capture in <Link href="#settings/backups">Backups &amp; schedule</Link>.</Text>
       </> : attempt ? <>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Heading ref={resultHeading} tabIndex={-1} level={3} size="lg">Archive result</Heading>
@@ -363,7 +364,7 @@ export function StagedBackup({ readOnly = false }: { readOnly?: boolean }) {
                     {preflight.stackUpdatedAt ? `Newest file modified ${formatDateTime(preflight.stackUpdatedAt)}. Refresh the staged Compose/Traefik files if configuration changed.` : 'Refresh the staged Compose/Traefik files if configuration changed.'}
                   </Banner>
                 )}
-                {preflight.source !== 'staged' && <Text>The SQLite header and sidecar layout were checked. The live snapshot size has not been measured.</Text>}
+                {preflight.source !== 'staged' && <Text>Capture verifies a standalone SQLite snapshot before encryption. The final size is unknown until capture.</Text>}
                 <Text color="subtle">Free space, vault write access, and successful recovery are not proven by this review.</Text>
               </>}
         </div>}

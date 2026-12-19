@@ -111,7 +111,7 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 		return e, nil
 	}
 	if !state.ValidStageID(opts.ID) || state.IsScheduledArchiveID(opts.ID) || !validArchiveDirectories(opts) ||
-		backup.ValidateRecipient(opts.Recipient) != nil || settings.origin == "" {
+		backup.ValidateRecipient(opts.Recipient) != nil || (settings.origin == "" && opts.remote == nil) {
 		return nil, errors.New("staged archive requires a stage ID, disjoint private stage and vault, a public hybrid age recipient, and the configured controller origin; SQLite capture also requires an independent, canonical Linux source directory; a prepared stack stage must be separate and requires SQLite capture")
 	}
 	if archiveDB == nil {
