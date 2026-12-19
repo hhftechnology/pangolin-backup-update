@@ -31,7 +31,7 @@ type recoveryReceiptExtendedStore interface {
 	ReadRetentionSnapshot(context.Context, string, string) (state.RetentionSnapshot, error)
 	CommitQuarantineRelocation(context.Context, string, string, string, func(state.RetentionSnapshot) (*state.QuarantineRelocation, error)) error
 	ReplaceRecoveryChallenge(context.Context, string, string, rescueproof.Challenge, time.Time) error
-	CancelRecoveryChallenge(context.Context, string, string) error
+	CancelRecoveryChallenge(ctx context.Context, id, scope string) error
 }
 
 type recoveryReceiptVerifier struct {
@@ -140,7 +140,7 @@ func (e *stagedArchiveEndpoints) cancelRecoveryChallenge(w http.ResponseWriter, 
 		problem(w, http.StatusNotFound, "Recovery challenge cancellation is not supported")
 		return
 	}
-	if err := ext.CancelRecoveryChallenge(r.Context(), r.PathValue("id"), e.verifier.fingerprint); err != nil {
+	if err := ext.CancelRecoveryChallenge(r.Context(), r.PathValue("id"), e.scope); err != nil {
 		e.receiptError(w, err)
 		return
 	}
