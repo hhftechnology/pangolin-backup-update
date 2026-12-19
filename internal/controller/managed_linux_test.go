@@ -28,8 +28,6 @@ import (
 )
 
 // readyHostFacts is probe output from a VPS that meets every prerequisite.
-const readyHostFacts = "os_id=debian\nos_version=12\nuid=1000\nsudo=ok\npython=3.11\npython_sqlite=ok\ndocker=ok\ncompose=ok\ngnu_tar=ok\nss=ok\nstack=present\ncompose_file=ok\ndb=readable\nstack_write=ok\nconfig_links=no\nconfig_bytes=1048576\nstack_bytes=2097152\nopt_free=21474836480\ndone=1\n"
-
 func TestManagedLifecycle(t *testing.T) {
 	const origin = "http://127.0.0.1:8088"
 	const token = "synthetic-operator-fixture-for-managed-lifecycle"
