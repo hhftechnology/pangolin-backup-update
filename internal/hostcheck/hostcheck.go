@@ -59,10 +59,14 @@ if ports=$($R ss -Hlnut 'sport = :80 or sport = :443 or sport = :51820 or sport 
   v ss ok
   if [ -z "$ports" ]; then v ports free; else v ports busy; fi
 else v ss missing; fi
-if $R test -e /opt/.pabu-stage || $R test -L /opt/.pabu-stage; then v stage busy; else v stage free; fi
-if $R test -e /opt/.pabu-source || $R test -L /opt/.pabu-source; then v source busy; else v source free; fi
 d=/opt/pangolin
-if $R test -L "$d"; then v stack link; elif $R test -e "$d"; then v stack present; elif $R test -x /opt; then v stack absent; else v stack unknown; fi
+p=${d%/*}
+v stack_dir "$d"
+if $R test -e "$p/.pabu-stage" || $R test -L "$p/.pabu-stage"; then v stage busy; else v stage free; fi
+if $R test -e "$p/.pabu-source" || $R test -L "$p/.pabu-source"; then v source busy; else v source free; fi
+found=$($R docker ps --filter label=com.docker.compose.service=pangolin --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | head -n 1)
+case "$found" in /*) v found_stack "$found";; esac
+if $R test -L "$d"; then v stack link; elif $R test -e "$d"; then v stack present; elif $R test -x "$p"; then v stack absent; else v stack unknown; fi
 if [ -f "$d/docker-compose.yml" ] || { [ -n "$R" ] && $R test -f "$d/docker-compose.yml"; }; then v compose_file ok; else v compose_file missing; fi
 db="$d/config/db/db.sqlite"
 if [ -f "$db" ] && [ -r "$db" ] && [ -r "$d/config/db" ]; then v db readable
@@ -81,7 +85,7 @@ if ! $R test -L "$d" && $R test -d "$d/config"; then
   fi
   if size=$($R du -sb "$d" 2>/dev/null); then v stack_bytes "${size%%[[:space:]]*}"; fi
 fi
-v opt_free "$(df -Pk /opt 2>/dev/null | awk 'NR==2{printf "%.0f", $4*1024}')"
+v opt_free "$(df -Pk "$p" 2>/dev/null | awk 'NR==2{printf "%.0f", $4*1024}')"
 v done 1`
 
 // Facts are the probe's parsed answers.
@@ -89,6 +93,7 @@ type Facts map[string]string
 
 var (
 	keyPattern   = regexp.MustCompile(`^[a-z_]{1,32}$`)
+	pathPattern  = regexp.MustCompile(`^(/[A-Za-z0-9._-]+)+$`)
 	valuePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{0,64}$`)
 	userPattern  = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 )
@@ -104,7 +109,14 @@ func Parse(r io.Reader) (Facts, error) {
 	scanner := bufio.NewScanner(limited)
 	for scanner.Scan() {
 		key, value, ok := strings.Cut(scanner.Text(), "=")
-		if !ok || !keyPattern.MatchString(key) || !valuePattern.MatchString(value) {
+		if !ok || !keyPattern.MatchString(key) {
+			continue
+		}
+		if key == "stack_dir" || key == "found_stack" {
+			if !ValidStackPath(value) {
+				continue
+			}
+		} else if !valuePattern.MatchString(value) {
 			continue
 		}
 		facts[key] = value
@@ -242,6 +254,11 @@ func Evaluate(f Facts, user string) Result {
 		osName = "unknown Linux"
 	}
 	root := f["uid"] == "0" || user == "root"
+	dir := f["stack_dir"]
+	if !ValidStackPath(dir) {
+		dir = DefaultStack
+	}
+	parent := StackParent(dir)
 
 	python := Check{ID: "python", Label: fmt.Sprintf("Python %d.%d or newer", MinPython[0], MinPython[1])}
 	if major, minor, ok := pythonVersion(f); ok {
@@ -353,15 +370,19 @@ func Evaluate(f Facts, user string) Result {
 		}
 		return c
 	}
-	stack := Check{ID: "stack", Label: "Pangolin installed in /opt/pangolin", OK: f["stack"] == "present" && f["compose_file"] == "ok"}
+	stack := Check{ID: "stack", Label: "Pangolin installed in " + dir, OK: f["stack"] == "present" && f["compose_file"] == "ok"}
 	if !stack.OK {
-		stack.Detail = "/opt/pangolin/docker-compose.yml was not found"
-		stack.Fix = "Install Pangolin with its official installer so it lives in /opt/pangolin."
+		stack.Detail = dir + "/docker-compose.yml was not found"
+		stack.Fix = "Install Pangolin with its official installer, or set this VPS's Pangolin folder on Hosts & DNS."
+		if found := f["found_stack"]; found != "" && found != dir {
+			stack.Detail = "Pangolin is running from " + found
+			stack.Fix = "Set the Pangolin folder for this VPS to " + found + " on Hosts & DNS, then check again."
+		}
 	}
-	empty := Check{ID: "stack_absent", Label: "/opt/pangolin is unused", OK: f["stack"] == "absent"}
+	empty := Check{ID: "stack_absent", Label: dir + " is unused", OK: f["stack"] == "absent"}
 	if !empty.OK {
-		empty.Detail = "Could not confirm that /opt/pangolin is unused"
-		empty.Fix = "Use a fresh VPS with an accessible /opt directory. Preserve any existing stack."
+		empty.Detail = "Could not confirm that " + dir + " is unused"
+		empty.Fix = "Use a fresh VPS where " + parent + " exists. Preserve any existing stack."
 	}
 	db := Check{ID: "db", Label: "Pangolin database is readable"}
 	switch f["db"] {
@@ -370,22 +391,22 @@ func Evaluate(f Facts, user string) Result {
 	case "sudo":
 		db.OK, db.Detail = true, "Readable through sudo"
 	case "unreadable":
-		db.Detail = "The SSH user cannot read /opt/pangolin/config/db/db.sqlite"
+		db.Detail = "The SSH user cannot read " + dir + "/config/db/db.sqlite"
 		db.Fix = sudoers(user)
 	default:
-		db.Detail = "/opt/pangolin/config/db/db.sqlite was not found"
-		db.Fix = "Use the SQLite edition of Pangolin installed in /opt/pangolin."
+		db.Detail = dir + "/config/db/db.sqlite was not found"
+		db.Fix = "Use the SQLite edition of Pangolin, installed in " + dir + "."
 	}
 	write := Check{ID: "stack_write", Label: "Stack folder is writable", OK: f["stack_write"] == "ok" || f["stack_write"] == "sudo"}
 	if !write.OK {
 		write.Fix = sudoers(user)
 	}
-	links := Check{ID: "config_links", Label: "No symbolic links in /opt/pangolin/config", OK: f["config_links"] == "no"}
+	links := Check{ID: "config_links", Label: "No symbolic links in " + dir + "/config", OK: f["config_links"] == "no"}
 	if f["config_links"] == "yes" {
 		links.Detail = "The pre-update snapshot cannot copy symbolic links safely"
-		links.Fix = "List them with: sudo find /opt/pangolin/config -type l   then replace each with the real file or folder."
+		links.Fix = "List them with: sudo find " + dir + "/config -type l   then replace each with the real file or folder."
 	} else if !links.OK {
-		links.Detail = "Could not inspect /opt/pangolin/config"
+		links.Detail = "Could not inspect " + dir + "/config"
 		links.Fix = sudoers(user)
 	}
 	free, freeOK := number(f, "opt_free")
@@ -399,18 +420,18 @@ func Evaluate(f Facts, user string) Result {
 		}
 		need := size*factor + 1<<30
 		c.OK = free >= need
-		c.Detail = "Needs " + gib(need) + ", " + gib(free) + " free on /opt"
+		c.Detail = "Needs " + gib(need) + ", " + gib(free) + " free on " + parent
 		if !c.OK {
-			c.Fix = "Free disk space on the VPS (check with: df -h /opt), or grow the disk."
+			c.Fix = "Free disk space on the VPS (check with: df -h " + parent + "), or grow the disk."
 		}
 		return c
 	}
-	freeDest := Check{ID: "disk", Label: "Free space on /opt", OK: freeOK && free >= 1<<30}
+	freeDest := Check{ID: "disk", Label: "Free space on " + parent, OK: freeOK && free >= 1<<30}
 	if freeOK {
-		freeDest.Detail = gib(free) + " free on /opt"
+		freeDest.Detail = gib(free) + " free on " + parent
 	}
 	if !freeDest.OK {
-		freeDest.Fix = "Free disk space on the VPS (check with: df -h /opt), or grow the disk."
+		freeDest.Fix = "Free disk space on the VPS (check with: df -h " + parent + "), or grow the disk."
 	}
 
 	// The administrator's Python can differ from the SSH user's interpreter.
@@ -423,8 +444,8 @@ func Evaluate(f Facts, user string) Result {
 	features := map[string]Feature{
 		Backups:              feature(stack, db, python, sqliteFor(DatabaseNeedsSudo(f))),
 		Upgrades:             feature(nonRoot, stack, db, python, sqliteFor(NeedsSudo(f)), docker, compose, write, links, space("disk", "Free space for the pre-update snapshot", "config_bytes", 2)),
-		MigrationSource:      feature(nonRoot, sudoCheck, stack, movePython, bash, tools, docker, moveCompose, tar, staging("source", "/opt/.pabu-source"), space("disk", "Free space for the stack copy", "stack_bytes", 2)),
-		MigrationDestination: feature(nonRoot, sudoCheck, empty, movePython, bash, tools, docker, moveCompose, tar, ss, ports, staging("stage", "/opt/.pabu-stage"), freeDest),
+		MigrationSource:      feature(nonRoot, sudoCheck, stack, movePython, bash, tools, docker, moveCompose, tar, staging("source", parent+"/.pabu-source"), space("disk", "Free space for the stack copy", "stack_bytes", 2)),
+		MigrationDestination: feature(nonRoot, sudoCheck, empty, movePython, bash, tools, docker, moveCompose, tar, ss, ports, staging("stage", parent+"/.pabu-stage"), freeDest),
 	}
 	return Result{OS: osName, Family: family, Features: features}
 }
@@ -443,7 +464,7 @@ func (r Result) CheckMoveSpace(source, destination Facts) {
 		if c.ID == "disk" && free < needed {
 			dest.Ready = false
 			dest.Checks[i].OK = false
-			dest.Checks[i].Detail = "This move needs " + gib(needed) + ", " + gib(free) + " free on /opt"
+			dest.Checks[i].Detail = "This move needs " + gib(needed) + ", " + gib(free) + " free"
 			dest.Checks[i].Fix = "Free space on the receiving VPS or grow its disk, then check the move again."
 			r.Features[MigrationDestination] = dest
 			return
@@ -471,9 +492,49 @@ func NeedsSudo(f Facts) bool {
 // DatabaseNeedsSudo reports whether the backup snapshot must use sudo.
 func DatabaseNeedsSudo(f Facts) bool { return f["uid"] != "0" && f["db"] == "sudo" }
 
+// DefaultStack is where Pangolin's official installer puts the stack.
+const DefaultStack = "/opt/pangolin"
+
+// ValidStackPath accepts a clean absolute folder at least two levels deep,
+// made only of letters, digits, dots, dashes and underscores. The path is
+// quoted into remote scripts, so it must never contain quotes or spaces.
+func ValidStackPath(p string) bool {
+	if len(p) < 3 || len(p) > 200 || !pathPattern.MatchString(p) || strings.Count(p, "/") < 2 {
+		return false
+	}
+	for _, part := range strings.Split(p[1:], "/") {
+		if part == "." || part == ".." || strings.HasPrefix(part, "-") {
+			return false
+		}
+	}
+	return true
+}
+
+// StackDir returns the saved stack folder, or the default when none is set.
+func StackDir(saved string) string {
+	if saved == "" {
+		return DefaultStack
+	}
+	return saved
+}
+
+// StackParent is the folder that holds the stack and the move's staging folders.
+func StackParent(dir string) string {
+	return dir[:strings.LastIndex(dir, "/")]
+}
+
 // Command wraps Script so a plain SSH exec runs it under sh as the SSH user.
 func Command() string {
-	return "sh -c '" + strings.ReplaceAll(Script, "'", `'"'"'`) + "'"
+	return CommandFor(DefaultStack)
+}
+
+// CommandFor checks the stack in dir. An invalid dir falls back to the default.
+func CommandFor(dir string) string {
+	if !ValidStackPath(dir) {
+		dir = DefaultStack
+	}
+	script := strings.Replace(Script, "d=/opt/pangolin\n", "d="+dir+"\n", 1)
+	return "sh -c '" + strings.ReplaceAll(script, "'", `'"'"'`) + "'"
 }
 
 // Missing lists the labels of the failed checks of one feature.
