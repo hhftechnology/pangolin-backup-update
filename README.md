@@ -25,8 +25,8 @@ You never copy scripts to your servers. The dashboard connects over SSH and does
 ## What you need
 
 - **A computer to run the dashboard.** Any Linux machine, Mac or Windows PC with [Docker](https://docs.docker.com/get-docker/) installed. A small separate server or a home machine is best, so the dashboard keeps working even when your Pangolin VPS is down.
-- **Your Pangolin VPS.** A Pangolin install using the built-in SQLite database. The standard folder is `/opt/pangolin`, and you can choose another one when you add the VPS.
-- **SSH access to that VPS.** You will create a dedicated login for the dashboard during setup.
+- **Your Pangolin server.** Usually a VPS, but it can also be the same machine that runs the dashboard. Pangolin must use its built-in SQLite database. The standard folder is `/opt/pangolin`, and you can choose another one when you add the server.
+- **SSH access to that server.** You will create a dedicated login for the dashboard during setup. The dashboard signs in over SSH even when Pangolin runs on the same machine.
 
 ## Install in 5 minutes
 
@@ -73,6 +73,8 @@ Follow these steps once. **Overview** always shows what is left to do.
 <img src="docs/screenshots/readme/02-overview-first-run.png" alt="Overview on a new install, showing the setup steps" width="800">
 -->
 
+Running Pangolin on the same machine as the dashboard? Follow the same steps on that machine. Wherever a step says "on the VPS", use that machine, and use `localhost` in place of `YOUR_VPS_IP` in step 2.
+
 ### Step 1: Create a login for the dashboard on your VPS
 
 Run these commands **on your Pangolin VPS**. They create a user called `pabu` for the dashboard to sign in as.
@@ -114,16 +116,16 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 
 Copy the part that starts with `SHA256:`.
 
-Then, in the dashboard, open **Hosts & DNS** and choose **Add VPS**:
+Then, in the dashboard, open **Hosts & DNS** and choose **Add VPS**. Under **Where does Pangolin run?**, choose **A remote VPS**, or **This machine** if Pangolin runs on the same computer as the dashboard. Then fill in:
 
 | Field | What to enter |
 | --- | --- |
 | Host label | Any name, such as `Pangolin` |
-| Role | **Source** for the VPS that runs Pangolin today |
-| IP address | Your VPS's public IP, without a port |
+| IP address | Your VPS's public IP, without a port. With **This machine**, it's filled in for you. Don't use `localhost`. |
 | SSH port | `22`, unless you changed it |
 | SSH username | `pabu` |
 | Verified SHA256 host fingerprint | The `SHA256:...` value you just copied |
+| Host role | **Source** for the VPS that runs Pangolin today. Not asked for **This machine**. |
 | Pangolin folder | Leave it empty if Pangolin's `docker-compose.yml` is in `/opt/pangolin`. Otherwise enter its folder, such as `/srv/pangolin`. |
 
 Choose **Review details**, then **Save host**.
@@ -172,7 +174,7 @@ From now on, backups run by themselves every day. **Overview** warns you if one 
 
 ### Get alerts
 
-Open **Notifications** to send alerts to an HTTPS webhook. Presets are ready for Slack, Discord, ntfy and Healthchecks. Enter the webhook address, its public IP and a signing secret, save and activate it, then send a test.
+Open **Notifications** to send alerts to an HTTPS webhook. Pick the format first: Slack, Discord, ntfy, Healthchecks or a standard webhook. The form then shows an example address and where to find yours. For the public IP, it shows the command to look it up, such as `nslookup discord.com`. Choose **Generate** for the signing key, save and activate the receiver, then send a test.
 
 ### Update Pangolin
 
@@ -223,6 +225,8 @@ Backups taken from your VPS also hold the rest of your Pangolin folder: `docker-
 
 ## Keep the dashboard up to date
 
+When a new release is out, **Overview** shows **Update available** on the **Controller version** card. The dashboard checks GitHub for new releases every few hours.
+
 Save a copy of the dashboard's data first. The volume name starts with your folder name, so it is `pangolin-backup_controller_state` if you followed the install steps.
 
 ```sh
@@ -262,6 +266,7 @@ To use another port, change both the `ports` line in `compose.yml` (for example 
 | I lost the dashboard password | Run `docker compose exec controller /pangolin-backup operator-token` again. |
 | Port 8088 is already in use | Pick another port, as shown in [Settings you can change](#settings-you-can-change). |
 | "Could not sign in" when checking a VPS | Check the IP, SSH port and username `pabu`, and that you chose the private key file, not the `.pub` one. Test it with `ssh -i ~/.ssh/pangolin-backup pabu@YOUR_VPS_IP`. |
+| The IP address is rejected | Enter the IP address, not a name or `localhost`. If Pangolin runs on the dashboard's machine, choose **This machine** when you add it. |
 | The fingerprint doesn't match | Get it again on the VPS with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. If it changed and you didn't rebuild the server, stop and find out why before you continue. |
 | The check says `docker-compose.yml` was not found | Pangolin isn't in the folder saved for that VPS. Choose **Use this folder** if the check found it, or set **Pangolin folder** on **Hosts & DNS** yourself. |
 | Something is missing on the VPS | Run the commands shown on **Overview** or **Hosts & DNS** on that VPS, then choose **Check again**. |
