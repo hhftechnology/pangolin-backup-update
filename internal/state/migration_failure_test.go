@@ -12,9 +12,9 @@ import (
 // recorded version, and leave the pre-migration copy in place. Rewinding the
 // version on a current database replays each step against tables that
 // already exist, so every step up to v17 fails on its first statement. The
-// v18 step is written to be replayable, so it is left out here.
+// v18 and v19 steps are written to be replayable, so they are left out here.
 func TestFailedMigrationStepRollsBack(t *testing.T) {
-	for version := 1; version < schemaVersion-1; version++ {
+	for version := 1; version < 17; version++ {
 		t.Run(fmt.Sprintf("from v%d", version), func(t *testing.T) {
 			path := filepath.Join(privateTempDir(t), "state.sqlite")
 			s, err := Open(path)
