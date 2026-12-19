@@ -1,0 +1,201 @@
+package controller
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
+)
+
+func TestRemoteSourceRunsOverPinnedSSH(t *testing.T) {
+	server := newFakeSSH(t, func(cmd string, _ io.Reader, out io.Writer) uint32 {
+		if cmd == "echo hi" {
+			_, _ = io.WriteString(out, "hi\n")
+			return 0
+		}
+		return 1
+	})
+	host := state.Host{IP: server.addr.Addr().String(), SSHPort: server.addr.Port(), SSHUser: "pabu", HostKeyFingerprint: server.fingerprint}
+	b := &remoteSource{Host: host, PrivateKey: server.clientPEM}
+	var out strings.Builder
+	if err := b.run(t.Context(), "echo hi", &out); err != nil || out.String() != "hi\n" {
+		t.Fatalf("run: %q %v", out.String(), err)
+	}
+	if err := b.run(t.Context(), "false", io.Discard); err == nil {
+		t.Fatal("failed command reported success")
+	}
+	wrongKey := *b
+	wrongKey.Host.HostKeyFingerprint = "SHA256:other"
+	if err := wrongKey.run(t.Context(), "echo hi", io.Discard); err == nil {
+		t.Fatal("changed host key accepted")
+	}
+	badKey := *b
+	badKey.PrivateKey = "not a key"
+	if err := badKey.run(t.Context(), "echo hi", io.Discard); err == nil {
+		t.Fatal("unparseable key accepted")
+	}
+	closed := *b
+	closed.Host.SSHPort = 1
+	if err := closed.run(t.Context(), "echo hi", io.Discard); err == nil {
+		t.Fatal("closed port reported success")
+	}
+	if b.python(probeSQLite) != probeSQLite {
+		t.Fatal("python wrapped without sudo")
+	}
+	b.Sudo = true
+	if b.python(probeSQLite) != "sudo -n "+probeSQLite {
+		t.Fatal("python not wrapped in sudo")
+	}
+}
+
+func sqliteFixtureBytes(t *testing.T) []byte {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "db.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE app (id int); INSERT INTO app VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestRemoteSourceCapture(t *testing.T) {
+	f := newManagedFixture(t, nil)
+	host, err := f.db.PutHost(t.Context(), state.Host{Name: "Primary", Role: "source", IP: "1.1.1.1", SSHPort: 22, SSHUser: "pabu", HostKeyFingerprint: "SHA256:" + strings.Repeat("A", 43)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := sqliteFixtureBytes(t)
+	reply := snapshot
+	b := &remoteSource{Host: host, transport: func(_ context.Context, _ *remoteSource, cmd string, w io.Writer) error {
+		if cmd != snapshotSQLite {
+			return errors.New("unexpected command")
+		}
+		_, err := w.Write(reply)
+		return err
+	}}
+	stage := filepath.Join(t.TempDir(), "stage")
+	if err := b.capture(t.Context(), f.db, stage, 1<<20); err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(stage, "config", "db", "db.sqlite")); err != nil || len(data) != len(snapshot) {
+		t.Fatalf("snapshot not staged: %v", err)
+	}
+	if err := b.capture(t.Context(), f.db, stage, 1<<20); err == nil {
+		t.Fatal("capture replaced an existing snapshot")
+	}
+	if err := b.capture(t.Context(), f.db, filepath.Join(t.TempDir(), "small"), 16); err == nil {
+		t.Fatal("snapshot over the limit accepted")
+	}
+	reply = []byte(strings.Repeat("x", 200))
+	if err := b.capture(t.Context(), f.db, filepath.Join(t.TempDir(), "bad"), 1<<20); err == nil {
+		t.Fatal("non-SQLite snapshot accepted")
+	}
+	changed := *b
+	changed.Host.SSHUser = "other"
+	if err := changed.capture(t.Context(), f.db, filepath.Join(t.TempDir(), "changed"), 1<<20); err == nil || !strings.Contains(err.Error(), "enrollment changed") {
+		t.Fatalf("changed host: %v", err)
+	}
+	release, ok := beginHostOperation()
+	if !ok {
+		t.Fatal("host operation already running")
+	}
+	err = b.capture(t.Context(), f.db, filepath.Join(t.TempDir(), "busy"), 1<<20)
+	release()
+	if err == nil || !strings.Contains(err.Error(), "busy") {
+		t.Fatalf("capture during another operation: %v", err)
+	}
+}
+
+func TestBackupActivationChecks(t *testing.T) {
+	readable := true
+	f := newManagedFixture(t, func(o *ManagedOptions) {
+		o.backupTransport = func(_ context.Context, b *remoteSource, cmd string, w io.Writer) error {
+			switch cmd {
+			case hostcheck.Command():
+				if b.PrivateKey == "" {
+					return errors.New("no key")
+				}
+				_, err := io.WriteString(w, readyHostFacts)
+				return err
+			case probeSQLite:
+				if !readable {
+					return errors.New("cannot open")
+				}
+				_, err := io.WriteString(w, "ready\n")
+				return err
+			}
+			return errors.New("unexpected command")
+		}
+	})
+	ctx := t.Context()
+	pin := "SHA256:" + strings.Repeat("A", 43)
+	source, err := f.db.PutHost(ctx, state.Host{Name: "Primary", Role: "source", IP: "1.1.1.1", SSHPort: 22, SSHUser: "pabu", HostKeyFingerprint: pin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := f.db.PutHost(ctx, state.Host{Name: "Lab", Role: "source", IP: "10.0.0.5", SSHPort: 22, SSHUser: "pabu", HostKeyFingerprint: "SHA256:" + strings.Repeat("B", 43)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination, err := f.db.PutHost(ctx, state.Host{Name: "Next", Role: "destination", IP: "9.9.9.9", SSHPort: 22, SSHUser: "pabu", HostKeyFingerprint: "SHA256:" + strings.Repeat("C", 43)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := newFakeSSH(t, probeAnswer(readyHostFacts))
+	var recovery struct{ Recipient string }
+	if err := json.Unmarshal([]byte(f.call("POST", "managed/recovery-key", workerChange{Revision: f.m.revision, Action: "generate"}, 200)), &recovery); err != nil {
+		t.Fatal(err)
+	}
+	good := workerChange{HostID: source.ID, HostRevision: source.Revision, PrivateKey: server.clientPEM, Recipient: recovery.Recipient}
+	for name, c := range map[string]struct {
+		change func(*workerChange)
+		want   string
+	}{
+		"missing host":     {func(w *workerChange) { w.HostID = 999 }, "public source VPS"},
+		"stale revision":   {func(w *workerChange) { w.HostRevision++ }, "public source VPS"},
+		"private address":  {func(w *workerChange) { w.HostID, w.HostRevision = private.ID, private.Revision }, "public source VPS"},
+		"destination role": {func(w *workerChange) { w.HostID, w.HostRevision = destination.ID, destination.Revision }, "public source VPS"},
+		"bad recipient":    {func(w *workerChange) { w.Recipient = "age1nope" }, "hybrid age recipient"},
+		"bad time":         {func(w *workerChange) { w.Time = "25:00" }, "valid daily time"},
+		"no key":           {func(w *workerChange) { w.PrivateKey = "" }, "SSH private key"},
+	} {
+		in := good
+		c.change(&in)
+		if _, err := f.m.checkSource(ctx, in); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want %q", name, err, c.want)
+		}
+	}
+	readable = false
+	if _, err := f.m.checkSource(ctx, good); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("unreadable database: %v", err)
+	}
+	readable = true
+	zoned := good
+	zoned.Time, zoned.Timezone = "02:15", "Asia/Kolkata"
+	b, err := f.m.checkSource(ctx, zoned)
+	if err != nil || b.Timezone != "Asia/Kolkata" || b.zone() != "Asia/Kolkata" || b.scopeID() == "" {
+		t.Fatalf("zoned source: %+v %v", b, err)
+	}
+	utc, err := f.m.checkSource(ctx, good)
+	if err != nil || utc.Timezone != "" || utc.zone() != "UTC" || utc.scopeID() != b.scopeID() {
+		t.Fatalf("plain source: %+v %v", utc, err)
+	}
+}
