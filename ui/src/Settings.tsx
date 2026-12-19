@@ -101,7 +101,7 @@ export function Settings({ snapshot, onSaved }: Props) {
       )}
       <Card padding={4} className="gap-3 sm:p-6">
         <form className="flex flex-col gap-4" onSubmit={save} aria-labelledby="settings-heading">
-          <div className="grid items-end gap-4 lg:grid-cols-2">
+          <div className="grid items-start gap-4 lg:grid-cols-2">
             <Field label="Compose project" description={snapshot.projectLocked
               ? <Badge startIcon={LockKeyhole}>Locked by environment</Badge> : 'The Docker Compose project name.'}>
               <Input

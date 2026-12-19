@@ -173,7 +173,7 @@ export function BackupSetup({ readOnly }: { readOnly?: boolean }) {
       <Checkbox disabled={locked || needsProof} checked={saved && !needsProof} onCheckedChange={v => setSaved(v === true)} label="I have the matching private recovery key stored safely" />
       <Checkbox disabled={locked} checked={!!at} onCheckedChange={v => setTime(v ? '02:15' : '')} label="Schedule daily backups" />
       {at && <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Daily backup time"><Input type="time" disabled={locked} value={at} onChange={e => setTime(e.target.value)} /></Field>
+        <Field label="Daily backup time" description="24-hour time, such as 02:15."><Input type="time" disabled={locked} value={at} onChange={e => setTime(e.target.value)} /></Field>
         <Field label="Time zone" description={timezone === browserZone ? 'Your browser’s time zone' : 'Browser: ' + browserZone}>
           <Input disabled={locked} value={timezone} list="backup-time-zones" maxLength={64} onChange={e => setZone(e.target.value)} />
           <datalist id="backup-time-zones">{zones.map(z => <option key={z} value={z} />)}</datalist>
