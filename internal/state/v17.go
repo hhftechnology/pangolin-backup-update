@@ -121,6 +121,11 @@ var allowedAuditActions = map[string]bool{
 	"release_update_available":     true,
 	"release_check_unavailable":    true,
 	"cutover_approved":             true,
+	"pangolin_upgrade_started":     true,
+	"pangolin_upgrade_finished":    true,
+	"migration_started":            true,
+	"migration_finished":           true,
+	"host_prerequisites_missing":   true,
 }
 
 var webhookNotifyActions = map[string]bool{
@@ -139,6 +144,10 @@ var webhookNotifyActions = map[string]bool{
 	"schedule_resumed":             true,
 	"release_update_available":     true,
 	"release_check_unavailable":    true,
+	"pangolin_upgrade_finished":    true,
+	"migration_started":            true,
+	"migration_finished":           true,
+	"host_prerequisites_missing":   true,
 }
 
 func ValidAuditAction(action string) bool { return allowedAuditActions[action] }

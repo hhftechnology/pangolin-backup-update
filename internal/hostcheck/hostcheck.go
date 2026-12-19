@@ -1,0 +1,404 @@
+// Package hostcheck reads the prerequisites a Pangolin VPS needs for the
+// controller's managed backups, upgrades and migrations, and turns any gap
+// into a plain explanation with an install command for the host's Linux
+// distribution. The probe is a fixed POSIX shell script that only reads.
+package hostcheck
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// Script prints one key=value fact per line. It needs only a POSIX shell and
+// coreutils, so it also works on a host that lacks Python or Docker. It never
+// prints file contents, paths outside the fixed stack folder, or secrets.
+const Script = `export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+v() { printf '%s=%s\n' "$1" "$2"; }
+osr() { sed -n "s/^$1=//p" /etc/os-release 2>/dev/null | head -n 1 | tr -d '"' | tr ' ' '_'; }
+v os_id "$(osr ID)"
+v os_like "$(osr ID_LIKE)"
+v os_version "$(osr VERSION_ID)"
+uid=$(id -u)
+v uid "$uid"
+R=""
+if [ "$uid" = 0 ]; then
+  v sudo root
+elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+  v sudo ok; R="sudo -n"
+elif command -v sudo >/dev/null 2>&1; then
+  v sudo password
+else
+  v sudo missing
+fi
+if command -v python3 >/dev/null 2>&1; then
+  v python "$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null || echo broken)"
+  if python3 -c 'import sqlite3' >/dev/null 2>&1; then v python_sqlite ok; else v python_sqlite missing; fi
+else
+  v python missing; v python_sqlite missing
+fi
+if command -v docker >/dev/null 2>&1; then
+  if docker info >/dev/null 2>&1; then v docker ok
+  elif [ -n "$R" ] && $R docker info >/dev/null 2>&1; then v docker sudo
+  elif docker info 2>&1 | grep -qi 'permission denied'; then v docker denied
+  else v docker down; fi
+  if docker compose version >/dev/null 2>&1; then v compose ok; else v compose missing; fi
+else
+  v docker missing; v compose missing
+fi
+if tar --version 2>/dev/null | head -n 1 | grep -q GNU; then v gnu_tar ok; else v gnu_tar missing; fi
+if command -v ss >/dev/null 2>&1; then v ss ok; else v ss missing; fi
+d=/opt/pangolin
+if [ -d "$d" ] || { [ -n "$R" ] && $R test -d "$d"; }; then v stack present; else v stack absent; fi
+if [ -f "$d/docker-compose.yml" ] || { [ -n "$R" ] && $R test -f "$d/docker-compose.yml"; }; then v compose_file ok; else v compose_file missing; fi
+db="$d/config/db/db.sqlite"
+if [ -f "$db" ] && [ -r "$db" ] && [ -r "$d/config/db" ]; then v db readable
+elif [ -n "$R" ] && $R test -f "$db"; then v db sudo
+elif [ -e "$db" ]; then v db unreadable
+else v db missing; fi
+if [ -d "$d" ] && [ -w "$d" ]; then v stack_write ok
+elif [ -n "$R" ] && $R test -d "$d"; then v stack_write sudo
+else v stack_write no; fi
+P=""
+if [ ! -r "$d/config" ] || [ ! -x "$d/config" ]; then P="$R"; fi
+if [ -d "$d/config" ] || { [ -n "$P" ] && $P test -d "$d/config"; }; then
+  if [ -n "$($P find "$d/config" -type l 2>/dev/null | head -n 1)" ]; then v config_links yes; else v config_links no; fi
+  v config_bytes "$($P du -sk "$d/config" 2>/dev/null | awk '{print $1*1024}')"
+  v stack_bytes "$($P du -sk "$d" 2>/dev/null | awk '{print $1*1024}')"
+fi
+t=/opt
+[ -d "$t" ] || t=/
+v opt_free "$(df -Pk "$t" 2>/dev/null | awk 'NR==2{print $4*1024}')"
+v done 1`
+
+// Facts are the probe's parsed answers.
+type Facts map[string]string
+
+var (
+	keyPattern   = regexp.MustCompile(`^[a-z_]{1,32}$`)
+	valuePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{0,64}$`)
+	userPattern  = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+)
+
+// MaxOutput bounds what the controller reads from the probe.
+const MaxOutput = 4 << 10
+
+// Parse reads the probe output. It ignores unknown keys and drops any value
+// that is not a short plain token, so remote text never reaches the UI.
+func Parse(r io.Reader) (Facts, error) {
+	facts := Facts{}
+	scanner := bufio.NewScanner(io.LimitReader(r, MaxOutput))
+	for scanner.Scan() {
+		key, value, ok := strings.Cut(scanner.Text(), "=")
+		if !ok || !keyPattern.MatchString(key) || !valuePattern.MatchString(value) {
+			continue
+		}
+		facts[key] = value
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	if facts["done"] != "1" {
+		return nil, fmt.Errorf("incomplete host check output")
+	}
+	return facts, nil
+}
+
+// Check is one prerequisite and, when it is missing, how to fix it.
+type Check struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail,omitempty"`
+	Fix    string `json:"fix,omitempty"`
+}
+
+// Feature groups the checks one controller feature needs.
+type Feature struct {
+	Ready  bool    `json:"ready"`
+	Checks []Check `json:"checks"`
+}
+
+// Result is the evaluated report for one host.
+type Result struct {
+	OS       string             `json:"os"`
+	Family   string             `json:"family"`
+	Features map[string]Feature `json:"features"`
+}
+
+// Feature names.
+const (
+	Backups              = "backups"
+	Upgrades             = "upgrades"
+	MigrationSource      = "migrationSource"
+	MigrationDestination = "migrationDestination"
+)
+
+// Family groups distributions that share package commands.
+func Family(f Facts) string {
+	ids := append([]string{f["os_id"]}, strings.Split(f["os_like"], "_")...)
+	for _, id := range ids {
+		switch id {
+		case "debian", "ubuntu", "raspbian", "linuxmint", "pop":
+			return "debian"
+		case "fedora", "rhel", "centos", "rocky", "almalinux", "ol", "amzn":
+			return "rhel"
+		case "alpine":
+			return "alpine"
+		case "arch", "manjaro":
+			return "arch"
+		case "opensuse", "opensuse-leap", "opensuse-tumbleweed", "sles", "suse":
+			return "suse"
+		}
+	}
+	return "unknown"
+}
+
+var packageCommands = map[string]map[string]string{
+	"debian": {"python": "sudo apt-get update && sudo apt-get install -y python3", "tar": "sudo apt-get install -y tar",
+		"ss": "sudo apt-get install -y iproute2", "compose": "sudo apt-get update && sudo apt-get install -y docker-compose-plugin",
+		"sudo": "su -c 'apt-get update && apt-get install -y sudo'"},
+	"rhel": {"python": "sudo dnf install -y python3", "tar": "sudo dnf install -y tar", "ss": "sudo dnf install -y iproute",
+		"compose": "sudo dnf install -y docker-compose-plugin", "sudo": "su -c 'dnf install -y sudo'"},
+	"alpine": {"python": "sudo apk add python3", "tar": "sudo apk add tar", "ss": "sudo apk add iproute2-ss",
+		"compose": "sudo apk add docker-cli-compose", "sudo": "su -c 'apk add sudo'",
+		"docker": "sudo apk add docker docker-cli-compose && sudo rc-update add docker default && sudo service docker start"},
+	"arch": {"python": "sudo pacman -S --needed python", "tar": "sudo pacman -S --needed tar", "ss": "sudo pacman -S --needed iproute2",
+		"compose": "sudo pacman -S --needed docker-compose", "sudo": "su -c 'pacman -S --needed sudo'",
+		"docker": "sudo pacman -S --needed docker docker-compose && sudo systemctl enable --now docker"},
+	"suse": {"python": "sudo zypper install -y python3", "tar": "sudo zypper install -y tar", "ss": "sudo zypper install -y iproute2",
+		"compose": "sudo zypper install -y docker-compose", "sudo": "su -c 'zypper install -y sudo'",
+		"docker": "sudo zypper install -y docker docker-compose && sudo systemctl enable --now docker"},
+}
+
+func install(family, what string) string {
+	if cmd := packageCommands[family][what]; cmd != "" {
+		return cmd
+	}
+	if what == "docker" && family != "unknown" {
+		return "curl -fsSL https://get.docker.com | sudo sh"
+	}
+	names := map[string]string{"python": "python3", "tar": "GNU tar", "ss": "iproute2 (ss)", "compose": "the Docker Compose v2 plugin", "sudo": "sudo", "docker": "Docker Engine"}
+	return "Install " + names[what] + " with your distribution's package manager."
+}
+
+func sudoers(user string) string {
+	if !userPattern.MatchString(user) || user == "root" {
+		user = "<ssh-user>"
+	}
+	return fmt.Sprintf("echo '%[1]s ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/pabu-%[1]s && sudo chmod 0440 /etc/sudoers.d/pabu-%[1]s", user)
+}
+
+func addUser(family string) string {
+	if family == "debian" {
+		return "sudo adduser --disabled-password --gecos '' pabu && " + sudoers("pabu") + " && sudo install -d -m 700 -o pabu -g pabu /home/pabu/.ssh"
+	}
+	return "sudo useradd -m pabu && " + sudoers("pabu") + " && sudo install -d -m 700 -o pabu -g pabu /home/pabu/.ssh"
+}
+
+func number(f Facts, key string) (int64, bool) {
+	n, err := strconv.ParseInt(f[key], 10, 64)
+	return n, err == nil && n >= 0
+}
+
+func pythonVersion(f Facts) (major, minor int, ok bool) {
+	a, b, found := strings.Cut(f["python"], ".")
+	if !found {
+		return 0, 0, false
+	}
+	x, err1 := strconv.Atoi(a)
+	y, err2 := strconv.Atoi(b)
+	return x, y, err1 == nil && err2 == nil
+}
+
+// MinPython is the oldest Python the controller's remote scripts support.
+var MinPython = [2]int{3, 8}
+
+func gib(n int64) string { return strconv.FormatFloat(float64(n)/(1<<30), 'f', 1, 64) + " GiB" }
+
+// Evaluate turns facts into per-feature checks for the given SSH user.
+func Evaluate(f Facts, user string) Result {
+	family := Family(f)
+	osName := strings.TrimSpace(strings.ReplaceAll(f["os_id"]+" "+f["os_version"], "_", " "))
+	if osName == "" {
+		osName = "unknown Linux"
+	}
+	root := f["uid"] == "0" || user == "root"
+
+	python := Check{ID: "python", Label: fmt.Sprintf("Python %d.%d or newer", MinPython[0], MinPython[1])}
+	if major, minor, ok := pythonVersion(f); ok {
+		python.Detail = "Found Python " + f["python"]
+		python.OK = major > MinPython[0] || (major == MinPython[0] && minor >= MinPython[1])
+		if !python.OK {
+			python.Fix = "Upgrade the VPS to a release that ships Python 3.8 or newer (for example Debian 11+, Ubuntu 20.04+, Rocky 9)."
+		}
+	} else {
+		python.Detail = "python3 was not found"
+		python.Fix = install(family, "python")
+	}
+	sqlite := Check{ID: "python_sqlite", Label: "Python sqlite3 module", OK: f["python_sqlite"] == "ok"}
+	if !sqlite.OK {
+		sqlite.Fix = install(family, "python")
+	}
+	sudoCheck := Check{ID: "sudo", Label: "Passwordless sudo for the SSH user", OK: f["sudo"] == "ok"}
+	switch f["sudo"] {
+	case "root":
+		sudoCheck.Detail = "Signed in as root"
+	case "password":
+		sudoCheck.Detail = "sudo asks for a password"
+		sudoCheck.Fix = sudoers(user)
+	case "missing":
+		sudoCheck.Detail = "sudo is not installed"
+		sudoCheck.Fix = install(family, "sudo") + " && " + sudoers(user)
+	default:
+		if !sudoCheck.OK {
+			sudoCheck.Fix = sudoers(user)
+		}
+	}
+	nonRoot := Check{ID: "non_root", Label: "A non-root SSH user", OK: !root}
+	if !nonRoot.OK {
+		nonRoot.Detail = "This feature refuses to sign in as root"
+		nonRoot.Fix = "Create a dedicated user, add your public key to its ~/.ssh/authorized_keys and save it as the SSH user: " + addUser(family)
+	}
+	dockerFix := install(family, "docker")
+	docker := Check{ID: "docker", Label: "Docker Engine"}
+	switch f["docker"] {
+	case "ok":
+		docker.OK, docker.Detail = true, "Usable by the SSH user"
+	case "sudo":
+		docker.OK, docker.Detail = true, "Usable through sudo"
+	case "denied":
+		docker.Detail = "Installed, but the SSH user cannot use it"
+		docker.Fix = "Allow passwordless sudo: " + sudoers(user)
+		if userPattern.MatchString(user) && !root {
+			docker.Fix = "sudo usermod -aG docker " + user + "  (then sign in again), or allow passwordless sudo: " + sudoers(user)
+		}
+	case "down":
+		docker.Detail = "Installed, but the Docker service is not running"
+		docker.Fix = "sudo systemctl enable --now docker"
+		if family == "alpine" {
+			docker.Fix = "sudo rc-update add docker default && sudo service docker start"
+		}
+	default:
+		docker.Detail = "docker was not found"
+		docker.Fix = dockerFix
+	}
+	compose := Check{ID: "compose", Label: "Docker Compose v2", OK: f["compose"] == "ok"}
+	if !compose.OK {
+		compose.Fix = install(family, "compose")
+	}
+	tar := Check{ID: "gnu_tar", Label: "GNU tar", OK: f["gnu_tar"] == "ok"}
+	if !tar.OK {
+		tar.Fix = install(family, "tar")
+	}
+	ss := Check{ID: "ss", Label: "ss (iproute2)", OK: f["ss"] == "ok"}
+	if !ss.OK {
+		ss.Fix = install(family, "ss")
+	}
+	stack := Check{ID: "stack", Label: "Pangolin installed in /opt/pangolin", OK: f["stack"] == "present" && f["compose_file"] == "ok"}
+	if !stack.OK {
+		stack.Detail = "/opt/pangolin/docker-compose.yml was not found"
+		stack.Fix = "Install Pangolin with its official installer so it lives in /opt/pangolin."
+	}
+	empty := Check{ID: "stack_absent", Label: "/opt/pangolin is unused", OK: f["stack"] == "absent"}
+	if !empty.OK {
+		empty.Detail = "A folder already exists at /opt/pangolin"
+		empty.Fix = "Use a fresh VPS, or move the existing folder away after checking it is not in use: sudo mv /opt/pangolin /opt/pangolin.old"
+	}
+	db := Check{ID: "db", Label: "Pangolin database is readable"}
+	switch f["db"] {
+	case "readable":
+		db.OK = true
+	case "sudo":
+		db.OK, db.Detail = true, "Readable through sudo"
+	case "unreadable":
+		db.Detail = "The SSH user cannot read /opt/pangolin/config/db/db.sqlite"
+		db.Fix = sudoers(user)
+	default:
+		db.Detail = "/opt/pangolin/config/db/db.sqlite was not found"
+		db.Fix = "Use the SQLite edition of Pangolin installed in /opt/pangolin."
+	}
+	write := Check{ID: "stack_write", Label: "Stack folder is writable", OK: f["stack_write"] == "ok" || f["stack_write"] == "sudo"}
+	if !write.OK {
+		write.Fix = sudoers(user)
+	}
+	links := Check{ID: "config_links", Label: "No symbolic links in /opt/pangolin/config", OK: f["config_links"] == "no"}
+	if f["config_links"] == "yes" {
+		links.Detail = "The pre-update snapshot cannot copy symbolic links safely"
+		links.Fix = "List them with: sudo find /opt/pangolin/config -type l   then replace each with the real file or folder."
+	} else if !links.OK {
+		links.Detail = "Could not inspect /opt/pangolin/config"
+		links.Fix = sudoers(user)
+	}
+	free, freeOK := number(f, "opt_free")
+	space := func(id, label, key string, factor int64) Check {
+		c := Check{ID: id, Label: label}
+		size, ok := number(f, key)
+		if !ok || !freeOK {
+			c.Detail = "Could not measure the stack size and free space"
+			c.Fix = sudoers(user)
+			return c
+		}
+		need := size*factor + 1<<30
+		c.OK = free >= need
+		c.Detail = "Needs " + gib(need) + ", " + gib(free) + " free on /opt"
+		if !c.OK {
+			c.Fix = "Free disk space on the VPS (check with: df -h /opt), or grow the disk."
+		}
+		return c
+	}
+	freeDest := Check{ID: "disk", Label: "Free space on /opt", OK: freeOK && free >= 1<<30}
+	if freeOK {
+		freeDest.Detail = gib(free) + " free on /opt"
+	}
+	if !freeDest.OK {
+		freeDest.Fix = "Free disk space on the VPS (check with: df -h /opt), or grow the disk."
+	}
+
+	features := map[string]Feature{
+		Backups:              feature(stack, db, python, sqlite),
+		Upgrades:             feature(nonRoot, stack, python, sqlite, docker, compose, write, links, space("disk", "Free space for the pre-update snapshot", "config_bytes", 2)),
+		MigrationSource:      feature(nonRoot, sudoCheck, stack, python, docker, compose, tar, space("disk", "Free space for the stack copy", "stack_bytes", 2)),
+		MigrationDestination: feature(nonRoot, sudoCheck, empty, python, docker, compose, tar, ss, freeDest),
+	}
+	return Result{OS: osName, Family: family, Features: features}
+}
+
+func feature(checks ...Check) Feature {
+	ready := true
+	for _, c := range checks {
+		ready = ready && c.OK
+	}
+	return Feature{Ready: ready, Checks: checks}
+}
+
+// NeedsSudo reports whether a script that drives Docker and writes the stack
+// must run through sudo for this host.
+func NeedsSudo(f Facts) bool {
+	if f["uid"] == "0" {
+		return false
+	}
+	return f["docker"] != "ok" || f["stack_write"] != "ok" || f["db"] != "readable" || f["config_links"] == ""
+}
+
+// DatabaseNeedsSudo reports whether the backup snapshot must use sudo.
+func DatabaseNeedsSudo(f Facts) bool { return f["uid"] != "0" && f["db"] == "sudo" }
+
+// Command wraps Script so a plain SSH exec runs it under sh as the SSH user.
+func Command() string {
+	return "sh -c '" + strings.ReplaceAll(Script, "'", `'"'"'`) + "'"
+}
+
+// Missing lists the labels of the failed checks of one feature.
+func (r Result) Missing(feature string) []string {
+	var out []string
+	for _, c := range r.Features[feature].Checks {
+		if !c.OK {
+			out = append(out, c.Label)
+		}
+	}
+	return out
+}

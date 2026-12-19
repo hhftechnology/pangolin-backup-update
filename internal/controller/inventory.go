@@ -74,6 +74,7 @@ type inventoryExtendedStore interface {
 
 type inventoryEndpoints struct {
 	moveChecksJSON  string
+	managed         *Managed
 	jobs            *operationHistory
 	provider        providerRead
 	settings        *settingsEndpoints
@@ -125,6 +126,7 @@ func makeInventory(settings *settingsEndpoints, db inventoryStore, opts Inventor
 	e.jobs = &operationHistory{Upgrade: upgradeStatus{State: "idle"}}
 	if opts.managed != nil {
 		e.jobs = opts.managed.jobs
+		e.managed = opts.managed
 	}
 	providerDir := opts.DNSSecretDirectory
 	if providerDir == "" {
@@ -170,6 +172,8 @@ func (e *inventoryEndpoints) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/managed-migration/{id}", e.managedMigrationStatus)
 	mux.HandleFunc("POST /api/v1/updates/apply", e.applyManagedUpgrade)
 	mux.HandleFunc("GET /api/v1/updates/apply", e.managedUpgradeStatus)
+	mux.HandleFunc("GET /api/v1/host-checks", e.listHostChecks)
+	mux.HandleFunc("POST /api/v1/hosts/{id}/prerequisites", e.checkHostPrerequisites)
 	mux.HandleFunc("GET /api/v1/backup-schedule", e.schedule.status)
 	mux.HandleFunc("PUT /api/v1/backup-schedule/pause", e.setSchedulePause)
 	mux.HandleFunc("PUT /api/v1/backup-schedule/cadence", e.setScheduleCadence)

@@ -375,6 +375,9 @@ func run(ctx context.Context) (result error) {
 		// Flip readiness probe and refuse new mutations while draining HTTP handlers
 		// and background workers within the 30s grace window before db.Close() (M-3).
 		draining.Store(true)
+		if controller.HostOperationRunning() {
+			slog.Error("A backup over SSH, Pangolin upgrade or VPS migration is still running. Stopping now leaves it unfinished; check the VPS and the Overview page after the controller starts again")
+		}
 		deadline, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		shutdownErr := server.Shutdown(deadline)
 		cancel()

@@ -53,15 +53,47 @@ def start(image, digest):
 
 
 def checksum(path):
+    # hashlib.file_digest needs Python 3.11. Read in chunks to support 3.8+.
+    digest = hashlib.sha256()
     with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
-def snapshot():
+def snapshot_files():
     files = [Path("docker-compose.yml"), Path("config")]
     for path in (override, Path(".env")):
         if path.exists():
             files.append(path)
+    return files
+
+
+def inspect_tree():
+    # Everything snapshot() copies must be a plain file or folder. Measure it
+    # so a full disk or a symbolic link is caught before Pangolin stops.
+    size = 0
+    for path in [*snapshot_files(), *Path("config").rglob("*")]:
+        check(not path.is_symlink())
+        if path.is_dir():
+            continue
+        check(path.is_file())
+        size += path.stat().st_size
+    return size
+
+
+def prune(keep=3):
+    # Keep the newest pre-update snapshots. Older ones only use disk space.
+    jobs = [p for p in backup.parent.iterdir()
+            if p.is_dir() and not p.is_symlink() and p.name.startswith("pabu-")]
+    jobs.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in jobs[keep:]:
+        if old != backup:
+            shutil.rmtree(old, ignore_errors=True)
+
+
+def snapshot():
+    files = snapshot_files()
     manifest = {}
     for path in files:
         if path.is_dir():
@@ -92,6 +124,7 @@ def snapshot():
 
 def upgrade():
     try:
+        check(sys.version_info >= (3, 8))
         os.chdir(root)
         check(Path.cwd() == root and not os.getenv("COMPOSE_FILE"))
         lock = os.open(".", os.O_RDONLY)
@@ -104,6 +137,10 @@ def upgrade():
             check(not path.is_symlink())
         backup.parent.mkdir(mode=0o700, exist_ok=True)
         check(backup.parent.stat().st_uid == os.geteuid() and backup.parent.stat().st_mode & 0o077 == 0)
+        # The snapshot and its scratch check copy need twice the tree plus margin.
+        needed = inspect_tree() * 2 + (512 << 20)
+        disk = os.statvfs(backup.parent)
+        check(disk.f_bavail * disk.f_frsize > needed)
         backup.mkdir(mode=0o700)
         image, digest = current()
         check(image in ("fosrl/pangolin:" + old, "fosrl/pangolin:v" + old))
@@ -131,6 +168,10 @@ def upgrade():
         check(compose("config", "--images", "pangolin") == new)
         attempted = True
         start(new, wanted)
+        try:
+            prune()
+        except Exception:
+            pass
         return 0
     except Exception:
         try:
@@ -150,6 +191,10 @@ def upgrade():
                 else:
                     temp.write_text(previous)
                     temp.replace(override)
+            # Nothing changed the data. Free the partial copy before restarting,
+            # in case the copy itself filled the disk.
+            shutil.rmtree(backup, ignore_errors=True)
+            backup.mkdir(mode=0o700, exist_ok=True)
             start(image, digest)
             return 21
         except Exception:

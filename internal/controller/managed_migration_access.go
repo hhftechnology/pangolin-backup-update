@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -80,6 +83,10 @@ func (e *inventoryEndpoints) reviewMoveAccess(w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer func() { _ = dst.Close() }()
+	if gaps := e.checkMoveHosts(ctx, plan, src.Client, dst.Client); gaps != "" {
+		problem(w, 409, gaps)
+		return
+	}
 	access, ok := verifyAccess(src, dst, plan.dst.SSHUser)
 	if !ok {
 		problem(w, 409, "Check non-interactive sudo, the source directory mode, matching user and group IDs, and an unused /opt/pangolin under a writable root-owned /opt.")
@@ -97,4 +104,37 @@ func (e *inventoryEndpoints) reviewMoveAccess(w http.ResponseWriter, r *http.Req
 	}
 	e.jobs.review.access = access
 	respondJSON(w, 200, access)
+}
+
+// checkMoveHosts runs the prerequisite probe on both hosts as their SSH users
+// and saves the reports for the dashboard. It returns a summary of any gap.
+func (e *inventoryEndpoints) checkMoveHosts(ctx context.Context, plan movePlan, src, dst *ssh.Client) string {
+	var gaps []string
+	for _, side := range []struct {
+		host    state.Host
+		client  *ssh.Client
+		feature string
+		label   string
+	}{
+		{plan.src, src, hostcheck.MigrationSource, "Source"},
+		{plan.dst, dst, hostcheck.MigrationDestination, "Destination"},
+	} {
+		if side.client == nil {
+			continue
+		}
+		rec, _, err := probeHost(ctx, side.host, sshRunner(side.client))
+		if err != nil {
+			gaps = append(gaps, side.label+" prerequisite check did not finish")
+			continue
+		}
+		e.jobs.recordCheck(rec)
+		if missing := rec.Result.Missing(side.feature); len(missing) > 0 {
+			gaps = append(gaps, side.label+" is missing "+strings.Join(missing, ", "))
+		}
+	}
+	if len(gaps) == 0 {
+		return ""
+	}
+	return fitProblem(strings.Join(gaps, ". ")+". Open Hosts & DNS to see how to install them.",
+		"Some prerequisites are missing on the source or destination. Open Hosts & DNS to see how to install them.")
 }

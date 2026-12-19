@@ -85,7 +85,21 @@ def docker(*args, **kwargs):
             check(mode == "success")
     else:
         raise RuntimeError(args)
+if mode == "symlink":
+    Path("config/link").symlink_to("config.yml")
+if mode == "disk":
+    os.statvfs = lambda path: type("S", (), {"f_bavail": 1, "f_frsize": 1})()
+if mode == "success":
+    backup.parent.mkdir(mode=0o700)
+    for i in range(4):
+        old_job = backup.parent / ("pabu-old%d" % i)
+        old_job.mkdir()
+        os.utime(old_job, (i, i))
 result = upgrade()
+if mode == "success":
+    assert sorted(p.name for p in backup.parent.iterdir()) == ["mock", "pabu-old1", "pabu-old2", "pabu-old3"]
+if mode == "backup":
+    assert not (backup / "config").exists()
 if mode in ("unhealthy", "unrecoverable"):
     assert sqlite3.connect(backup / db).execute("select id from app").fetchone() == (1,)
     assert sqlite3.connect(db).execute("select id from app").fetchone() == (2,)
@@ -98,7 +112,7 @@ else:
     assert not stopped
 assert result == expected, result
 `
-	for _, tc := range []struct{ mode, code string }{{"success", "0"}, {"pull", "20"}, {"backup", "21"}, {"unhealthy", "24"}, {"unrecoverable", "23"}} {
+	for _, tc := range []struct{ mode, code string }{{"success", "0"}, {"pull", "20"}, {"symlink", "20"}, {"disk", "20"}, {"backup", "21"}, {"unhealthy", "24"}, {"unrecoverable", "23"}} {
 		t.Run(tc.mode, func(t *testing.T) {
 			cmd := exec.Command(py, "-I", "-")
 			cmd.Dir = t.TempDir()
