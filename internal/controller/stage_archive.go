@@ -466,7 +466,7 @@ func (e *stagedArchiveEndpoints) publishDetailed(ctx context.Context, id string)
 		defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(workspace)) }()
 		if e.config.remote != nil {
 			stage = filepath.Join(workspace, "snapshot")
-			err = e.config.remote.capture(ctx, e.settings.inventory.db, stage, limits.MaxBytes)
+			err = e.config.remote.capture(ctx, e.settings.inventory.db, e.settings.inventory.jobs, stage, limits.MaxBytes)
 		} else if e.config.StackStageDirectory != "" {
 			stage, err = backup.StagePangolinBundle(ctx, e.config.SQLiteSourceDirectory, e.config.StackStageDirectory, workspace, limits)
 		} else {

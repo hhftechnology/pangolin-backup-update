@@ -228,7 +228,7 @@ func (e *inventoryEndpoints) startManagedMigration(w http.ResponseWriter, r *htt
 		defer release()
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Minute)
 		defer cancel()
-		runManagedMove(ctx, plan, source, dest, token, func(s moveStatus) {
+		e.runManagedMove(ctx, plan, source, dest, token, func(s moveStatus) {
 			s.Revision = id
 			e.jobs.reportMove(s)
 			if !s.Running && s.Outcome != "" {

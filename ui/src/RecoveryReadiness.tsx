@@ -138,11 +138,11 @@ export function ReadinessSummary({ data: health, error, loading, refresh }: {
                 </> : <ul className="flex flex-col gap-1">
                   {health.hostChecks.map(check => <li key={check.hostId} className="flex flex-wrap items-center gap-2">
                     <Text size="sm" weight="semibold">{check.hostName}</Text>
-                    <Badge className="max-w-full whitespace-normal" color={check.missing ? 'amber' : check.current ? 'emerald' : 'neutral'}>
-                      {check.missing ? check.missing + ' missing' : check.current ? 'Ready' : 'Check again'}
+                    <Badge className="max-w-full whitespace-normal" color={!check.current ? 'neutral' : check.missing ? 'amber' : 'emerald'}>
+                      {!check.current ? 'Check again' : check.missing ? check.missing + ' missing' : 'Ready'}
                     </Badge>
                   </li>)}
-                  {health.hostChecks.some(check => check.missing > 0) && <li><Link href="#hosts/vps">See install commands</Link></li>}
+                  <li><Link href="#hosts/vps">Check a VPS</Link></li>
                 </ul>}
               </dd>
             </Card>

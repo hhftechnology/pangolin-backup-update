@@ -93,6 +93,7 @@ export function ManagedMigration({ draft, digest, dashboard }: { draft: Rehearsa
       }
       if (!access) {
         setAccess(readAccess(await requestJson(path + '/preflight', { method: 'POST', timeoutMs: 60_000, body: keys })))
+        setChecks(undefined)
         return
       }
       const result = await requestJson(path, { method: 'POST', timeoutMs: 20000, body: {
@@ -114,7 +115,7 @@ export function ManagedMigration({ draft, digest, dashboard }: { draft: Rehearsa
   return <div className="flex min-w-0 flex-col gap-3 wrap-anywhere">
     <Heading level={4} size="base">Move the live stack</Heading>
     <Text>This operation stops the source, verifies an offline copy and starts the destination. DNS changes require current recovery proof, trusted dashboard HTTPS, matching resource markers, recent Newt handshakes and CrowdSec enforcement when enabled.</Text>
-    <Text color="subtle">Use a separate controller over HTTPS or localhost. Both hosts need Docker Compose, non-root SSH with passwordless sudo, GNU tools and free disk space. The source needs Python 3 and a trusted /opt/pangolin project named pangolin with local bind mounts, no symlinks or external data. The destination must be empty. Mounted rehearsal credentials are optional.</Text>
+    <Text color="subtle">Use a separate controller over HTTPS or localhost. Both hosts need Docker Compose, non-root SSH with passwordless sudo, GNU tools and free disk space. Both hosts need Python 3.8 or newer. The source needs a trusted /opt/pangolin project named pangolin with local bind mounts, no symlinks or external data. The destination must be empty. Mounted rehearsal credentials are optional.</Text>
     <Text color="subtle">Select every source record. Use individual Cloudflare DNS-only A names, one address per name, matching the public SSH IPv4 addresses. Include the dashboard. Freeze other changes and keep an independent backup.</Text>
     {problem && <Banner type="warning" title={problem} />}
     {checks && <div className="flex flex-col gap-3">

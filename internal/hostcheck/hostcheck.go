@@ -35,8 +35,8 @@ else
   v sudo missing
 fi
 if command -v python3 >/dev/null 2>&1; then
-  v python "$(python3 -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null || echo broken)"
-  if python3 -c 'import sqlite3' >/dev/null 2>&1; then v python_sqlite ok; else v python_sqlite missing; fi
+  v python "$(python3 -I -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null || echo broken)"
+  if python3 -I -c 'import sqlite3' >/dev/null 2>&1; then v python_sqlite ok; else v python_sqlite missing; fi
 else
   v python missing; v python_sqlite missing
 fi
@@ -45,14 +45,24 @@ if command -v docker >/dev/null 2>&1; then
   elif [ -n "$R" ] && $R docker info >/dev/null 2>&1; then v docker sudo
   elif docker info 2>&1 | grep -qi 'permission denied'; then v docker denied
   else v docker down; fi
-  if docker compose version >/dev/null 2>&1; then v compose ok; else v compose missing; fi
+  if docker compose version --short 2>/dev/null | grep -Eq '^v?([2-9]|[1-9][0-9]+)\.'; then v compose ok; else v compose missing; fi
 else
   v docker missing; v compose missing
 fi
-if tar --version 2>/dev/null | head -n 1 | grep -q GNU; then v gnu_tar ok; else v gnu_tar missing; fi
-if command -v ss >/dev/null 2>&1; then v ss ok; else v ss missing; fi
+if $R tar --acls --xattrs --version 2>/dev/null | head -n 1 | grep -q GNU; then v gnu_tar ok; else v gnu_tar missing; fi
+if $R bash -c 'exit 0' >/dev/null 2>&1; then v bash ok; else v bash missing; fi
+if $R sh -c 'for cmd in df du mv cut tail sort sha256sum find; do "$cmd" --version 2>/dev/null | grep -q GNU || exit 1; done'; then v tools ok; else v tools missing; fi
+if [ -n "$R" ] && $R python3 -I -c 'import sqlite3,sys; sys.exit(sys.version_info < (3,8))' >/dev/null 2>&1; then v sudo_sqlite ok; fi
+if $R python3 -I -c 'import grp,hashlib,json,pwd,ssl,sys; sys.exit(sys.version_info < (3,8))' >/dev/null 2>&1; then v move_python ok; else v move_python missing; fi
+if $R docker info >/dev/null 2>&1 && $R docker compose start --help 2>/dev/null | grep -q -- '--wait-timeout'; then v move_docker ok; else v move_docker missing; fi
+if ports=$($R ss -Hlnut 'sport = :80 or sport = :443 or sport = :51820 or sport = :21820' 2>/dev/null); then
+  v ss ok
+  if [ -z "$ports" ]; then v ports free; else v ports busy; fi
+else v ss missing; fi
+if $R test -e /opt/.pabu-stage || $R test -L /opt/.pabu-stage; then v stage busy; else v stage free; fi
+if $R test -e /opt/.pabu-source || $R test -L /opt/.pabu-source; then v source busy; else v source free; fi
 d=/opt/pangolin
-if [ -d "$d" ] || { [ -n "$R" ] && $R test -d "$d"; }; then v stack present; else v stack absent; fi
+if $R test -L "$d"; then v stack link; elif $R test -e "$d"; then v stack present; elif $R test -x /opt; then v stack absent; else v stack unknown; fi
 if [ -f "$d/docker-compose.yml" ] || { [ -n "$R" ] && $R test -f "$d/docker-compose.yml"; }; then v compose_file ok; else v compose_file missing; fi
 db="$d/config/db/db.sqlite"
 if [ -f "$db" ] && [ -r "$db" ] && [ -r "$d/config/db" ]; then v db readable
@@ -60,18 +70,18 @@ elif [ -n "$R" ] && $R test -f "$db"; then v db sudo
 elif [ -e "$db" ]; then v db unreadable
 else v db missing; fi
 if [ -d "$d" ] && [ -w "$d" ]; then v stack_write ok
-elif [ -n "$R" ] && $R test -d "$d"; then v stack_write sudo
+elif [ -n "$R" ] && $R test -d "$d" && $R test -w "$d"; then v stack_write sudo
 else v stack_write no; fi
-P=""
-if [ ! -r "$d/config" ] || [ ! -x "$d/config" ]; then P="$R"; fi
-if [ -d "$d/config" ] || { [ -n "$P" ] && $P test -d "$d/config"; }; then
-  if [ -n "$($P find "$d/config" -type l 2>/dev/null | head -n 1)" ]; then v config_links yes; else v config_links no; fi
-  v config_bytes "$($P du -sk "$d/config" 2>/dev/null | awk '{print $1*1024}')"
-  v stack_bytes "$($P du -sk "$d" 2>/dev/null | awk '{print $1*1024}')"
+if ! $R test -L "$d" && $R test -d "$d/config"; then
+  if links=$($R find "$d/config" -type l -print -quit 2>/dev/null); then
+    if [ -n "$links" ]; then v config_links yes; else v config_links no; fi
+  fi
+  if size=$($R du -sk "$d/config" 2>/dev/null); then
+    v config_bytes "$(printf '%s\n' "$size" | awk '{printf "%.0f", $1*1024}')"
+  fi
+  if size=$($R du -sb "$d" 2>/dev/null); then v stack_bytes "${size%%[[:space:]]*}"; fi
 fi
-t=/opt
-[ -d "$t" ] || t=/
-v opt_free "$(df -Pk "$t" 2>/dev/null | awk 'NR==2{print $4*1024}')"
+v opt_free "$(df -Pk /opt 2>/dev/null | awk 'NR==2{printf "%.0f", $4*1024}')"
 v done 1`
 
 // Facts are the probe's parsed answers.
@@ -90,7 +100,8 @@ const MaxOutput = 4 << 10
 // that is not a short plain token, so remote text never reaches the UI.
 func Parse(r io.Reader) (Facts, error) {
 	facts := Facts{}
-	scanner := bufio.NewScanner(io.LimitReader(r, MaxOutput))
+	limited := &io.LimitedReader{R: r, N: MaxOutput + 1}
+	scanner := bufio.NewScanner(limited)
 	for scanner.Scan() {
 		key, value, ok := strings.Cut(scanner.Text(), "=")
 		if !ok || !keyPattern.MatchString(key) || !valuePattern.MatchString(value) {
@@ -101,7 +112,7 @@ func Parse(r io.Reader) (Facts, error) {
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
-	if facts["done"] != "1" {
+	if limited.N == 0 || facts["done"] != "1" {
 		return nil, fmt.Errorf("incomplete host check output")
 	}
 	return facts, nil
@@ -158,18 +169,18 @@ func Family(f Facts) string {
 }
 
 var packageCommands = map[string]map[string]string{
-	"debian": {"python": "sudo apt-get update && sudo apt-get install -y python3", "tar": "sudo apt-get install -y tar",
+	"debian": {"docker": "sudo apt-get update && sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin", "bash": "sudo apt-get install -y bash", "tools": "sudo apt-get install -y coreutils findutils", "python": "sudo apt-get update && sudo apt-get install -y python3", "tar": "sudo apt-get install -y tar",
 		"ss": "sudo apt-get install -y iproute2", "compose": "sudo apt-get update && sudo apt-get install -y docker-compose-plugin",
 		"sudo": "su -c 'apt-get update && apt-get install -y sudo'"},
-	"rhel": {"python": "sudo dnf install -y python3", "tar": "sudo dnf install -y tar", "ss": "sudo dnf install -y iproute",
+	"rhel": {"docker": "sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin && sudo systemctl enable --now docker", "bash": "sudo dnf install -y bash", "tools": "sudo dnf install -y coreutils findutils", "python": "sudo dnf install -y python3", "tar": "sudo dnf install -y tar", "ss": "sudo dnf install -y iproute",
 		"compose": "sudo dnf install -y docker-compose-plugin", "sudo": "su -c 'dnf install -y sudo'"},
-	"alpine": {"python": "sudo apk add python3", "tar": "sudo apk add tar", "ss": "sudo apk add iproute2-ss",
+	"alpine": {"bash": "sudo apk add bash", "tools": "sudo apk add coreutils findutils", "python": "sudo apk add python3", "tar": "sudo apk add tar", "ss": "sudo apk add iproute2-ss",
 		"compose": "sudo apk add docker-cli-compose", "sudo": "su -c 'apk add sudo'",
 		"docker": "sudo apk add docker docker-cli-compose && sudo rc-update add docker default && sudo service docker start"},
-	"arch": {"python": "sudo pacman -S --needed python", "tar": "sudo pacman -S --needed tar", "ss": "sudo pacman -S --needed iproute2",
+	"arch": {"bash": "sudo pacman -S --needed bash", "tools": "sudo pacman -S --needed coreutils findutils", "python": "sudo pacman -S --needed python", "tar": "sudo pacman -S --needed tar", "ss": "sudo pacman -S --needed iproute2",
 		"compose": "sudo pacman -S --needed docker-compose", "sudo": "su -c 'pacman -S --needed sudo'",
 		"docker": "sudo pacman -S --needed docker docker-compose && sudo systemctl enable --now docker"},
-	"suse": {"python": "sudo zypper install -y python3", "tar": "sudo zypper install -y tar", "ss": "sudo zypper install -y iproute2",
+	"suse": {"bash": "sudo zypper install -y bash", "tools": "sudo zypper install -y coreutils findutils", "python": "sudo zypper install -y python3", "tar": "sudo zypper install -y tar", "ss": "sudo zypper install -y iproute2",
 		"compose": "sudo zypper install -y docker-compose", "sudo": "su -c 'zypper install -y sudo'",
 		"docker": "sudo zypper install -y docker docker-compose && sudo systemctl enable --now docker"},
 }
@@ -178,10 +189,7 @@ func install(family, what string) string {
 	if cmd := packageCommands[family][what]; cmd != "" {
 		return cmd
 	}
-	if what == "docker" && family != "unknown" {
-		return "curl -fsSL https://get.docker.com | sudo sh"
-	}
-	names := map[string]string{"python": "python3", "tar": "GNU tar", "ss": "iproute2 (ss)", "compose": "the Docker Compose v2 plugin", "sudo": "sudo", "docker": "Docker Engine"}
+	names := map[string]string{"bash": "Bash", "tools": "GNU coreutils and findutils", "python": "python3", "tar": "GNU tar", "ss": "iproute2 (ss)", "compose": "the Docker Compose v2 plugin", "sudo": "sudo", "docker": "Docker Engine"}
 	return "Install " + names[what] + " with your distribution's package manager."
 }
 
@@ -189,14 +197,14 @@ func sudoers(user string) string {
 	if !userPattern.MatchString(user) || user == "root" {
 		user = "<ssh-user>"
 	}
-	return fmt.Sprintf("echo '%[1]s ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/pabu-%[1]s && sudo chmod 0440 /etc/sudoers.d/pabu-%[1]s", user)
+	return fmt.Sprintf("Ask the VPS administrator to review NOPASSWD access for %s with visudo. Running managed scripts as root grants full control of this VPS.", user)
 }
 
 func addUser(family string) string {
 	if family == "debian" {
-		return "sudo adduser --disabled-password --gecos '' pabu && " + sudoers("pabu") + " && sudo install -d -m 700 -o pabu -g pabu /home/pabu/.ssh"
+		return "sudo adduser --disabled-password --gecos '' pabu && sudo install -d -m 700 -o pabu -g pabu /home/pabu/.ssh"
 	}
-	return "sudo useradd -m pabu && " + sudoers("pabu") + " && sudo install -d -m 700 -o pabu -g pabu /home/pabu/.ssh"
+	return "sudo useradd -m pabu && sudo install -d -m 700 -o pabu -g pabu /home/pabu/.ssh"
 }
 
 func number(f Facts, key string) (int64, bool) {
@@ -252,13 +260,14 @@ func Evaluate(f Facts, user string) Result {
 		sudoCheck.Fix = sudoers(user)
 	case "missing":
 		sudoCheck.Detail = "sudo is not installed"
-		sudoCheck.Fix = install(family, "sudo") + " && " + sudoers(user)
+		sudoCheck.Fix = install(family, "sudo")
 	default:
 		if !sudoCheck.OK {
 			sudoCheck.Fix = sudoers(user)
 		}
 	}
-	nonRoot := Check{ID: "non_root", Label: "A non-root SSH user", OK: !root}
+	uid, validUID := number(f, "uid")
+	nonRoot := Check{ID: "non_root", Label: "A non-root SSH user", OK: !root && validUID && uid > 0}
 	if !nonRoot.OK {
 		nonRoot.Detail = "This feature refuses to sign in as root"
 		nonRoot.Fix = "Create a dedicated user, add your public key to its ~/.ssh/authorized_keys and save it as the SSH user: " + addUser(family)
@@ -272,10 +281,7 @@ func Evaluate(f Facts, user string) Result {
 		docker.OK, docker.Detail = true, "Usable through sudo"
 	case "denied":
 		docker.Detail = "Installed, but the SSH user cannot use it"
-		docker.Fix = "Allow passwordless sudo: " + sudoers(user)
-		if userPattern.MatchString(user) && !root {
-			docker.Fix = "sudo usermod -aG docker " + user + "  (then sign in again), or allow passwordless sudo: " + sudoers(user)
-		}
+		docker.Fix = sudoers(user)
 	case "down":
 		docker.Detail = "Installed, but the Docker service is not running"
 		docker.Fix = "sudo systemctl enable --now docker"
@@ -290,6 +296,30 @@ func Evaluate(f Facts, user string) Result {
 	if !compose.OK {
 		compose.Fix = install(family, "compose")
 	}
+	if family == "debian" || family == "rhel" {
+		const repo = "Enable the official Docker package repository for this distribution first. Check for conflicting packages before installing."
+		if f["docker"] == "missing" {
+			docker.Detail += ". " + repo
+		}
+		if !compose.OK {
+			compose.Detail = repo
+		}
+	}
+	bash := Check{ID: "bash", Label: "Bash", OK: f["bash"] == "ok"}
+	if !bash.OK {
+		bash.Fix = install(family, "bash")
+	}
+	tools := Check{ID: "tools", Label: "GNU coreutils and findutils", OK: f["tools"] == "ok"}
+	if !tools.OK {
+		tools.Fix = install(family, "tools")
+	}
+	movePython := python
+	if python.OK && f["move_python"] != "ok" {
+		movePython.OK = false
+		movePython.Label = "Python 3.8+ with SSL and Unix account modules under sudo"
+		movePython.Detail = "The migration interpreter could not load its required modules."
+		movePython.Fix = install(family, "python")
+	}
 	tar := Check{ID: "gnu_tar", Label: "GNU tar", OK: f["gnu_tar"] == "ok"}
 	if !tar.OK {
 		tar.Fix = install(family, "tar")
@@ -298,6 +328,23 @@ func Evaluate(f Facts, user string) Result {
 	if !ss.OK {
 		ss.Fix = install(family, "ss")
 	}
+	moveCompose := compose
+	if docker.OK && compose.OK && f["move_docker"] != "ok" {
+		moveCompose.OK = false
+		moveCompose.Detail = "Check Docker access under sudo and Compose support for start --wait-timeout."
+		moveCompose.Fix = "Check the administrator's Docker and Compose installation with sudo -n docker compose start --help."
+	}
+	ports := Check{ID: "ports", Label: "Ports 80, 443, 51820 and 21820 available", OK: f["ports"] == "free"}
+	if !ports.OK {
+		ports.Fix = "Check listeners with sudo ss -lnutp on the receiving VPS. Resolve port conflicts before moving."
+	}
+	staging := func(id, path string) Check {
+		c := Check{ID: id, Label: path + " is unused", OK: f[id] == "free"}
+		if !c.OK {
+			c.Fix = "Review the previous move and preserve its recovery files before clearing this location."
+		}
+		return c
+	}
 	stack := Check{ID: "stack", Label: "Pangolin installed in /opt/pangolin", OK: f["stack"] == "present" && f["compose_file"] == "ok"}
 	if !stack.OK {
 		stack.Detail = "/opt/pangolin/docker-compose.yml was not found"
@@ -305,8 +352,8 @@ func Evaluate(f Facts, user string) Result {
 	}
 	empty := Check{ID: "stack_absent", Label: "/opt/pangolin is unused", OK: f["stack"] == "absent"}
 	if !empty.OK {
-		empty.Detail = "A folder already exists at /opt/pangolin"
-		empty.Fix = "Use a fresh VPS, or move the existing folder away after checking it is not in use: sudo mv /opt/pangolin /opt/pangolin.old"
+		empty.Detail = "Could not confirm that /opt/pangolin is unused"
+		empty.Fix = "Use a fresh VPS with an accessible /opt directory. Preserve any existing stack."
 	}
 	db := Check{ID: "db", Label: "Pangolin database is readable"}
 	switch f["db"] {
@@ -337,7 +384,7 @@ func Evaluate(f Facts, user string) Result {
 	space := func(id, label, key string, factor int64) Check {
 		c := Check{ID: id, Label: label}
 		size, ok := number(f, key)
-		if !ok || !freeOK {
+		if !ok || !freeOK || size > 1<<60 {
 			c.Detail = "Could not measure the stack size and free space"
 			c.Fix = sudoers(user)
 			return c
@@ -358,13 +405,42 @@ func Evaluate(f Facts, user string) Result {
 		freeDest.Fix = "Free disk space on the VPS (check with: df -h /opt), or grow the disk."
 	}
 
+	// The administrator's Python can differ from the SSH user's interpreter.
+	sqliteFor := func(sudo bool) Check {
+		if sudo && sqlite.OK && (f["sudo"] != "ok" || f["sudo_sqlite"] != "ok") {
+			return Check{ID: "sudo_sqlite", Label: "Python 3.8+ with sqlite3 under sudo", Fix: install(family, "python")}
+		}
+		return sqlite
+	}
 	features := map[string]Feature{
-		Backups:              feature(stack, db, python, sqlite),
-		Upgrades:             feature(nonRoot, stack, python, sqlite, docker, compose, write, links, space("disk", "Free space for the pre-update snapshot", "config_bytes", 2)),
-		MigrationSource:      feature(nonRoot, sudoCheck, stack, python, docker, compose, tar, space("disk", "Free space for the stack copy", "stack_bytes", 2)),
-		MigrationDestination: feature(nonRoot, sudoCheck, empty, python, docker, compose, tar, ss, freeDest),
+		Backups:              feature(stack, db, python, sqliteFor(DatabaseNeedsSudo(f))),
+		Upgrades:             feature(nonRoot, stack, db, python, sqliteFor(NeedsSudo(f)), docker, compose, write, links, space("disk", "Free space for the pre-update snapshot", "config_bytes", 2)),
+		MigrationSource:      feature(nonRoot, sudoCheck, stack, movePython, bash, tools, docker, moveCompose, tar, staging("source", "/opt/.pabu-source"), space("disk", "Free space for the stack copy", "stack_bytes", 2)),
+		MigrationDestination: feature(nonRoot, sudoCheck, empty, movePython, bash, tools, docker, moveCompose, tar, ss, ports, staging("stage", "/opt/.pabu-stage"), freeDest),
 	}
 	return Result{OS: osName, Family: family, Features: features}
+}
+
+// CheckMoveSpace applies the same capacity requirement as the offline copy
+// once the source and receiving host have been checked as a pair.
+func (r Result) CheckMoveSpace(source, destination Facts) {
+	size, ok := number(source, "stack_bytes")
+	free, measured := number(destination, "opt_free")
+	if !ok || size > 1<<60 || !measured {
+		return
+	}
+	needed := 3*size + (1 << 30)
+	dest := r.Features[MigrationDestination]
+	for i, c := range dest.Checks {
+		if c.ID == "disk" && free < needed {
+			dest.Ready = false
+			dest.Checks[i].OK = false
+			dest.Checks[i].Detail = "This move needs " + gib(needed) + ", " + gib(free) + " free on /opt"
+			dest.Checks[i].Fix = "Free space on the receiving VPS or grow its disk, then check the move again."
+			r.Features[MigrationDestination] = dest
+			return
+		}
+	}
 }
 
 func feature(checks ...Check) Feature {

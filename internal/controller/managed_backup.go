@@ -91,6 +91,7 @@ func (m *Managed) checkSource(parent context.Context, in workerChange) (*remoteS
 	defer cancel()
 	rec, facts, err := probeHost(ctx, h, b.run)
 	if err != nil {
+		m.jobs.failedCheck(h)
 		return nil, errors.New("could not sign in to the VPS. Check the SSH user, key and pinned host fingerprint")
 	}
 	m.jobs.recordCheck(rec)
@@ -184,7 +185,29 @@ func (b *remoteSource) run(ctx context.Context, command string, out io.Writer) e
 	return s.Run(command)
 }
 
-func (b *remoteSource) capture(ctx context.Context, store inventoryStore, stage string, limit int64) error {
+// Recheck on each capture as well as on the background schedule. Never
+// silently elevate the snapshot command beyond the original enrollment.
+func (b *remoteSource) checkBackupHost(ctx context.Context, jobs *operationHistory, db any) (hostCheckRecord, error) {
+	rec, facts, err := probeHost(ctx, b.Host, b.run)
+	if err != nil {
+		jobs.failedCheck(b.Host)
+		return hostCheckRecord{}, err
+	}
+	if hostcheck.DatabaseNeedsSudo(facts) != b.Sudo && rec.Result.Features[hostcheck.Backups].Ready {
+		feature := rec.Result.Features[hostcheck.Backups]
+		feature.Ready = false
+		feature.Checks = append(feature.Checks, hostcheck.Check{ID: "backup_access", Label: "Database access changed", Fix: "Review the new database permissions and activate the backup source again in Settings."})
+		rec.Result.Features[hostcheck.Backups] = feature
+	}
+	previous := jobs.check(rec.HostID)
+	jobs.recordCheck(rec)
+	if backupsNewlyMissing(previous, rec) {
+		recordAudit(db, "host_prerequisites_missing", fmt.Sprintf("host %d backups", rec.HostID))
+	}
+	return rec, nil
+}
+
+func (b *remoteSource) capture(ctx context.Context, store inventoryStore, jobs *operationHistory, stage string, limit int64) error {
 	release, ok := beginHostOperation()
 	if !ok {
 		return errors.New("host operation busy")
@@ -193,6 +216,15 @@ func (b *remoteSource) capture(ctx context.Context, store inventoryStore, stage 
 	h, err := store.Host(ctx, b.Host.ID)
 	if err != nil || h != b.Host {
 		return errors.New("VPS enrollment changed")
+	}
+	probe, cancel := context.WithTimeout(ctx, hostCheckTimeout)
+	rec, err := b.checkBackupHost(probe, jobs, store)
+	cancel()
+	if err != nil {
+		return errors.New("backup prerequisite check did not finish")
+	}
+	if summary := missingSummary(rec.Result, hostcheck.Backups); summary != "" {
+		return errors.New(summary)
 	}
 	dir := filepath.Join(stage, "config", "db")
 	if err := os.MkdirAll(dir, 0700); err != nil {

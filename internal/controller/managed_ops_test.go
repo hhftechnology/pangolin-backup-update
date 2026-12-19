@@ -27,7 +27,7 @@ import (
 )
 
 // readyHostFacts is a probe answer from a host that has everything installed.
-const readyHostFacts = "os_id=debian\nos_version=12\nuid=1000\nsudo=ok\npython=3.11\npython_sqlite=ok\ndocker=ok\ncompose=ok\ngnu_tar=ok\nss=ok\nstack=present\ncompose_file=ok\ndb=readable\nstack_write=ok\nconfig_links=no\nconfig_bytes=1048576\nstack_bytes=2097152\nopt_free=21474836480\ndone=1\n"
+const readyHostFacts = "os_id=debian\nos_version=12\nuid=1000\nsudo=ok\nsudo_sqlite=ok\npython=3.11\npython_sqlite=ok\ndocker=ok\ncompose=ok\nbash=ok\ntools=ok\nmove_python=ok\nmove_docker=ok\nports=free\nstage=free\nsource=free\ngnu_tar=ok\nss=ok\nstack=present\ncompose_file=ok\ndb=readable\nstack_write=ok\nconfig_links=no\nconfig_bytes=1048576\nstack_bytes=2097152\nopt_free=21474836480\ndone=1\n"
 
 const fixtureOrigin = "http://127.0.0.1:8088"
 const fixtureToken = "synthetic-operator-fixture-for-managed-operations"

@@ -43,6 +43,11 @@ describe('host prerequisite checks', () => {
     expect(featuresForRole('destination')).toEqual(['migrationDestination'])
     expect(featuresForRole('source')).toEqual(['backups', 'upgrades', 'migrationSource'])
     expect(featuresForRole('either')).toHaveLength(4)
+    const report = parseHostCheck(raw)
+    for (const unused of [true, false]) {
+      report.features.migrationDestination = { ready: unused, checks: [{ id: 'stack_absent', label: 'Unused', ok: unused }] }
+      expect(featuresForRole('either', report)).toEqual(featuresForRole(unused ? 'destination' : 'source'))
+    }
   })
 
   it('shows copyable commands for runnable fixes and plain text for advice', () => {
@@ -53,6 +58,9 @@ describe('host prerequisite checks', () => {
     expect(html).toContain('Copy command')
     expect(html).toContain('Free disk space on the VPS')
     expect(html).toContain('Check again')
+    const changed = renderToStaticMarkup(<HostPrerequisites host={{ ...host, revision: 3 }} report={check} onChecked={() => undefined} />)
+    expect(changed).toContain('Check this VPS again')
+    expect(changed).not.toContain('apt-get')
     const saved = renderToStaticMarkup(<HostPrerequisites host={host} savedKey onChecked={() => undefined} />)
     expect(saved).toContain('Uses the saved backup key')
     expect(saved).toContain('Not checked yet')

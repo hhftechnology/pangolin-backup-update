@@ -25,7 +25,11 @@ export const featureLabels: Record<FeatureName, string> = {
 }
 
 /** Features that matter for a host in this role, so a destination never shows backup gaps. */
-export function featuresForRole(role: HostRole | undefined): FeatureName[] {
+export function featuresForRole(role: HostRole | undefined, report?: HostCheck): FeatureName[] {
+  if (role === 'either' && report) {
+    const unused = report.features.migrationDestination?.checks.find(c => c.id === 'stack_absent')
+    if (unused) return featuresForRole(unused.ok ? 'destination' : 'source')
+  }
   if (role === 'destination') return ['migrationDestination']
   if (role === 'source') return ['backups', 'upgrades', 'migrationSource']
   return [...featureNames]

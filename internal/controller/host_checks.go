@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -27,6 +26,7 @@ const (
 
 // hostCheckRecord is the latest prerequisite report for one saved host.
 type hostCheckRecord struct {
+	Failed    bool             `json:"failed,omitempty"`
 	HostID    int64            `json:"hostId"`
 	Revision  int64            `json:"revision"`
 	CheckedAt time.Time        `json:"checkedAt"`
@@ -58,6 +58,22 @@ func (h *operationHistory) recordCheck(rec hostCheckRecord) {
 	}
 }
 
+// A failed refresh must not leave a green report on the dashboard.
+func (h *operationHistory) failedCheck(host state.Host) {
+	if h == nil {
+		return
+	}
+	h.Lock()
+	defer h.Unlock()
+	if rec, ok := h.Checks[host.ID]; ok && rec.Revision == host.Revision && !rec.Failed {
+		rec.Failed = true
+		h.Checks[host.ID] = rec
+		if h.persist() != nil {
+			slog.Warn("Could not persist failed prerequisite check")
+		}
+	}
+}
+
 func (h *operationHistory) checks() []hostCheckRecord {
 	if h == nil {
 		return nil
@@ -74,15 +90,15 @@ func (h *operationHistory) checks() []hostCheckRecord {
 
 // boundedBuffer keeps at most limit bytes and fails the remote copy after that.
 type boundedBuffer struct {
-	bytes.Buffer
+	buf   bytes.Buffer
 	limit int
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > b.limit {
+	if b.buf.Len()+len(p) > b.limit {
 		return 0, errors.New("unexpected remote output")
 	}
-	return b.Buffer.Write(p)
+	return b.buf.Write(p)
 }
 
 // probeHost runs the read-only prerequisite probe through run and evaluates it.
@@ -91,7 +107,7 @@ func probeHost(ctx context.Context, h state.Host, run func(context.Context, stri
 	if err := run(ctx, hostcheck.Command(), out); err != nil {
 		return hostCheckRecord{}, nil, err
 	}
-	facts, err := hostcheck.Parse(out)
+	facts, err := hostcheck.Parse(&out.buf)
 	if err != nil {
 		return hostCheckRecord{}, nil, err
 	}
@@ -160,7 +176,9 @@ func (e *inventoryEndpoints) hostCheckViews(ctx context.Context) ([]hostCheckVie
 		if i < 0 {
 			continue
 		}
-		views = append(views, hostCheckView{hostCheckRecord: rec, HostName: hosts[i].Name, Role: hosts[i].Role, Current: hosts[i].Revision == rec.Revision})
+		age := time.Since(rec.CheckedAt)
+		current := !rec.Failed && hosts[i].Revision == rec.Revision && age >= 0 && age < 2*backupHostInterval
+		views = append(views, hostCheckView{hostCheckRecord: rec, HostName: hosts[i].Name, Role: hosts[i].Role, Current: current})
 	}
 	return views, nil
 }
@@ -231,12 +249,14 @@ func (e *inventoryEndpoints) checkHostPrerequisites(w http.ResponseWriter, r *ht
 	defer cancel()
 	client, err := dialPinned(ctx, h, signer)
 	if err != nil {
+		e.jobs.failedCheck(h)
 		problem(w, http.StatusBadGateway, "Could not sign in. Check the SSH user, key and pinned host fingerprint")
 		return
 	}
 	defer func() { _ = client.Close() }()
 	rec, _, err := probeHost(ctx, h, sshRunner(client))
 	if err != nil {
+		e.jobs.failedCheck(h)
 		problem(w, http.StatusBadGateway, "Signed in, but the prerequisite check did not finish. Check that the VPS runs Linux with a POSIX shell")
 		return
 	}
@@ -261,15 +281,8 @@ func watchBackupHost(ctx context.Context, b *remoteSource, jobs *operationHistor
 	check := func() {
 		probe, cancel := context.WithTimeout(ctx, hostCheckTimeout)
 		defer cancel()
-		rec, _, err := probeHost(probe, b.Host, b.run)
-		if err != nil {
+		if _, err := b.checkBackupHost(probe, jobs, db); err != nil {
 			slog.Warn("backup host prerequisite check failed")
-			return
-		}
-		previous := jobs.check(rec.HostID)
-		jobs.recordCheck(rec)
-		if backupsNewlyMissing(previous, rec) {
-			recordAudit(db, "host_prerequisites_missing", fmt.Sprintf("host %d backups", rec.HostID))
 		}
 	}
 	check()

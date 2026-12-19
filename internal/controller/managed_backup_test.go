@@ -85,6 +85,10 @@ func TestRemoteSourceCapture(t *testing.T) {
 	snapshot := sqliteFixtureBytes(t)
 	reply := snapshot
 	b := &remoteSource{Host: host, transport: func(_ context.Context, _ *remoteSource, cmd string, w io.Writer) error {
+		if cmd == hostcheck.Command() {
+			_, err := io.WriteString(w, readyHostFacts)
+			return err
+		}
 		if cmd != snapshotSQLite {
 			return errors.New("unexpected command")
 		}
@@ -92,35 +96,67 @@ func TestRemoteSourceCapture(t *testing.T) {
 		return err
 	}}
 	stage := filepath.Join(t.TempDir(), "stage")
-	if err := b.capture(t.Context(), f.db, stage, 1<<20); err != nil {
+	if err := b.capture(t.Context(), f.db, f.m.jobs, stage, 1<<20); err != nil {
 		t.Fatalf("capture: %v", err)
 	}
 	if data, err := os.ReadFile(filepath.Join(stage, "config", "db", "db.sqlite")); err != nil || len(data) != len(snapshot) {
 		t.Fatalf("snapshot not staged: %v", err)
 	}
-	if err := b.capture(t.Context(), f.db, stage, 1<<20); err == nil {
+	if err := b.capture(t.Context(), f.db, f.m.jobs, stage, 1<<20); err == nil {
 		t.Fatal("capture replaced an existing snapshot")
 	}
-	if err := b.capture(t.Context(), f.db, filepath.Join(t.TempDir(), "small"), 16); err == nil {
+	if err := b.capture(t.Context(), f.db, f.m.jobs, filepath.Join(t.TempDir(), "small"), 16); err == nil {
 		t.Fatal("snapshot over the limit accepted")
 	}
 	reply = []byte(strings.Repeat("x", 200))
-	if err := b.capture(t.Context(), f.db, filepath.Join(t.TempDir(), "bad"), 1<<20); err == nil {
+	if err := b.capture(t.Context(), f.db, f.m.jobs, filepath.Join(t.TempDir(), "bad"), 1<<20); err == nil {
 		t.Fatal("non-SQLite snapshot accepted")
 	}
 	changed := *b
 	changed.Host.SSHUser = "other"
-	if err := changed.capture(t.Context(), f.db, filepath.Join(t.TempDir(), "changed"), 1<<20); err == nil || !strings.Contains(err.Error(), "enrollment changed") {
+	if err := changed.capture(t.Context(), f.db, f.m.jobs, filepath.Join(t.TempDir(), "changed"), 1<<20); err == nil || !strings.Contains(err.Error(), "enrollment changed") {
 		t.Fatalf("changed host: %v", err)
 	}
 	release, ok := beginHostOperation()
 	if !ok {
 		t.Fatal("host operation already running")
 	}
-	err = b.capture(t.Context(), f.db, filepath.Join(t.TempDir(), "busy"), 1<<20)
+	err = b.capture(t.Context(), f.db, f.m.jobs, filepath.Join(t.TempDir(), "busy"), 1<<20)
 	release()
 	if err == nil || !strings.Contains(err.Error(), "busy") {
 		t.Fatalf("capture during another operation: %v", err)
+	}
+}
+
+func TestCaptureRechecksAccessBeforeWriting(t *testing.T) {
+	f := newManagedFixture(t, nil)
+	host, err := f.db.PutHost(t.Context(), state.Host{Name: "Source", Role: "source", IP: "1.1.1.1", SSHPort: 22, SSHUser: "pabu", HostKeyFingerprint: "SHA256:" + strings.Repeat("A", 43)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ before, after, want string }{
+		{"python=3.11", "python=missing", "Python"},
+		{"db=readable", "db=sudo", "Database access changed"},
+		{"done=1", "", "did not finish"},
+	} {
+		b := &remoteSource{Host: host, transport: func(_ context.Context, _ *remoteSource, cmd string, w io.Writer) error {
+			if cmd != hostcheck.Command() {
+				t.Fatal("ran snapshot despite missing prerequisites")
+			}
+			_, err := io.WriteString(w, strings.Replace(readyHostFacts, tc.before, tc.after, 1))
+			return err
+		}}
+		stage := filepath.Join(t.TempDir(), "snapshot")
+		if err := b.capture(t.Context(), f.db, f.m.jobs, stage, 1<<20); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("wanted %q, got %v", tc.want, err)
+		}
+		if _, err := os.Stat(stage); !os.IsNotExist(err) {
+			t.Fatal("created snapshot directory")
+		}
+		rec := f.m.jobs.check(host.ID)
+		if rec == nil || rec.Failed != (tc.after == "") || rec.Result.Features[hostcheck.Backups].Ready {
+			t.Fatal("prerequisite failure missing on dashboard")
+		}
 	}
 }
 

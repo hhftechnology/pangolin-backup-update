@@ -19,7 +19,7 @@ import { Heading, Text } from './yads/components/Text'
 function FixCommand({ check }: { check: PrerequisiteCheck }) {
   const command = check.fix ?? ''
   // A fix that starts with a word like "Install" or "Free" is advice, not a command.
-  const runnable = /^(sudo |su -c |curl |echo |apk |apt|dnf |pacman |zypper )/.test(command)
+  const runnable = /^(sudo (apt-get|dnf|apk|pacman|zypper|systemctl|rc-update) |su -c )/.test(command)
   return <li className="flex min-w-0 flex-col gap-1">
     <Text weight="semibold">{check.label}</Text>
     {check.detail && <Text color="subtle" size="sm">{check.detail}</Text>}
@@ -55,8 +55,9 @@ export function HostPrerequisites({ host, report, savedKey = false, onChecked, d
   const [key, setKey] = useState<File>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const shown = features ?? featuresForRole(host.role)
-  const missing = report ? missingChecks(report, shown) : []
+  const current = report?.current && host.revision === report.revision && !error
+  const shown = features ?? featuresForRole(host.role, report)
+  const missing = report && current ? missingChecks(report, shown) : []
 
   async function check() {
     if (busy || disabled || !host.revision) return
@@ -79,9 +80,9 @@ export function HostPrerequisites({ host, report, savedKey = false, onChecked, d
       {report && <Text color="subtle" size="sm">{report.os} · checked {formatDateTime(report.checkedAt)}</Text>}
     </div>
     {!report && <Text color="subtle">Not checked yet. The controller signs in over SSH and only reads what is installed.</Text>}
-    {report && !report.current && <Banner type="warning" title="This VPS changed after the last check. Check again." />}
-    {report && <FeatureBadges check={report} features={shown} />}
-    {report && missing.length === 0 && <Text>Everything these features need is installed.</Text>}
+    {report && !current && <Banner type="warning" title="The previous report may be out of date. Check this VPS again." />}
+    {report && current && <FeatureBadges check={report} features={shown} />}
+    {report && current && shown.every(name => report.features[name]?.ready) && missing.length === 0 && <Text>Everything these features need is installed.</Text>}
     {missing.length > 0 && <>
       <Text>Run these on the VPS as an administrator, then check again.</Text>
       <ul className="flex flex-col gap-3">{missing.map(c => <FixCommand key={c.id + c.label} check={c} />)}</ul>
@@ -106,25 +107,29 @@ export function HostReadinessList({ checks, hosts, backupHostId }: { checks: Hos
   return <ul className="flex flex-col gap-2">
     {checks.map(check => <li key={check.hostId} className="flex min-w-0 flex-col gap-1">
       <div className="flex flex-wrap items-center gap-2">
-        <Icon icon={featureListFor(check, hosts).every(name => check.features[name]?.ready !== false) ? CheckCircle2 : CircleAlert} />
-        <Text weight="semibold">{check.hostName}</Text>
+        <Icon icon={check.current && featureListFor(check, hosts).every(name => check.features[name]?.ready) ? CheckCircle2 : CircleAlert} />
+        <Text weight="semibold">{check.hostName} · {check.os}</Text>
         {check.hostId === backupHostId && <Badge color="blue">Backup source</Badge>}
         {!check.current && <Badge color="amber">Changed since check</Badge>}
       </div>
-      <FeatureBadges check={check} features={featureListFor(check, hosts)} />
+      {check.current && <>
+        <FeatureBadges check={check} features={featureListFor(check, hosts)} />
+        <MissingList title={check.hostName} check={check} features={featureListFor(check, hosts)} />
+      </>}
     </li>)}
   </ul>
 }
 
 function featureListFor(check: HostCheck, hosts?: Host[]): FeatureName[] {
-  return featuresForRole(hosts?.find(h => h.id === check.hostId)?.role)
+  return featuresForRole(hosts?.find(h => h.id === check.hostId)?.role, check)
 }
 
 /** Read-only list of what one host is missing for the given features. */
 export function MissingList({ title, check, features }: { title: string; check?: HostCheck; features: readonly FeatureName[] }) {
   if (!check) return <Text color="subtle">{title}: not checked yet.</Text>
+  if (!check.current || features.some(name => !check.features[name])) return <Text color="subtle">{title}: check this VPS again.</Text>
   const missing = missingChecks(check, features)
-  if (!missing.length) return <Text>{title}: everything needed is installed.</Text>
+  if (!missing.length) return <Text>{title}: {features.every(name => check.features[name]?.ready) ? 'everything needed is installed.' : 'check this VPS again.'}</Text>
   return <div className="flex min-w-0 flex-col gap-2">
     <Text weight="semibold">{title} is missing:</Text>
     <ul className="flex flex-col gap-3">{missing.map(c => <FixCommand key={c.id + c.label} check={c} />)}</ul>

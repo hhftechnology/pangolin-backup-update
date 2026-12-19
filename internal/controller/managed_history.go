@@ -27,7 +27,7 @@ func openHistory(path string) (*operationHistory, error) {
 	if os.IsNotExist(err) {
 		return h, nil
 	}
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 512<<10 {
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > 2<<20 {
 		return nil, errors.New("invalid operation history")
 	}
 	data, err := os.ReadFile(path)

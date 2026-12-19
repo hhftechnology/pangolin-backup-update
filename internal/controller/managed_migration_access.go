@@ -25,7 +25,7 @@ type moveAccess struct {
 	Mode    string `json:"mode"`
 }
 
-const readMoveAccess = `python3 -c '
+const readMoveAccess = `python3 -I -c '
 import grp,json,os,pwd,stat
 path="/opt/pangolin"
 s=os.lstat(path)
@@ -35,7 +35,7 @@ if mode & 0o700 != 0o700 or mode & 0o7002: raise SystemExit(1)
 print(json.dumps(dict(path=path,owner=pwd.getpwuid(s.st_uid).pw_name,group=grp.getgrgid(s.st_gid).gr_name,uid=s.st_uid,gid=s.st_gid,mode=format(mode,"04o"))))
 '`
 
-const checkMoveAccess = `python3 -c '
+const checkMoveAccess = `python3 -I -c '
 import grp,json,os,pwd,sys
 a=json.load(sys.stdin)
 if os.geteuid()!=0 or os.environ.get("SUDO_USER")!=a["sshUser"]: sys.exit(1)
@@ -69,7 +69,7 @@ func verifyAccess(src, dst moveHost, user string) (moveAccess, bool) {
 }
 
 func (e *inventoryEndpoints) reviewMoveAccess(w http.ResponseWriter, r *http.Request, plan movePlan, review moveReview, source, dest ssh.Signer) {
-	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
 	defer cancel()
 	src, err := dialMove(ctx, plan.src, source)
 	if err != nil {
@@ -110,6 +110,7 @@ func (e *inventoryEndpoints) reviewMoveAccess(w http.ResponseWriter, r *http.Req
 // and saves the reports for the dashboard. It returns a summary of any gap.
 func (e *inventoryEndpoints) checkMoveHosts(ctx context.Context, plan movePlan, src, dst *ssh.Client) string {
 	var gaps []string
+	var sourceFacts hostcheck.Facts
 	for _, side := range []struct {
 		host    state.Host
 		client  *ssh.Client
@@ -122,10 +123,16 @@ func (e *inventoryEndpoints) checkMoveHosts(ctx context.Context, plan movePlan, 
 		if side.client == nil {
 			continue
 		}
-		rec, _, err := probeHost(ctx, side.host, sshRunner(side.client))
+		rec, facts, err := probeHost(ctx, side.host, sshRunner(side.client))
 		if err != nil {
+			e.jobs.failedCheck(side.host)
 			gaps = append(gaps, side.label+" prerequisite check did not finish")
 			continue
+		}
+		if side.feature == hostcheck.MigrationSource {
+			sourceFacts = facts
+		} else {
+			rec.Result.CheckMoveSpace(sourceFacts, facts)
 		}
 		e.jobs.recordCheck(rec)
 		if missing := rec.Result.Missing(side.feature); len(missing) > 0 {

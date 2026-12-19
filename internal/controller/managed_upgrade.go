@@ -110,6 +110,8 @@ func (e *inventoryEndpoints) applyManagedUpgrade(w http.ResponseWriter, r *http.
 			s.State, check = runUpgrade(ctx, host, peer, signer, installed, s.Target, s.Backup)
 			if check != nil {
 				e.jobs.recordCheck(*check)
+			} else if s.State == "connection_failed" {
+				e.jobs.failedCheck(host)
 			}
 			if s.State == "prerequisites_missing" || s.State == "connection_failed" {
 				s.Backup = ""

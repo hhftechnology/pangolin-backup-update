@@ -19,7 +19,7 @@ type moveProvider interface {
 // observeDNS checks public DNS before a move. Tests replace it.
 var observeDNS = dnsobserve.Check
 
-func runManagedMove(ctx context.Context, p movePlan, source, dest ssh.Signer, token string, report func(moveStatus)) {
+func (e *inventoryEndpoints) runManagedMove(ctx context.Context, p movePlan, source, dest ssh.Signer, token string, report func(moveStatus)) {
 	src, err := dialMove(ctx, p.src, source)
 	if err != nil {
 		report(moveStatus{Stage: "Source SSH identity or authentication", Outcome: "unchanged"})
@@ -41,6 +41,13 @@ func runManagedMove(ctx context.Context, p movePlan, source, dest ssh.Signer, to
 			report(moveStatus{Stage: "Public source DNS for " + d.Name, Outcome: "unchanged"})
 			return
 		}
+	}
+	// A reviewed VPS can lose a prerequisite before the operator confirms.
+	checkCtx, cancel := context.WithTimeout(ctx, 2*hostCheckTimeout)
+	defer cancel()
+	if gaps := e.checkMoveHosts(checkCtx, p, src.Client, dst.Client); gaps != "" {
+		report(moveStatus{Stage: "VPS prerequisites changed. Review Hosts & DNS.", Outcome: "unchanged"})
+		return
 	}
 	executeMove(ctx, p, src, dst, newMoveDNS(token), probe, report)
 }

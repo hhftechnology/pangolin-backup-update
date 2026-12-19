@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,6 +72,23 @@ func readCredential(name string) (string, error) {
 	return token, nil
 }
 
+// Only a fresh Compose installation can bootstrap an operator credential.
+// Never replace a missing password for an existing controller.
+func bootstrapOperator(path, statePath string) error {
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		return err
+	}
+	if _, err := os.Lstat(statePath); !os.IsNotExist(err) {
+		return errors.New("operator credential missing for existing state, restore the original credential")
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(f, rand.Text()+rand.Text())
+	return errors.Join(err, f.Sync(), f.Close())
+}
+
 func controllerListen(listen, origin string, privateBind bool) (*net.TCPAddr, error) {
 	addr, err := net.ResolveTCPAddr("tcp", listen)
 	if err != nil || addr.Port == 0 {
@@ -92,6 +110,7 @@ var knownEnvVars = map[string]bool{
 	"PABU_PROJECT":                         true,
 	"PABU_BACKUP_DIRECTORY":                true,
 	"PABU_OPERATOR_TOKEN_FILE":             true,
+	"PABU_GENERATE_OPERATOR_TOKEN":         true,
 	"PABU_UI_DIRECTORY":                    true,
 	"PABU_STATE_PATH":                      true,
 	"PABU_READ_ONLY":                       true,
@@ -216,7 +235,17 @@ func run(ctx context.Context) (result error) {
 	if !controller.ValidBackupDirectory(directory) {
 		return errors.New("PABU_BACKUP_DIRECTORY must be a normalized absolute subdirectory")
 	}
-	token, err := readCredential(env("PABU_OPERATOR_TOKEN_FILE", "/run/secrets/operator_token"))
+	statePath := env("PABU_STATE_PATH", "/data/controller.sqlite")
+	tokenPath := env("PABU_OPERATOR_TOKEN_FILE", "/run/secrets/operator_token")
+	if env("PABU_GENERATE_OPERATOR_TOKEN", "") == "1" {
+		if tokenPath != "/data/operator_token" || statePath != "/data/controller.sqlite" {
+			return errors.New("generated credentials require the standard Compose data paths")
+		}
+		if err := bootstrapOperator(tokenPath, statePath); err != nil {
+			return err
+		}
+	}
+	token, err := readCredential(tokenPath)
 	if err != nil {
 		return err
 	}
@@ -229,7 +258,6 @@ func run(ctx context.Context) (result error) {
 			result = errors.Join(result, errors.New("could not close UI directory"))
 		}
 	}()
-	statePath := env("PABU_STATE_PATH", "/data/controller.sqlite")
 	db, err := state.Open(statePath)
 	if err != nil {
 		return fmt.Errorf("open controller state: %w", err)

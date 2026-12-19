@@ -60,6 +60,7 @@ let selectivePreviewRequests = []
 let selectivePreviewMode = 'review'
 let overviewMode = 'ok'
 let healthMode = 'ok'
+let prerequisiteChecks = []
 let unblock
 
 async function capture(page, name) {
@@ -128,10 +129,17 @@ before(async () => {
     if (req.url.startsWith('/api/v1/managed-migration/') && req.method === 'GET') {
       return res.writeHead(200).end(JSON.stringify({ revision: Number(req.url.split('/').pop()), stage: 'idle', running: false, changed: 0, outcome: '' }))
     }
+    if (req.url === '/api/v1/host-checks' && req.method === 'GET') {
+      return res.writeHead(200).end(JSON.stringify({ checks: prerequisiteChecks }))
+    }
     if (req.url === '/api/v1/health' && req.method === 'GET') {
       if (healthMode === 'failed') return res.writeHead(503).end()
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
         ok: true,
+        hostChecks: prerequisiteChecks.map(({ hostId, hostName, current, checkedAt, result }) => ({
+          hostId, hostName, current, checkedAt, backupHost: hostId === 1, missing: 1,
+          ready: Object.fromEntries(Object.entries(result.features).map(([k, v]) => [k, v.ready])),
+        })),
         backupStale: healthMode === 'overdue',
         scheduleEnabled: scheduleMode !== 'off',
         schedulePaused: schedulePause.paused,
@@ -403,6 +411,7 @@ async function withPage(run) {
     await context.close()
     overviewMode = 'ok'
     healthMode = 'ok'
+    prerequisiteChecks = []
     settingsMode = 'ok'
     overview = { ...originalOverview }
     entries = []
@@ -420,6 +429,32 @@ async function withPage(run) {
     unblock = undefined
   }
 }
+
+test('Overview separates missing move tools from backup readiness and shows the receiving VPS command', () => withPage(async page => {
+  const destination = { ...sampleVPS, id: 2, name: 'Next VPS', ip: '9.9.9.9', role: 'destination', hostKeyFingerprint: 'SHA256:' + 'B'.repeat(43) }
+  inventoryHosts = [sampleVPS, destination]
+  const gap = (label, fix) => ({ ready: false, checks: [{ id: label, label, ok: false, fix }] })
+  const ready = { ready: true, checks: [] }
+  prerequisiteChecks = inventoryHosts.map(h => ({
+    hostId: h.id, hostName: h.name, revision: h.revision, current: true, checkedAt: '2026-12-19T06:00:00Z',
+    result: h.id === 1
+      ? { os: 'debian 12', features: { backups: ready, upgrades: ready, migrationSource: gap('GNU tar', 'sudo apt-get install -y tar') } }
+      : { os: 'ubuntu 24.04', features: { migrationDestination: gap('Python', 'sudo apt-get install -y python3') } },
+  }))
+  await page.setViewport({ width: 390, height: 850 })
+  await page.goto(origin)
+  await page.waitForSelector('[aria-label="Copy the command that fixes Python"]', { timeout: 5000 })
+  const text = await page.$eval('main', el => el.innerText)
+  assert.match(text, /Next VPS · ubuntu 24.04/)
+  assert.match(text, /sudo apt-get install -y python3/)
+  assert.match(text, /sudo apt-get install -y tar/)
+  assert.doesNotMatch(text, /Check backup prerequisites|next backup will fail/)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+  prerequisiteChecks[1].current = false
+  await page.reload()
+  await page.waitForSelector('[aria-label="Copy the command that fixes GNU tar"]')
+  assert.equal(await page.$('[aria-label="Copy the command that fixes Python"]'), null)
+}))
 
 test('Overview prioritizes overdue backups and unknown status over incomplete setup', () => withPage(async page => {
   healthMode = 'overdue'

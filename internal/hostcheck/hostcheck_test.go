@@ -1,15 +1,17 @@
 package hostcheck
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func good() Facts {
 	return Facts{
-		"os_id": "ubuntu", "os_like": "debian", "os_version": "24.04", "uid": "1000", "sudo": "ok",
-		"python": "3.12", "python_sqlite": "ok", "docker": "ok", "compose": "ok", "gnu_tar": "ok", "ss": "ok",
+		"os_id": "ubuntu", "os_like": "debian", "os_version": "24.04", "uid": "1000", "sudo": "ok", "sudo_sqlite": "ok",
+		"bash": "ok", "tools": "ok", "move_python": "ok", "ports": "free", "move_docker": "ok", "stage": "free", "source": "free", "python": "3.12", "python_sqlite": "ok", "docker": "ok", "compose": "ok", "gnu_tar": "ok", "ss": "ok",
 		"stack": "present", "compose_file": "ok", "db": "readable", "stack_write": "ok", "config_links": "no",
 		"config_bytes": "1048576", "stack_bytes": "2097152", "opt_free": "21474836480", "done": "1",
 	}
@@ -45,6 +47,25 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestHostProbeRejectsAmbiguousMeasurements(t *testing.T) {
+	if _, err := Parse(strings.NewReader("done=1\n" + strings.Repeat("x", MaxOutput))); err == nil {
+		t.Fatal("oversize output accepted after terminator")
+	}
+	for _, key := range []string{"uid", "bash", "tools", "move_python", "source", "move_docker", "stack_bytes", "opt_free"} {
+		f := good()
+		delete(f, key)
+		r := Evaluate(f, "pabu")
+		if r.Features[MigrationSource].Ready || !r.Features[Backups].Ready {
+			t.Errorf("wrong features for missing %s", key)
+		}
+	}
+	f := good()
+	f["stack_bytes"] = "9223372036854775807"
+	if Evaluate(f, "pabu").Features[MigrationSource].Ready {
+		t.Fatal("stack size overflow")
+	}
+}
+
 func TestFamily(t *testing.T) {
 	for id, want := range map[string]string{
 		"ubuntu": "debian", "debian": "debian", "rocky": "rhel", "fedora": "rhel", "alpine": "alpine",
@@ -59,6 +80,33 @@ func TestFamily(t *testing.T) {
 	}
 	if got := Family(Facts{"os_id": "custom", "os_like": "rhel_centos_fedora"}); got != "rhel" {
 		t.Fatalf("ID_LIKE list: %s", got)
+	}
+}
+
+func TestRuntimeAndPairedMoveRequirements(t *testing.T) {
+	source, dest := good(), good()
+	dest["stack"] = "absent"
+	dest["opt_free"] = "1073741824"
+	report := Evaluate(dest, "deploy")
+	if !report.Features[MigrationDestination].Ready {
+		t.Fatal("single-host baseline should pass")
+	}
+	report.CheckMoveSpace(source, dest)
+	if report.Features[MigrationDestination].Ready {
+		t.Fatal("ignored actual source size")
+	}
+	for _, key := range []string{"stage", "ports", "move_docker", "move_python"} {
+		f := good()
+		f["stack"] = "absent"
+		f[key] = "busy"
+		if Evaluate(f, "deploy").Features[MigrationDestination].Ready {
+			t.Fatalf("ignored %s", key)
+		}
+	}
+	source["db"], source["sudo_sqlite"] = "sudo", "missing"
+	report = Evaluate(source, "deploy")
+	if report.Features[Backups].Ready || report.Features[Upgrades].Ready {
+		t.Fatal("accepted a broken privileged interpreter")
 	}
 }
 
@@ -96,13 +144,13 @@ func TestEvaluateFreshUbuntu(t *testing.T) {
 	if !strings.Contains(fixes["python"], "apt-get install -y python3") {
 		t.Fatalf("python fix %q", fixes["python"])
 	}
-	if !strings.Contains(fixes["docker"], "get.docker.com") {
+	if !strings.Contains(fixes["docker"], "docker-ce") {
 		t.Fatalf("docker fix %q", fixes["docker"])
 	}
 	if !strings.Contains(fixes["compose"], "docker-compose-plugin") {
 		t.Fatalf("compose fix %q", fixes["compose"])
 	}
-	if !strings.Contains(fixes["sudo"], "deploy ALL=(ALL) NOPASSWD:ALL") {
+	if !strings.Contains(fixes["sudo"], "NOPASSWD access for deploy") {
 		t.Fatalf("sudo fix %q", fixes["sudo"])
 	}
 	if r.Features[Backups].Ready || r.Features[Upgrades].Ready {
@@ -126,7 +174,7 @@ func TestEvaluateEdgeCases(t *testing.T) {
 		{"db needs sudo is fine", func(f Facts) { f["db"] = "sudo" }, "pabu", Backups, "", ""},
 		{"db unreadable", func(f Facts) { f["db"] = "unreadable" }, "pabu", Backups, "db", "NOPASSWD"},
 		{"db missing", func(f Facts) { f["db"] = "missing" }, "pabu", Backups, "db", "SQLite edition"},
-		{"docker denied", func(f Facts) { f["docker"] = "denied" }, "pabu", Upgrades, "docker", "usermod -aG docker pabu"},
+		{"docker denied", func(f Facts) { f["docker"] = "denied" }, "pabu", Upgrades, "docker", "NOPASSWD access for pabu"},
 		{"docker denied bad user", func(f Facts) { f["docker"] = "denied" }, "Bad User", Upgrades, "docker", "<ssh-user>"},
 		{"docker down", func(f Facts) { f["docker"] = "down" }, "pabu", Upgrades, "docker", "systemctl enable --now docker"},
 		{"docker via sudo", func(f Facts) { f["docker"] = "sudo" }, "pabu", Upgrades, "", ""},
@@ -182,7 +230,7 @@ func TestInstallCommandsPerFamily(t *testing.T) {
 	if got := install("alpine", "docker"); !strings.Contains(got, "rc-update") {
 		t.Fatalf("alpine docker %q", got)
 	}
-	if got := install("rhel", "docker"); !strings.Contains(got, "get.docker.com") {
+	if got := install("rhel", "docker"); !strings.Contains(got, "docker-ce") {
 		t.Fatalf("rhel docker %q", got)
 	}
 	if got := install("unknown", "docker"); !strings.Contains(got, "Docker Engine") {
@@ -225,6 +273,65 @@ func TestSudoDecisions(t *testing.T) {
 	}
 }
 
+func TestProbeWithoutPythonOrDocker(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no POSIX shell")
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"sed", "head", "tr", "awk", "grep", "sh"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, body := range map[string]string{
+		"id": "echo 1000",
+		"df": "printf 'Filesystem 1024-blocks Used Available Capacity Mounted\\nfixture 99999999 1 87654321 1%% /opt\\n'",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"ubuntu", "debian"} {
+		if err := os.WriteFile(filepath.Join(dir, "release"), []byte("ID="+id+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		script := strings.ReplaceAll(Script, "/etc/os-release", "./release")
+		script = strings.Replace(script, "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", ".", 1)
+		script = strings.ReplaceAll(script, "/opt", "./opt")
+		cmd := exec.Command(sh, "-c", script)
+		cmd.Dir = dir
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		facts, err := Parse(strings.NewReader(string(out)))
+		free, ok := number(facts, "opt_free")
+		if err != nil || !ok || free != 87654321*1024 || facts["python"] != "missing" || facts["docker"] != "missing" {
+			t.Fatalf("unexpected %s report %v: %v", id, facts, err)
+		}
+		result := Evaluate(facts, "operator")
+		for name, f := range result.Features {
+			found := false
+			for _, c := range f.Checks {
+				if c.ID == "python" && !c.OK && strings.Contains(c.Fix, "apt-get install -y python3") {
+					found = true
+				}
+				if strings.Contains(c.Fix, "NOPASSWD:ALL") || strings.Contains(c.Fix, "| sudo sh") {
+					t.Fatal("unsafe administrator command")
+				}
+			}
+			if !found || f.Ready {
+				t.Errorf("%s %s missing Python guidance", id, name)
+			}
+		}
+	}
+}
+
 func TestScriptRunsLocally(t *testing.T) {
 	sh, err := exec.LookPath("sh")
 	if err != nil {
@@ -242,6 +349,9 @@ func TestScriptRunsLocally(t *testing.T) {
 		if _, ok := facts[key]; !ok {
 			t.Errorf("missing fact %s in %q", key, out)
 		}
+	}
+	if n, ok := number(facts, "opt_free"); !ok || n < 0 {
+		t.Fatalf("invalid free space %q", facts["opt_free"])
 	}
 	_ = Evaluate(facts, "pabu")
 }

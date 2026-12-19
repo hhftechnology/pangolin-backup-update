@@ -81,7 +81,7 @@ func parseMoveChecks(raw string, d *state.RehearsalDraft) (moveChecks, bool) {
 // A healthy dashboard cannot substitute for a connected, enrolled WireGuard
 // peer. Check against each host's own clock and the actual Compose services.
 const checkPeers = `cd /opt/pangolin
-python3 -c '
+python3 -I -c '
 import hashlib,json,subprocess,sys,time
 def compose(*args):
     return subprocess.check_output(["docker","compose",*args], text=True, timeout=12)
@@ -100,7 +100,7 @@ for r in checks["routes"]:
 
 // The old VPS is a separately provisioned denied client. Pin the destination
 // address while retaining the original Host and SNI. Do not follow redirects.
-const checkDenial = `python3 -c '
+const checkDenial = `python3 -I -c '
 import hashlib,http.client,json,socket,ssl,sys
 ip,source,checks=json.load(sys.stdin)
 for r in checks["routes"]:
