@@ -1,184 +1,301 @@
 <div align="center">
   <img src="ui/public/logo.svg" alt="HHF Technology" width="180">
   <h1>Pangolin Backup &amp; Move</h1>
-  <p><strong>Backup, restore and plan a move of a self-hosted Pangolin stack.</strong></p>
-  <p><a href="#run-the-dev-preview">Run the dev preview</a> · <a href="docs/architecture.md">Architecture</a> · <a href="https://github.com/hhftechnology/pangolin-backup-update/releases">Releases</a> · <a href="https://forum.hhf.technology/">HHF community</a></p>
+  <p><strong>Back up, update and move your self-hosted Pangolin server from one simple dashboard.</strong></p>
+  <p><a href="#install-in-5-minutes">Install</a> · <a href="#first-time-setup">First-time setup</a> · <a href="#restore-a-backup">Restore</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="https://github.com/hhftechnology/pangolin-backup-update/releases">Releases</a> · <a href="https://forum.hhf.technology/">Community</a></p>
 </div>
-
-> **Development branch.** The operator dashboard can now activate encrypted VPS database backups, notification receivers and release tracking. It can also install a verified Pangolin release and perform a confirmed offline transfer with Cloudflare DNS cutover on supported stacks. These operations can stop services and change live traffic. Validate them on disposable hosts first.
-
-Start with [Manage a Pangolin VPS from Settings](docs/managed-operations.md) for prerequisites, activation, failure handling and recovery. The environment options below describe initial deployment defaults and optional local capture tools.
-
-## Screenshots from a running test deployment
-
-These captures show the authenticated Go controller with its real SQLite state, not the simulated design preview. In the isolated test deployment, Pangolin 1.28.3 ran while its SQLite database was staged. The controller sealed that snapshot, and a separate process verified and restored the resulting archive. The Backups screen still says **Sealed, not restore-tested** because the controller did not perform or record that separate restore.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/overview.webp">
-  <img src="docs/screenshots/light/overview.webp" alt="Running Pangolin Backup and Move test controller">
+  <img src="docs/screenshots/light/overview.webp" alt="The Pangolin Backup & Move dashboard">
 </picture>
 
-| Controller screen | Light | Dark |
-| --- | --- | --- |
-| Overview | [View](docs/screenshots/light/overview.webp) | [View](docs/screenshots/dark/overview.webp) |
-| Hosts & DNS | [View](docs/screenshots/light/hosts.webp) | [View](docs/screenshots/dark/hosts.webp) |
-| Backups | [View](docs/screenshots/light/backups.webp) | [View](docs/screenshots/dark/backups.webp) |
-| Rehearsal | [View](docs/screenshots/light/rehearsal.webp) | [View](docs/screenshots/dark/rehearsal.webp) |
-| Activity | [View](docs/screenshots/light/activity.webp) | [View](docs/screenshots/dark/activity.webp) |
-| Settings | [View](docs/screenshots/light/settings.webp) | [View](docs/screenshots/dark/settings.webp) |
-| Do’s & Don’ts | [View](docs/screenshots/light/guide.webp) | [View](docs/screenshots/dark/guide.webp) |
+## What it does
 
-**Phone-width browser captures:** [Overview](docs/screenshots/mobile/overview.webp) · [Navigation](docs/screenshots/mobile/menu.webp) · [Backup review](docs/screenshots/mobile/backup-review.webp) · [Sealed backup](docs/screenshots/mobile/backups.webp) · [Rehearsal](docs/screenshots/mobile/rehearsal.webp). These are not a physical-phone recovery test.
+Pangolin Backup &amp; Move is one small container with a web dashboard. You point it at the VPS that runs Pangolin, and it:
 
-See the [real isolated cold-recovery test](https://github.com/hhftechnology/pangolin-backup-update/actions/runs/50064575187) for Pangolin/Traefik, Gerbil/Newt reconnection and CrowdSec deny/allow evidence. The test does not enable production cutover, scheduled backups or automated upgrades in the UI.
+- **Backs up** your Pangolin database on a schedule, encrypted with a key only you hold.
+- **Checks your servers** for everything it needs (Docker, Python and so on) and shows the exact command to install anything that is missing.
+- **Updates Pangolin** to the latest stable release, taking a backup first.
+- **Moves Pangolin** to a new VPS and switches your Cloudflare DNS records, when you are ready.
+- **Alerts you** when a backup fails or a new Pangolin release is out.
 
-## VPS and domain setup
+You never copy scripts to your servers. The dashboard connects over SSH and does the work for you.
 
-Use [Hosts & DNS setup](docs/host-and-domain-setup.md) to enroll an SSH identity, map A/AAAA records across domains, and run independent provider and resolver checks. Saved inventory does not provision a VPS or change DNS.
+## What you need
 
-## Docker Hub and releases
+- **A computer to run the dashboard.** Any Linux machine, Mac or Windows PC with [Docker](https://docs.docker.com/get-docker/) installed. A small separate server or a home machine is best, so the dashboard keeps working even when your Pangolin VPS is down.
+- **Your Pangolin server.** Usually a VPS, but it can also be the same machine that runs the dashboard. Pangolin must use its built-in SQLite database. The standard folder is `/opt/pangolin`, and you can choose another one when you add the server.
+- **SSH access to that server.** You will create a dedicated login for the dashboard during setup. The dashboard signs in over SSH even when Pangolin runs on the same machine.
 
-After the first successful publication, use `hhftechnology/pangolin-backup-update:dev` for development or a pinned stable version from [Releases](https://github.com/hhftechnology/pangolin-backup-update/releases) for Linux amd64 and arm64. The [release guide](docs/releases.md) covers automatic version bumps, changelogs, verification and rollback.
+## Install in 5 minutes
 
-## Start with Compose
+**1. Make a folder and download the Compose file.**
 
-For a fresh install, save [compose.yml](compose.yml) in a private project directory. Use an image built from this revision or newer. Until the updated image is published, build it from this checkout with `docker build -t pabu:local .` and set `PABU_IMAGE=pabu:local` in your shell or Compose `.env` file.
+```sh
+mkdir pangolin-backup && cd pangolin-backup
+curl -fsSL -o compose.yml https://raw.githubusercontent.com/hhftechnology/pangolin-backup-update/main/compose.yml
+```
+
+**2. Start the container.**
 
 ```sh
 docker compose up -d
+```
+
+**3. Get your password.** The container creates one for you the first time it starts.
+
+```sh
 docker compose exec controller /pangolin-backup operator-token
 ```
 
-Run the second command in a private terminal. Sign in at **http://127.0.0.1:8088/** as `operator` with the displayed password. The controller creates the credential once in its private data volume. Keep the volume secure and backed up. Losing the credential on an existing installation requires restoring it. Keep existing installations on their original credential and volume.
+**4. Open the dashboard.** Go to **http://127.0.0.1:8088** in your browser. Sign in with the username `operator` and the password from step 3.
 
-In **Hosts & DNS**, save the source and receiving VPS with independently verified SSH fingerprints. Choose **Check prerequisites** on each host. **Overview** shows missing tools and commands for that host's distribution. Apply the relevant fixes on the named machine and check again. The controller sends its own checks over SSH, even when Python is missing. No Python files need to be downloaded or run by the operator.
+<!-- SCREENSHOT: docs/screenshots/readme/01-sign-in.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/01-sign-in.png" alt="Browser sign-in prompt for the dashboard" width="600">
+-->
 
-Read [Managed operations](docs/managed-operations.md) before enabling backups, updates or migration. The starter file does not provide external recovery evidence, DNS credentials or site-specific routing checks.
+That's it. Keep the password somewhere safe, such as a password manager.
 
-## Run with a separately managed operator credential
+> **Running the dashboard on a remote server?** It only listens on that server's own address, so it is never open to the Internet. To reach it from your laptop, open an SSH tunnel, then browse to http://127.0.0.1:8088 on your laptop:
+>
+> ```sh
+> ssh -L 8088:127.0.0.1:8088 you@your-dashboard-server
+> ```
+>
+> For phone access, see [Reach the dashboard from your phone](docs/phone-recovery.md).
 
-Requires Docker with the Compose plugin. Run this from a checkout of the development branch:
+## First-time setup
+
+Follow these steps once. **Overview** always shows what is left to do.
+
+<!-- SCREENSHOT: docs/screenshots/readme/02-overview-first-run.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/02-overview-first-run.png" alt="Overview on a new install, showing the setup steps" width="800">
+-->
+
+Running Pangolin on the same machine as the dashboard? Follow the same steps on that machine. Wherever a step says "on the VPS", use that machine, and use `localhost` in place of `YOUR_VPS_IP` in step 2.
+
+### Step 1: Create a login for the dashboard on your VPS
+
+Run these commands **on your Pangolin VPS**. They create a user called `pabu` for the dashboard to sign in as.
 
 ```sh
-umask 077
-mkdir -p .secrets
-chmod 700 .secrets
-if [ ! -e .secrets/operator_token ]; then
-  openssl rand -hex 32 > .secrets/operator_token
-fi
-sudo chgrp 65532 .secrets/operator_token
-chmod 640 .secrets/operator_token
-docker compose -f compose.example.yml up --build
+sudo adduser --disabled-password --gecos "" pabu
+echo 'pabu ALL=(ALL) NOPASSWD:ALL' | sudo EDITOR='tee' visudo -f /etc/sudoers.d/pangolin-backup
 ```
 
-To run a published image with the same token and volume, replace the last command with the following and choose the desired tag.
+The dashboard needs `sudo` without a password to read the Pangolin database, update Pangolin and move it. The second command saves that rule through `visudo`, which checks it before saving so a typo can't lock you out of `sudo`. The user has no password, so only the dashboard's key can sign in.
+
+### Step 2: Make an SSH key for the dashboard
+
+Run these commands **on your own computer**. The first makes a new key just for the dashboard. The second lets that key sign in as `pabu`. Replace `YOUR_VPS_IP` with your server's address.
 
 ```sh
-PABU_IMAGE=hhftechnology/pangolin-backup-update:dev docker compose -f compose.example.yml up --pull always --no-build -d
+ssh-keygen -t ed25519 -N "" -C pangolin-backup -f ~/.ssh/pangolin-backup
+ssh-copy-id -i ~/.ssh/pangolin-backup.pub pabu@YOUR_VPS_IP
 ```
 
-Open **http://127.0.0.1:8088/** and enter username `operator` and the value stored in `.secrets/operator_token`. The host directory is private to its owner. Docker mounts the credential file read-only for the non-root container. Grant the container’s trusted mapped group read access (65532 on ordinary Linux Docker); do not make the file world-readable. Do not move this secret into an environment variable, paste it into diagnostic output, or open the controller port on the Internet. If accessing it from elsewhere, use a private, authenticated TLS ingress or SSH tunnel.
+If `ssh-copy-id` asks for a password, add the key on the VPS by hand instead. Run this **on the VPS**, pasting the contents of `~/.ssh/pangolin-backup.pub`:
 
-| Environment | Default | What it sets |
+```sh
+sudo mkdir -p /home/pabu/.ssh
+echo "PASTE THE CONTENTS OF pangolin-backup.pub HERE" | sudo tee /home/pabu/.ssh/authorized_keys
+sudo chown -R pabu:pabu /home/pabu/.ssh
+sudo chmod 700 /home/pabu/.ssh && sudo chmod 600 /home/pabu/.ssh/authorized_keys
+```
+
+Whenever the dashboard asks for an SSH key, choose the private key file `~/.ssh/pangolin-backup` (not the `.pub` file).
+
+### Step 3: Add your VPS
+
+First, get your VPS's fingerprint. It lets the dashboard confirm it is talking to the right server. Run this **on the VPS**:
+
+```sh
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+Copy the part that starts with `SHA256:`.
+
+Then, in the dashboard, open **Hosts & DNS** and choose **Add VPS**. Under **Where does Pangolin run?**, choose **A remote VPS**, or **This machine** if Pangolin runs on the same computer as the dashboard. Then fill in:
+
+| Field | What to enter |
+| --- | --- |
+| Host label | Any name, such as `Pangolin` |
+| IP address | Your VPS's public IP, without a port. With **This machine**, it's filled in for you. Don't use `localhost`. |
+| SSH port | `22`, unless you changed it |
+| SSH username | `pabu` |
+| Verified SHA256 host fingerprint | The `SHA256:...` value you just copied |
+| Host role | **Source** for the VPS that runs Pangolin today. Not asked for **This machine**. |
+| Pangolin folder | Leave it empty if Pangolin's `docker-compose.yml` is in `/opt/pangolin`. Otherwise enter its folder, such as `/srv/pangolin`. |
+
+Choose **Review details**, then **Save host**.
+
+<!-- SCREENSHOT: docs/screenshots/readme/03-add-vps.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/03-add-vps.png" alt="The Add VPS form in Hosts & DNS, filled in" width="800">
+-->
+
+### Step 4: Check prerequisites
+
+On the VPS you just saved, choose **Check prerequisites** and select your SSH private key. The dashboard signs in, looks at what is installed and lists anything missing, with the install command for your Linux distribution (Debian, Ubuntu, Fedora, RHEL, Rocky, Alma, Alpine, Arch or openSUSE).
+
+If Pangolin is running from a different folder than the one you saved, the check says so. Choose **Use this folder** to save the right one.
+
+Run the commands it shows on the VPS, then choose **Check again** until everything you need is ready. The dashboard never installs packages itself, so nothing changes on your server without you.
+
+<!-- SCREENSHOT: docs/screenshots/readme/04-prerequisites.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/04-prerequisites.png" alt="Prerequisite check results with one missing item and its install command" width="800">
+-->
+
+### Step 5: Turn on backups
+
+Open **Settings → Backups & schedule**.
+
+1. Choose your VPS as the **Backup source** and select your SSH private key.
+2. Choose **Download new recovery key**. **This key is the only way to open your backups.** Save it away from both servers, such as in a password manager or on a USB stick. When asked, select the downloaded file again so the dashboard can confirm you have it.
+3. Tick **I have the matching private recovery key stored safely**.
+4. Tick **Schedule daily backups** and pick a time. Your browser's time zone is used unless you change it.
+5. Choose **Review backup settings**, then **Verify and activate**.
+
+<!-- SCREENSHOT: docs/screenshots/readme/05-backup-settings.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/05-backup-settings.png" alt="Backups & schedule settings, ready to activate" width="800">
+-->
+
+### Step 6: Take your first backup
+
+Open **Backups**. Choose **Review stack backup**, then **Capture and encrypt stack**. When the backup shows as sealed, choose **Download encrypted copy** and keep the file somewhere safe, away from the VPS.
+
+<!-- SCREENSHOT: docs/screenshots/readme/06-first-backup.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/06-first-backup.png" alt="Backups page with one sealed backup and the download button" width="800">
+-->
+
+From now on, backups run by themselves every day. **Overview** warns you if one is missed or fails.
+
+## Optional extras
+
+### Get alerts
+
+Open **Notifications** to send alerts to an HTTPS webhook. Pick the format first: Slack, Discord, ntfy, Healthchecks or a standard webhook. The form then shows an example address and where to find yours. For the public IP, it shows the command to look it up, such as `nslookup discord.com`. Choose **Generate** for the signing key, save and activate the receiver, then send a test.
+
+### Update Pangolin
+
+Open **Updates** and turn on release checks to see when a new Pangolin version is out. To install it, choose **Update a VPS**, enter the current and new versions, select your SSH key and confirm. The dashboard checks the server and takes a backup on the VPS before it stops Pangolin. Expect a few minutes of downtime.
+
+<!-- SCREENSHOT: docs/screenshots/readme/07-update.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/07-update.png" alt="Update a VPS form with a newer Pangolin release available" width="800">
+-->
+
+### Move Pangolin to a new VPS
+
+Open **VPS migration** and follow the five steps on screen. The dashboard copies your stack to the new server, checks that it works and then switches your Cloudflare DNS records. Read the [migration guide](docs/managed-operations.md#live-migration) first, and try it on spare servers before you move your real one.
+
+<!-- SCREENSHOT: docs/screenshots/readme/08-migration.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/08-migration.png" alt="VPS migration page showing the five steps" width="800">
+-->
+
+## Restore a backup
+
+You need two files: a backup you downloaded (it ends in `.age`) and your recovery key. On any Linux machine with Docker:
+
+```sh
+mkdir -m 700 restore && cd restore
+# Copy your backup here as backup.age and your recovery key as recovery-key.txt
+chmod 600 recovery-key.txt
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/work -w /work \
+  hhftechnology/pangolin-backup-update:latest \
+  archive restore --archive backup.age --identity-file recovery-key.txt --destination restored
+```
+
+The database is now at `restored/config/db/db.sqlite`. Copy it to your VPS:
+
+```sh
+scp restored/config/db/db.sqlite pabu@YOUR_VPS_IP:~/db.sqlite
+```
+
+Then, **on the VPS**, stop Pangolin, keep a copy of the current database, put the restored one in place and start Pangolin again. If your Pangolin folder isn't `/opt/pangolin`, use yours in the first line:
+
+```sh
+cd /opt/pangolin
+sudo docker compose down
+sudo cp config/db/db.sqlite config/db/db.sqlite.before-restore
+sudo cp ~pabu/db.sqlite config/db/db.sqlite
+sudo docker compose up -d
+```
+
+Backups taken from your VPS also hold the rest of your Pangolin folder: `docker-compose.yml`, `.env` if you have one, and the `config` folder. So if you ever rebuild the server, `restored` has everything to put back. It includes your secrets, so keep it private and delete it when you're done.
+
+## Keep the dashboard up to date
+
+When a new release is out, **Overview** shows **Update available** on the **Controller version** card. The dashboard checks GitHub for new releases every few hours.
+
+Save a copy of the dashboard's data first. The volume name starts with your folder name, so it is `pangolin-backup_controller_state` if you followed the install steps.
+
+```sh
+docker compose stop
+docker run --rm -v pangolin-backup_controller_state:/data -v "$PWD":/backup alpine \
+  tar czf /backup/dashboard-data-$(date +%F).tar.gz -C /data .
+docker compose pull
+docker compose up -d
+```
+
+Keep that `.tar.gz` file private, because it holds your saved SSH key and settings.
+
+To stay on one version instead of `latest`, create a file named `.env` next to `compose.yml` with a version from [Releases](https://github.com/hhftechnology/pangolin-backup-update/releases):
+
+```sh
+PABU_IMAGE=hhftechnology/pangolin-backup-update:1.0.0
+```
+
+## Settings you can change
+
+Put these in a `.env` file next to `compose.yml`, then run `docker compose up -d` again. Most people never need them.
+
+| Setting | Default | What it does |
 | --- | --- | --- |
-| `PABU_LISTEN` | `127.0.0.1:8080` | Standalone listening address. Compose explicitly binds inside its private bridge and publishes only to host loopback. |
-| `PABU_ALLOW_PRIVATE_BIND` | off | Set to `1` only when a private bridge or trusted ingress isolates the listener, and set the exact public origin. This flag does not configure TLS. |
-| `PABU_PROJECT` | `pangolin` | Override and lock the Compose project shown in Settings |
-| `PABU_BACKUP_DIRECTORY` | `/data/backups` | Override and lock the backup path shown in Settings. Staged archive creation uses its separately configured vault. |
-| `PABU_STATE_PATH` | `/data/controller.sqlite` | Local SQLite state in the private persistent volume |
-| `PABU_PUBLIC_ORIGIN` | Loopback only unless configured | Exact trusted HTTPS origin (or loopback HTTP) for settings changes |
-| `PABU_GENERATE_OPERATOR_TOKEN` | off | Standalone Compose sets `1` with `/data/operator_token` and the default state path. Only a new installation can generate a password. |
-| `PABU_OPERATOR_TOKEN_FILE` | `/run/secrets/operator_token` | One line of 32–256 bytes, in a regular file readable only by the owner or trusted group |
+| `PABU_IMAGE` | `hhftechnology/pangolin-backup-update:latest` | Which version of the dashboard runs |
+| `PABU_PUBLIC_ORIGIN` | `http://127.0.0.1:8088` | The exact address you type in your browser. Change it if you use another port or a private HTTPS address |
+| `PABU_MOVE_CHECKS` | empty | Route checks for VPS migration. See the [migration guide](docs/managed-operations.md#live-migration) |
 
-Project and directory preferences and the last 500 activity events are stored in SQLite. The private state volume also holds encrypted worker settings, receiver records and operation results. Activity includes redacted manual and scheduled backup outcomes: sealed or not confirmed. A process interrupted before recording the result leaves a reserved attempt in Backups; it does not generate a completion notice. A save is rejected if another tab has changed the saved values; reload before reapplying your edits. Environment overrides lock the project and directory controls. Managed worker selections take precedence over deployment defaults. The app uses one SQLite driver, `modernc.org/sqlite`, so both target architectures build without CGO. The database does not contain the operator credential. Keep the Docker volume private.
+Every other setting, including backup schedules set from the environment, is listed in [Advanced configuration](docs/configuration.md).
 
-See [runtime and recovery verification](docs/runtime-status.md) for what runs, what was tested, and which workflows remain disabled.
+To use another port, change both the `ports` line in `compose.yml` (for example `127.0.0.1:9090:8080`) and `PABU_PUBLIC_ORIGIN` (for example `http://127.0.0.1:9090`).
 
-## Reach the preview from your phone
+## Troubleshooting
 
-Use the [tailnet-only Tailscale Serve setup and phone recovery checklist](docs/phone-recovery.md). A separate management host keeps the controller reachable even when Pangolin is down. No public controller port is needed.
+| Problem | What to do |
+| --- | --- |
+| I lost the dashboard password | Run `docker compose exec controller /pangolin-backup operator-token` again. |
+| Port 8088 is already in use | Pick another port, as shown in [Settings you can change](#settings-you-can-change). |
+| "Could not sign in" when checking a VPS | Check the IP, SSH port and username `pabu`, and that you chose the private key file, not the `.pub` one. Test it with `ssh -i ~/.ssh/pangolin-backup pabu@YOUR_VPS_IP`. |
+| The IP address is rejected | Enter the IP address, not a name or `localhost`. If Pangolin runs on the dashboard's machine, choose **This machine** when you add it. |
+| The fingerprint doesn't match | Get it again on the VPS with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. If it changed and you didn't rebuild the server, stop and find out why before you continue. |
+| The check says `docker-compose.yml` was not found | Pangolin isn't in the folder saved for that VPS. Choose **Use this folder** if the check found it, or set **Pangolin folder** on **Hosts & DNS** yourself. |
+| Something is missing on the VPS | Run the commands shown on **Overview** or **Hosts & DNS** on that VPS, then choose **Check again**. |
+| Settings won't save | Open the dashboard at exactly the address in `PABU_PUBLIC_ORIGIN`, including the port. |
+| A backup failed | **Activity** shows what happened. Check prerequisites again, then retry from **Backups**. |
 
-## Optional automatic Pangolin release checks
+Still stuck? Ask in the [HHF community forum](https://forum.hhf.technology/) or [open an issue](https://github.com/hhftechnology/pangolin-backup-update/issues).
 
-Use **Settings → Updates** to start or stop monitoring without restarting. The optional `PABU_AUTO_UPDATE_INSTALLED_VERSION` supplies an initial default. Release checks are independent of the explicitly confirmed VPS upgrade action. The controller reads only the public
-official Pangolin GitHub release endpoint, at most once per 24 hours on
-the same persistent state database, including after restart. Network failures and
-rate limits preserve the last successful comparison as stale, if one exists for
-this version. Refreshing Overview reads stored status; it does not contact GitHub.
+## Good habits
 
-## Optional scheduled backups
+- Keep your recovery key away from both the VPS and the dashboard machine. Without it, nobody can open your backups, including you.
+- Restore a backup on a spare machine now and then, so you know it works.
+- Move to a new VPS on the same Pangolin version, then update separately.
+- Never let two servers run the same Pangolin at the same time.
+- Never open the dashboard port to the Internet. Use an SSH tunnel or a private network.
 
-Scheduling is off by default and requires enrolled Pangolin SQLite capture or a
-prepared recovery bundle. Use one controller per persistent state database and vault.
+## Coming from the old backup script
 
-- Legacy daily UTC: set `PABU_BACKUP_DAILY_UTC=02:15`.
-- Daily in a named zone: set `PABU_BACKUP_TIME=02:15` and
-  `PABU_BACKUP_TIMEZONE=Asia/Kolkata`.
-- Weekly: set those two variables and add `PABU_BACKUP_WEEKDAY=Sunday`
-  (use a full English weekday name).
-- Selected days: set those two variables and add
-  `PABU_BACKUP_WEEKDAYS=Monday,Wednesday,Friday` instead of the single-day
-  variable. Use distinct full English weekday names.
+This dashboard replaces the old shell script. Keep your existing schedule running until you have downloaded and restored your first dashboard backup, then remove the old one.
 
-Restart the controller after configuring it. Do not combine the legacy variable
-with the named-zone variables. The schedule uses the configured zone, independent
-of the controller and browser time zones. A nonexistent local minute during a
-clock change is skipped. A repeated minute uses its first occurrence only.
+## Learn more
 
-A controller starting within ten elapsed minutes of a slot can still run it.
-Missed windows are not backfilled. Archive names are
-`scheduled-pangolin-YYYYMMDD.age`, where the date is local to the configured
-schedule. That date is reserved in SQLite before capture and never run again
-after a reservation, including after a restart or an edit to a slot on the same
-local date. “Sealed” means the encrypted file was written, not restore-tested.
-Monitor vault space and keep the enrolled bundle staging files current.
+- [Managed operations](docs/managed-operations.md): backups, updates and migration in detail
+- [Advanced configuration](docs/configuration.md)
+- [Hosts & DNS setup](docs/host-and-domain-setup.md)
+- [Reach the dashboard from your phone](docs/phone-recovery.md)
+- [Architecture](docs/architecture.md) and [security policy](SECURITY.md)
+- [Contributing](CONTRIBUTING.md)
 
-To allow the authenticated operator to pause and resume an existing schedule
-from **Backups**, set `PABU_BACKUP_ALLOW_OPERATOR_PAUSE=1` and restart the
-controller. The pause survives a restart and still applies if the button is
-disabled later. Re-enable the control to resume. It does not block manual
-backups, interrupt a reserved backup, or backfill skipped slots.
+## License
 
-To let the operator edit the time, IANA time zone and weekdays on an already
-enrolled schedule, set `PABU_BACKUP_ALLOW_OPERATOR_SCHEDULE=1`. With no days
-selected the backup runs daily. A saved override persists across restarts and
-remains in effect if editing is disabled later. Saving only affects future
-slots, does not resume a paused schedule, and does not replay a reserved date.
-The original environment settings supply the schedule until the first edit.
-Back up the controller SQLite state before updating; older versions cannot
-open newer schema versions.
-
-## Secure transfer tools (dev)
-
-See the [staged archive, independent recovery, and read-only SSH preflight guide](docs/secure-transfer.md). The tools require an already-consistent snapshot and a separately enrolled helper. For a live move, use the separate [managed migration workflow](docs/managed-operations.md#live-migration).
-
-## Do’s and don’ts
-
-- Test a restore away from the active host before trusting a backup.
-- Keep a copy of the recovery key separate from both hosts.
-- Move at the source version, then consider upgrading separately.
-- Check crowd protection and a real Newt reconnect before moving DNS.
-- Never allow both hosts to accept writes for the same stack.
-- Never switch back blindly if the new host accepted writes.
-
-## Development checks
-
-Use Node 24 with Corepack. The UI declares its exact pnpm version; use the committed pnpm lockfile and keep dependency lifecycle scripts disabled.
-
-```sh
-go vet ./...
-go test -race -count=1 ./...
-golangci-lint run
-govulncheck ./...
-cd ui
-corepack pnpm install --frozen-lockfile --ignore-scripts
-corepack pnpm audit --audit-level=high
-corepack pnpm run build
-CHROME_EXECUTABLE="$(command -v google-chrome)" corepack pnpm test
-```
-
-The controller container has no Docker socket, host network, or added capabilities. The architecture notes spell out the host-helper boundary before live operations are added.
-
-## Upgrading from the old scripts
-
-The shell tool is unchanged on the existing `main` branch. This development branch does not import its archives or rewrite its schedules. Do not remove a working legacy schedule until you have a separately verified recovery path.
+See [LICENSE](LICENSE).
