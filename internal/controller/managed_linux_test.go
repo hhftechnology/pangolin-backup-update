@@ -62,6 +62,9 @@ func TestManagedLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := ManagedOptions{StatePath: file, Inventory: InventoryOptions{NotificationDrafts: drafts}, backupTransport: func(ctx context.Context, b *remoteSource, cmd string, w io.Writer) error {
+		if isStackFiles(cmd) {
+			return writeStackFiles(w)
+		}
 		switch cmd {
 		case hostcheck.Command():
 			_, err := io.WriteString(w, readyHostFacts)

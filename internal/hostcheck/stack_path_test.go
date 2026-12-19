@@ -84,3 +84,15 @@ func TestScriptChecksAnotherStackFolder(t *testing.T) {
 		t.Fatalf("facts %v %v", facts, err)
 	}
 }
+
+func TestBackupsRefuseLinkedConfigOnly(t *testing.T) {
+	f := good()
+	delete(f, "config_links")
+	if !Evaluate(f, "pabu").Features[Backups].Ready {
+		t.Fatal("an uninspected config folder blocked backups")
+	}
+	f["config_links"] = "yes"
+	if Evaluate(f, "pabu").Features[Backups].Ready {
+		t.Fatal("a linked config folder passed")
+	}
+}

@@ -409,6 +409,13 @@ func Evaluate(f Facts, user string) Result {
 		links.Detail = "Could not inspect " + dir + "/config"
 		links.Fix = sudoers(user)
 	}
+	// Backups copy the config folder too. Only a confirmed link blocks them,
+	// since a backup that cannot inspect the folder still tries and reports.
+	backupLinks := links
+	backupLinks.OK = f["config_links"] != "yes"
+	if backupLinks.OK {
+		backupLinks.Detail, backupLinks.Fix = "", ""
+	}
 	free, freeOK := number(f, "opt_free")
 	space := func(id, label, key string, factor int64) Check {
 		c := Check{ID: id, Label: label}
@@ -442,7 +449,7 @@ func Evaluate(f Facts, user string) Result {
 		return sqlite
 	}
 	features := map[string]Feature{
-		Backups:              feature(stack, db, python, sqliteFor(DatabaseNeedsSudo(f))),
+		Backups:              feature(stack, db, python, sqliteFor(DatabaseNeedsSudo(f)), backupLinks),
 		Upgrades:             feature(nonRoot, stack, db, python, sqliteFor(NeedsSudo(f)), docker, compose, write, links, space("disk", "Free space for the pre-update snapshot", "config_bytes", 2)),
 		MigrationSource:      feature(nonRoot, sudoCheck, stack, movePython, bash, tools, docker, moveCompose, tar, staging("source", parent+"/.pabu-source"), space("disk", "Free space for the stack copy", "stack_bytes", 2)),
 		MigrationDestination: feature(nonRoot, sudoCheck, empty, movePython, bash, tools, docker, moveCompose, tar, ss, ports, staging("stage", parent+"/.pabu-stage"), freeDest),

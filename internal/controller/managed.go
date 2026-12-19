@@ -412,6 +412,8 @@ const remoteCaptureTimeout = "5m"
 
 // managedArchiveOptions keeps the operator's environment safety settings
 // (size limit, retention, ledger export, capture timeout) for SSH backups.
+// SSH backups hold the whole stack, so an enrolled recovery worker's
+// verifier, profile and mailbox apply to them too.
 func managedArchiveOptions(b *remoteSource, env StageArchiveOptions, paths func(string) string) StageArchiveOptions {
 	timeout := env.CaptureTimeout
 	if timeout == "" {
@@ -421,7 +423,8 @@ func managedArchiveOptions(b *remoteSource, env StageArchiveOptions, paths func(
 		ID: b.ID, StageDirectory: paths("scratch"), SQLiteSourceDirectory: paths("source"), VaultDirectory: paths("vault"),
 		Recipient: b.Recipient, RetentionScopeID: b.scopeID(), AllowEncryptedExport: "1", remote: b,
 		RetentionKeep: env.RetentionKeep, MaxArchiveMB: env.MaxArchiveMB, CaptureTimeout: timeout,
-		LedgerExport: env.LedgerExport,
+		LedgerExport: env.LedgerExport, RecoveryVerifier: env.RecoveryVerifier, RecoveryProfile: env.RecoveryProfile,
+		RescueMailbox: env.RescueMailbox,
 	}
 }
 
