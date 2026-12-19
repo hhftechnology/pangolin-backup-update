@@ -33,7 +33,10 @@ type Host struct {
 	SSHUser            string `json:"sshUser"`
 	HostKeyFingerprint string `json:"hostKeyFingerprint"`
 	CredentialRef      string `json:"credentialRef"`
-	Revision           int64  `json:"revision"`
+	// StackPath is the folder of the Pangolin Compose project on this VPS.
+	// Empty means the standard /opt/pangolin.
+	StackPath string `json:"stackPath"`
+	Revision  int64  `json:"revision"`
 }
 
 type Domain struct {
@@ -83,12 +86,12 @@ const inventorySchema = `
 
 type scanner interface{ Scan(...any) error }
 
-const hostFields = "id, name, role, ip, ssh_port, ssh_user, fingerprint, credential_ref, revision"
+const hostFields = "id, name, role, ip, ssh_port, ssh_user, fingerprint, credential_ref, stack_path, revision"
 const domainFields = "id, name, provider, zone_id, host_id, record_type, expected_ip, revision"
 
 func scanHost(row scanner) (Host, error) {
 	var h Host
-	err := row.Scan(&h.ID, &h.Name, &h.Role, &h.IP, &h.SSHPort, &h.SSHUser, &h.HostKeyFingerprint, &h.CredentialRef, &h.Revision)
+	err := row.Scan(&h.ID, &h.Name, &h.Role, &h.IP, &h.SSHPort, &h.SSHUser, &h.HostKeyFingerprint, &h.CredentialRef, &h.StackPath, &h.Revision)
 	return h, err
 }
 func scanDomain(row scanner) (Domain, error) {
@@ -256,12 +259,12 @@ func (s *Store) PutHost(ctx context.Context, h Host) (Host, error) {
 		action = "host_added"
 	}
 	err := s.inventoryChange(ctx, action, func(tx *sql.Tx) (string, bool, error) {
-		args := []any{h.Name, h.Role, h.IP, h.SSHPort, h.SSHUser, h.HostKeyFingerprint, h.CredentialRef}
+		args := []any{h.Name, h.Role, h.IP, h.SSHPort, h.SSHUser, h.HostKeyFingerprint, h.CredentialRef, h.StackPath}
 		if h.ID == 0 {
 			if err := inventoryCapacity(ctx, tx, "SELECT count(*) FROM (SELECT id FROM hosts LIMIT ?)", maxHosts); err != nil {
 				return "", false, err
 			}
-			result, err := tx.ExecContext(ctx, "INSERT INTO hosts (name,role,ip,ssh_port,ssh_user,fingerprint,credential_ref,revision) VALUES (?,?,?,?,?,?,?,1) ON CONFLICT DO NOTHING", args...)
+			result, err := tx.ExecContext(ctx, "INSERT INTO hosts (name,role,ip,ssh_port,ssh_user,fingerprint,credential_ref,stack_path,revision) VALUES (?,?,?,?,?,?,?,?,1) ON CONFLICT DO NOTHING", args...)
 			if _, err := requireRow(result, err); err != nil {
 				return "", false, err
 			}
@@ -289,7 +292,7 @@ func (s *Store) PutHost(ctx context.Context, h Host) (Host, error) {
 		args = append(args, nextRevision, h.ID, previous.Revision, h.ID, h.Name, h.IP, h.SSHPort)
 		// The transaction serializes comparison and mutation. Unique constraints
 		// additionally protect against invalid writes from another connection.
-		changed, err := requireRow(tx.ExecContext(ctx, `UPDATE hosts SET name=?,role=?,ip=?,ssh_port=?,ssh_user=?,fingerprint=?,credential_ref=?,revision=?
+		changed, err := requireRow(tx.ExecContext(ctx, `UPDATE hosts SET name=?,role=?,ip=?,ssh_port=?,ssh_user=?,fingerprint=?,credential_ref=?,stack_path=?,revision=?
    WHERE id=? AND revision=? AND NOT EXISTS (SELECT 1 FROM hosts peer WHERE peer.id<>? AND (peer.name=? OR (peer.ip=? AND peer.ssh_port=?)))`, args...))
 		if err != nil {
 			return "", false, err

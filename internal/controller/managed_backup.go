@@ -43,7 +43,11 @@ func (b *remoteSource) zone() string {
 }
 
 // python returns the fixed snapshot command, run through sudo when needed.
+// Only a validated stack folder replaces the default database path.
 func (b *remoteSource) python(script string) string {
+	if dir := b.Host.StackPath; dir != "" && hostcheck.ValidStackPath(dir) {
+		script = strings.ReplaceAll(script, "'"+hostcheck.DefaultStack+"/config/db/db.sqlite'", "'"+dir+"/config/db/db.sqlite'")
+	}
 	if b.Sudo {
 		return "sudo -n " + script
 	}
@@ -101,9 +105,24 @@ func (m *Managed) checkSource(parent context.Context, in workerChange) (*remoteS
 	b.Sudo = hostcheck.DatabaseNeedsSudo(facts)
 	var result strings.Builder
 	if err := b.run(ctx, b.python(probeSQLite), &boundedSnapshot{dst: &result, left: 16}); err != nil || result.String() != "ready\n" {
-		return nil, errors.New("the VPS passed its prerequisite check, but the Pangolin database could not be opened read-only. Check that Pangolin uses SQLite in /opt/pangolin")
+		return nil, errors.New("the VPS passed its prerequisite check, but the Pangolin database could not be opened read-only. Check that Pangolin uses SQLite in " + hostcheck.StackDir(h.StackPath))
 	}
 	return b, nil
+}
+
+// stackFilesCommand streams the Compose file, its optional override and .env,
+// and the config folder without the live database. The folder is validated.
+func (b *remoteSource) stackFilesCommand() string {
+	dir := hostcheck.StackDir(b.Host.StackPath)
+	if !hostcheck.ValidStackPath(dir) {
+		dir = hostcheck.DefaultStack
+	}
+	script := "cd " + dir + " && set -- docker-compose.yml config && for f in docker-compose.override.yml .env; do if [ -f \"$f\" ]; then set -- \"$@\" \"$f\"; fi; done && tar -cf - --exclude=config/db \"$@\""
+	command := "sh -c '" + script + "'"
+	if b.Sudo {
+		return "sudo -n " + command
+	}
+	return command
 }
 
 // All paths and commands are fixed. The remote SQLite online backup API
@@ -239,5 +258,33 @@ func (b *remoteSource) capture(ctx context.Context, store inventoryStore, jobs *
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	return backup.VerifyManagedSQLite(ctx, path)
+	if err := backup.VerifyManagedSQLite(ctx, path); err != nil {
+		return err
+	}
+	// The rest of the stack makes the archive a full recovery bundle that an
+	// enrolled recovery worker can restore and sign a receipt for.
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	return b.captureStackFiles(ctx, stage, limit-info.Size())
+}
+
+func (b *remoteSource) captureStackFiles(ctx context.Context, stage string, budget int64) error {
+	if budget <= 0 {
+		return errors.New("the database leaves no room for the stack files")
+	}
+	r, w := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := b.run(ctx, b.stackFilesCommand(), w)
+		_ = w.CloseWithError(err)
+		done <- err
+	}()
+	extractErr := backup.ExtractStackFiles(ctx, r, stage, budget, 999)
+	_ = r.CloseWithError(extractErr)
+	if runErr := <-done; extractErr == nil && runErr != nil {
+		return errors.Join(backup.ErrStackFiles, runErr)
+	}
+	return extractErr
 }

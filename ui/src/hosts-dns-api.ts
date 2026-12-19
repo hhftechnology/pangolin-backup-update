@@ -11,6 +11,8 @@ export type HostValues = {
   sshUser: string
   hostKeyFingerprint: string
   credentialRef: string
+  /** Pangolin's folder on this VPS. Empty means /opt/pangolin. */
+  stackPath?: string
 }
 export type RecordType = 'A' | 'AAAA'
 export type DomainValues = { name: string; provider: Provider; zoneId: string; hostId: number; recordType: RecordType; expectedIp: string }
@@ -67,6 +69,7 @@ function isHost(value: unknown): value is Host {
     typeof value.ip === 'string' && positiveId(value.sshPort) && value.sshPort <= 65535 &&
     typeof value.sshUser === 'string' && typeof value.hostKeyFingerprint === 'string' &&
     typeof value.credentialRef === 'string' &&
+    (value.stackPath === undefined || typeof value.stackPath === 'string') &&
     (value.revision === undefined || positiveId(value.revision))
 }
 function isDomain(value: unknown): value is Domain {

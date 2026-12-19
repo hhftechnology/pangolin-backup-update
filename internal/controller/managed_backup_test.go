@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"archive/tar"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -54,6 +55,16 @@ func TestRemoteSourceRunsOverPinnedSSH(t *testing.T) {
 	if b.python(probeSQLite) != "sudo -n "+probeSQLite {
 		t.Fatal("python not wrapped in sudo")
 	}
+	b.Host.StackPath = "/srv/pangolin"
+	for _, script := range []string{probeSQLite, snapshotSQLite} {
+		if got := b.python(script); !strings.Contains(got, "p='/srv/pangolin/config/db/db.sqlite'") || strings.Contains(got, "/opt/pangolin") {
+			t.Fatalf("saved stack folder not used: %s", got)
+		}
+	}
+	b.Host.StackPath = "/srv/x'y"
+	if b.python(probeSQLite) != "sudo -n "+probeSQLite {
+		t.Fatal("an invalid folder reached the script")
+	}
 }
 
 func sqliteFixtureBytes(t *testing.T) []byte {
@@ -76,6 +87,27 @@ func sqliteFixtureBytes(t *testing.T) []byte {
 	return data
 }
 
+// isStackFiles matches the command that streams the stack's Compose and
+// config files, and writeStackFiles answers it like a small stack.
+func isStackFiles(cmd string) bool { return strings.Contains(cmd, "tar -cf - --exclude=config/db") }
+
+func writeStackFiles(w io.Writer) error {
+	tw := tar.NewWriter(w)
+	for _, e := range []struct{ name, body string }{{"docker-compose.yml", "services: {}\n"}, {"config/", ""}, {"config/config.yml", "app: {}\n"}} {
+		h := &tar.Header{Name: e.name, Mode: 0o600, Size: int64(len(e.body)), Typeflag: tar.TypeReg}
+		if strings.HasSuffix(e.name, "/") {
+			h.Typeflag, h.Mode = tar.TypeDir, 0o700
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(tw, e.body); err != nil {
+			return err
+		}
+	}
+	return tw.Close()
+}
+
 func TestRemoteSourceCapture(t *testing.T) {
 	f := newManagedFixture(t, nil)
 	host, err := f.db.PutHost(t.Context(), state.Host{Name: "Primary", Role: "source", IP: "1.1.1.1", SSHPort: 22, SSHUser: "pabu", HostKeyFingerprint: "SHA256:" + strings.Repeat("A", 43)})
@@ -88,6 +120,9 @@ func TestRemoteSourceCapture(t *testing.T) {
 		if cmd == hostcheck.Command() {
 			_, err := io.WriteString(w, readyHostFacts)
 			return err
+		}
+		if isStackFiles(cmd) {
+			return writeStackFiles(w)
 		}
 		if cmd != snapshotSQLite {
 			return errors.New("unexpected command")
@@ -164,6 +199,9 @@ func TestBackupActivationChecks(t *testing.T) {
 	readable := true
 	f := newManagedFixture(t, func(o *ManagedOptions) {
 		o.backupTransport = func(_ context.Context, b *remoteSource, cmd string, w io.Writer) error {
+			if isStackFiles(cmd) {
+				return writeStackFiles(w)
+			}
 			switch cmd {
 			case hostcheck.Command():
 				if b.PrivateKey == "" {

@@ -41,7 +41,7 @@ export type ArchiveHistoryEntry = ArchiveAttempt & {
 export type StageArchive = ({ enabled: false; attempt: null; history: ArchiveHistoryEntry[] } | {
   enabled: true
   history: ArchiveHistoryEntry[]
-  source: 'staged' | 'pangolin-sqlite' | 'pangolin-bundle'
+  source: 'staged' | 'pangolin-sqlite' | 'pangolin-bundle' | 'pangolin-vps'
   stageId: string
   activeManualStageId?: string
   archiveName: string
@@ -157,7 +157,7 @@ export function parseStageArchiveResponse(json: unknown): StageArchive {
   if (json.enabled === true && isValidStageId(json.stageId) &&
     json.archiveName === json.stageId + '.age' &&
     (json.attempt === null || attempt(json.attempt))) {
-    if (json.source !== undefined && json.source !== 'staged' && json.source !== 'pangolin-sqlite' && json.source !== 'pangolin-bundle') {
+    if (json.source !== undefined && json.source !== 'staged' && json.source !== 'pangolin-sqlite' && json.source !== 'pangolin-bundle' && json.source !== 'pangolin-vps') {
       throw new Error('The controller returned an invalid backup source.')
     }
     return {
@@ -258,7 +258,7 @@ export async function fetchArchivePreflight(abort: AbortSignal): Promise<Archive
   })
   if (!isRecord(value) || (value.state !== 'reviewed' && value.state !== 'blocked') ||
     !isValidStageId(value.stageId) ||
-    (value.source !== 'staged' && value.source !== 'pangolin-sqlite' && value.source !== 'pangolin-bundle') ||
+    (value.source !== 'staged' && value.source !== 'pangolin-sqlite' && value.source !== 'pangolin-bundle' && value.source !== 'pangolin-vps') ||
     typeof value.preparedBytes !== 'number' || !Number.isInteger(value.preparedBytes) ||
     value.preparedBytes < 0 ||
     (value.preparedEntries !== undefined && (typeof value.preparedEntries !== 'number' ||

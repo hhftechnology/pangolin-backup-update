@@ -13,6 +13,14 @@ export type HostCheck = {
   os: string
   family: string
   features: Partial<Record<FeatureName, HostFeature>>
+  /** Where a running Pangolin was found, when that is not the saved folder. */
+  foundStack?: string
+}
+
+/** Same rule as the controller: an absolute folder of plain path segments. */
+export function validStackPath(value: string): boolean {
+  if (value.length < 3 || value.length > 200 || !/^(\/[A-Za-z0-9._-]+)+$/.test(value) || value.split('/').length < 3) return false
+  return value.slice(1).split('/').every(part => part !== '.' && part !== '..' && !part.startsWith('-'))
 }
 
 export const featureNames: readonly FeatureName[] = ['backups', 'upgrades', 'migrationSource', 'migrationDestination']
@@ -71,6 +79,7 @@ export function parseHostCheck(value: unknown): HostCheck {
     os: text(value.result.os, 80) ?? 'unknown Linux',
     family: text(value.result.family, 16) ?? 'unknown',
     features,
+    ...(typeof value.foundStack === 'string' && validStackPath(value.foundStack) ? { foundStack: value.foundStack } : {}),
   }
 }
 

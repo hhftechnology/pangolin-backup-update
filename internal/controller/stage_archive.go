@@ -42,6 +42,13 @@ type StageArchiveOptions struct {
 	LedgerExport                                  string
 }
 
+// fullStack reports whether each archive holds the whole stack (Compose and
+// config files with the database), as a recovery worker needs: either from
+// a prepared stack stage or from an SSH backup of a VPS.
+func (o StageArchiveOptions) fullStack() bool {
+	return o.StackStageDirectory != "" || o.remote != nil
+}
+
 type stageArchiveStore interface {
 	StageArchive(context.Context, string) (*state.StageArchive, error)
 	StageArchiveHistory(context.Context) ([]state.StageArchiveEntry, error)
@@ -150,7 +157,7 @@ func configureStageArchive(settings *settingsEndpoints, db inventoryStore, opts 
 	if opts.AllowEncryptedExport != "" && (opts.AllowEncryptedExport != "1" || runtime.GOOS != "linux" || scope == "") {
 		return nil, errors.New("encrypted export requires Linux and an explicit compatible source/vault enrollment")
 	}
-	if opts.RescueMailbox != "" && (runtime.GOOS != "linux" || !rescuestage.ValidMailbox(opts.RescueMailbox) || scope == "" || opts.StackStageDirectory == "") {
+	if opts.RescueMailbox != "" && (runtime.GOOS != "linux" || !rescuestage.ValidMailbox(opts.RescueMailbox) || scope == "" || !opts.fullStack()) {
 		return nil, errors.New("the rescue staging worker requires Linux, a private mailbox directory and a scoped recovery bundle")
 	}
 	e.config, e.scope, e.retiredScopes, e.keep = opts, scope, retiredScopes, keep
@@ -310,7 +317,7 @@ func (e *stagedArchiveEndpoints) respond(w http.ResponseWriter, ctx context.Cont
 			entry := &status.History[i]
 			enrolled := e.enrolledSealedEntry(*entry)
 			entry.EncryptedExportAvailable = e.exportableSealedEntry(*entry) && e.config.AllowEncryptedExport == "1"
-			entry.OfflineRescueAvailable = enrolled && e.config.StackStageDirectory != ""
+			entry.OfflineRescueAvailable = enrolled && e.config.fullStack()
 			entry.RescueStageAvailable = entry.OfflineRescueAvailable && e.config.RescueMailbox != ""
 		}
 	}

@@ -19,6 +19,7 @@ const v17DowngradeSQL = `
  DROP TABLE observations;
  DROP TABLE cutover_approvals;
  DROP TABLE webhook_outbox;
+ ALTER TABLE hosts DROP COLUMN stack_path;
  ALTER TABLE hosts DROP COLUMN revision;
  ALTER TABLE domains DROP COLUMN revision;
  ALTER TABLE stage_archive DROP COLUMN seq;

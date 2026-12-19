@@ -189,9 +189,14 @@ func runUpgrade(ctx context.Context, host state.Host, peer enrollment, signer ss
 	if err != nil {
 		return "connection_failed", &rec
 	}
-	// The command never includes request input. Only normalized numeric tags
-	// and a server-generated base32 identifier enter the script.
-	session.Stdin = strings.NewReader("old, target, job = '" + installed + "', '" + target + "', '" + id + "'\n" + upgradeScript)
+	// The command never includes request input. Only normalized numeric tags,
+	// a server-generated base32 identifier and the validated stack folder
+	// enter the script.
+	stack := hostcheck.StackDir(host.StackPath)
+	if !hostcheck.ValidStackPath(stack) {
+		return "preflight_failed", &rec
+	}
+	session.Stdin = strings.NewReader("old, target, job, stack = '" + installed + "', '" + target + "', '" + id + "', '" + stack + "'\n" + upgradeScript)
 	// Only the fixed script's exit status is accepted. Discard diagnostics.
 	var receipt bytes.Buffer
 	session.Stdout = &upgradeReceipt{buf: &receipt}
@@ -214,6 +219,8 @@ func upgradeOutcome(receipt bool, err error) string {
 			return "preflight_failed"
 		case 21:
 			return "backup_failed"
+		case 22:
+			return "rolled_back"
 		case 23:
 			return "rollback_failed"
 		case 24:

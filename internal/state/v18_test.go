@@ -41,7 +41,7 @@ func TestV18MigrationKeepsAuditHistory(t *testing.T) {
 	}
 	defer func() { _ = s.Close() }()
 	var version int
-	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 18 {
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != schemaVersion {
 		t.Fatalf("version %d, %v", version, err)
 	}
 	for _, action := range []string{"pangolin_upgrade_started", "pangolin_upgrade_finished", "migration_started", "migration_finished", "host_prerequisites_missing"} {

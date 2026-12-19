@@ -3,7 +3,7 @@ import { Download, Plus, RefreshCw } from 'lucide-react'
 import { CopyButton } from './CopyButton'
 import { ConfirmDialog } from './ConfirmDialog'
 import { formatDateTime } from './format'
-import { readHostChecks, type HostCheck } from './host-checks'
+import { readHostChecks, validStackPath, type HostCheck } from './host-checks'
 import { HostPrerequisites } from './HostPrerequisites'
 import { useManaged } from './managed'
 import { useResource } from './useResource'
@@ -97,6 +97,7 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
   const [user, setUser] = useState(initial?.sshUser ?? '')
   const [fingerprint, setFingerprint] = useState(initial?.hostKeyFingerprint ?? '')
   const [credentialRef, setCredentialRef] = useState(initial?.credentialRef ?? '')
+  const [stackPath, setStackPath] = useState(initial?.stackPath ?? '')
   const [review, setReview] = useState<HostValues>()
   const [problem, setProblem] = useState('')
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
@@ -105,6 +106,7 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
   const portRef = useRef<HTMLInputElement>(null)
   const userRef = useRef<HTMLInputElement>(null)
   const fingerprintRef = useRef<HTMLInputElement>(null)
+  const stackRef = useRef<HTMLInputElement>(null)
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (review) {
@@ -114,6 +116,7 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
     const host = {
       name: name.trim(), role, ip: ip.trim(), sshPort: Number(port),
       sshUser: user.trim(), hostKeyFingerprint: fingerprint.trim(), credentialRef,
+      stackPath: stackPath.trim() === '/opt/pangolin' ? '' : stackPath.trim(),
     }
     const nextErrors: Record<string, string> = {}
     if (!host.name || host.name.length > 64) {
@@ -134,7 +137,10 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
     if (credentialRef && !refs.includes(credentialRef)) {
       nextErrors.credentialRef = 'Select a configured mounted credential reference or choose Not enrolled.'
     }
-    const orderedKeys = ['name', 'ip', 'port', 'user', 'fingerprint', 'credentialRef'] as const
+    if (host.stackPath && !validStackPath(host.stackPath)) {
+      nextErrors.stackPath = 'Enter an absolute folder such as /srv/pangolin, using only letters, digits, dots, dashes and underscores.'
+    }
+    const orderedKeys = ['name', 'ip', 'port', 'user', 'fingerprint', 'stackPath', 'credentialRef'] as const
     const firstKey = orderedKeys.find(key => Boolean(nextErrors[key]))
     if (firstKey) {
       setFieldErrors(nextErrors)
@@ -144,6 +150,7 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
         : firstKey === 'port' ? portRef.current
         : firstKey === 'user' ? userRef.current
         : firstKey === 'fingerprint' ? fingerprintRef.current
+        : firstKey === 'stackPath' ? stackRef.current
         : null
       requestAnimationFrame(() => focusTarget?.focus())
       return
@@ -158,7 +165,8 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
     {problem && <Banner type="danger" title={problem} />}
     {review ? <Summary rows={[
       ['Host label', review.name], ['Role', roleLabel(review.role)], ['IP address', review.ip], ['SSH port', String(review.sshPort)],
-      ['SSH username', review.sshUser], ['Verified host fingerprint', review.hostKeyFingerprint], ['Mounted credential', review.credentialRef || 'Not enrolled'],
+      ['SSH username', review.sshUser], ['Verified host fingerprint', review.hostKeyFingerprint], ['Pangolin folder', review.stackPath || '/opt/pangolin'],
+      ['Mounted credential', review.credentialRef || 'Not enrolled'],
     ]}/> : <>
       <div className="grid gap-4 sm:grid-cols-2 sm:items-end">
         <Field label="Host label" error={fieldErrors.name}><Input ref={nameRef} value={name} maxLength={64} disabled={busy} onChange={event => { setName(event.target.value); setFieldErrors(prev => ({ ...prev, name: '' })) }} /></Field>
@@ -169,6 +177,9 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
       <Choices label="Host role" value={role} options={roleItems} disabled={busy} onChange={setRole} />
       <Field label="Verified SHA256 host fingerprint" description="Verify this on the VPS console or another trusted channel before saving." error={fieldErrors.fingerprint}>
         <Input ref={fingerprintRef} value={fingerprint} maxLength={50} autoComplete="off" spellCheck={false} placeholder="SHA256:…" disabled={busy} onChange={event => { setFingerprint(event.target.value); setFieldErrors(prev => ({ ...prev, fingerprint: '' })) }} />
+      </Field>
+      <Field label="Pangolin folder" description="Where Pangolin's docker-compose.yml is on this VPS. Leave empty for /opt/pangolin. Check prerequisites shows where Pangolin is running." error={fieldErrors.stackPath}>
+        <Input ref={stackRef} value={stackPath} maxLength={200} autoComplete="off" spellCheck={false} placeholder="/opt/pangolin" disabled={busy} onChange={event => { setStackPath(event.target.value); setFieldErrors(prev => ({ ...prev, stackPath: '' })) }} />
       </Field>
       <Field label="Mounted SSH credential" nativeLabel={false} error={fieldErrors.credentialRef}
         description="A reference is bound to the VPS address, SSH user and verified fingerprint. Never paste a private key here.">
@@ -489,7 +500,7 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
                 <Heading level={4} size="base" className="wrap-anywhere">{host.name}</Heading>
                 <Badge>{roleLabel(host.role)}</Badge><Badge>{!enrolled ? 'Not enrolled' : preflight ? observationRecent(preflight.observedAt, now) ? 'SSH observed' : 'SSH check not current' : persistedHostObs?.fresh ? 'SSH check saved' : 'SSH not checked'}</Badge>
               </div>
-              <Text color="subtle" className="wrap-anywhere">{host.sshUser}@{host.ip.includes(':') ? '[' + host.ip + ']' : host.ip}:{host.sshPort}</Text>
+              <Text color="subtle" className="wrap-anywhere">{host.sshUser}@{host.ip.includes(':') ? '[' + host.ip + ']' : host.ip}:{host.sshPort} · Pangolin folder {host.stackPath || '/opt/pangolin'}</Text>
               <div className="flex flex-wrap items-center gap-2">
                 <Text className="wrap-anywhere" size="sm">Host fingerprint: {host.hostKeyFingerprint}</Text>
                 <CopyButton value={host.hostKeyFingerprint} label="Copy fingerprint" ariaLabel={`Copy SSH fingerprint for ${host.name}`} />
@@ -512,7 +523,10 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
                 Changing its address, SSH port, user or fingerprint pauses backups until you confirm them again in Settings, Backups &amp; schedule.
               </Banner>}
               <HostPrerequisites host={host} report={hostChecks.data?.find(c => c.hostId === host.id)} savedKey={host.id === backupHostId}
-                disabled={busy} onChecked={rememberCheck} />
+                disabled={busy || locked} onChecked={rememberCheck}
+                onUseFolder={folder => void mutate(() => storeHost({ name: host.name, role: host.role, ip: host.ip, sshPort: host.sshPort, sshUser: host.sshUser,
+                  hostKeyFingerprint: host.hostKeyFingerprint, credentialRef: host.credentialRef, stackPath: folder,
+                  ...(host.revision ? { expectedRevision: host.revision } : {}) }, host.id), 'Pangolin folder saved. Check prerequisites again.')} />
               {!enrolled && <Text size="sm" color="subtle">Assign a mounted SSH credential in Edit before running SSH preflight.</Text>}
               {linked > 0 && <Text size="sm" color="subtle">Move or remove the {linked === 1 ? 'linked domain' : 'linked domains'} before removing this VPS.</Text>}
               <div className="flex flex-wrap gap-2">

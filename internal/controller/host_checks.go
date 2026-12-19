@@ -31,6 +31,9 @@ type hostCheckRecord struct {
 	Revision  int64            `json:"revision"`
 	CheckedAt time.Time        `json:"checkedAt"`
 	Result    hostcheck.Result `json:"result"`
+	// FoundStack is where a running Pangolin was found, when that differs
+	// from the saved stack folder.
+	FoundStack string `json:"foundStack,omitempty"`
 }
 
 // recordCheck keeps the newest report per host and persists it.
@@ -104,14 +107,19 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 // probeHost runs the read-only prerequisite probe through run and evaluates it.
 func probeHost(ctx context.Context, h state.Host, run func(context.Context, string, io.Writer) error) (hostCheckRecord, hostcheck.Facts, error) {
 	out := &boundedBuffer{limit: hostcheck.MaxOutput}
-	if err := run(ctx, hostcheck.Command(), out); err != nil {
+	dir := hostcheck.StackDir(h.StackPath)
+	if err := run(ctx, hostcheck.CommandFor(dir), out); err != nil {
 		return hostCheckRecord{}, nil, err
 	}
 	facts, err := hostcheck.Parse(&out.buf)
 	if err != nil {
 		return hostCheckRecord{}, nil, err
 	}
-	return hostCheckRecord{HostID: h.ID, Revision: h.Revision, CheckedAt: time.Now().UTC(), Result: hostcheck.Evaluate(facts, h.SSHUser)}, facts, nil
+	rec := hostCheckRecord{HostID: h.ID, Revision: h.Revision, CheckedAt: time.Now().UTC(), Result: hostcheck.Evaluate(facts, h.SSHUser)}
+	if found := facts["found_stack"]; found != dir {
+		rec.FoundStack = found
+	}
+	return rec, facts, nil
 }
 
 // sshRunner runs fixed commands as the SSH user over one pinned connection.

@@ -25,12 +25,14 @@ func (e *inventoryEndpoints) runManagedMove(ctx context.Context, p movePlan, sou
 		report(moveStatus{Stage: "Source SSH identity or authentication", Outcome: "unchanged"})
 		return
 	}
+	src.stack = p.stack()
 	defer func() { _ = src.Close() }()
 	dst, err := dialMove(ctx, p.dst, dest)
 	if err != nil {
 		report(moveStatus{Stage: "Destination SSH identity or authentication", Outcome: "unchanged"})
 		return
 	}
+	dst.stack = p.stack()
 	defer func() { _ = dst.Close() }()
 	probe := func(ip string) bool {
 		return migration.ProbeStagedPangolin(ctx, p.dashboard, netip.AddrPortFrom(netip.MustParseAddr(ip), 443), nil) == nil
@@ -97,7 +99,7 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 		return
 	}
 	step("Rechecking destination folder, sudo, owner, group and mode")
-	if access, ok := verifyAccess(src, dst, p.dst.SSHUser); !ok || access != p.access {
+	if access, ok := verifyAccess(src, dst, p.dst.SSHUser, p.stack()); !ok || access != p.access {
 		return
 	}
 	step("Stopping source services")
@@ -110,7 +112,7 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 		return
 	}
 	step("Confirming restored folder ownership and permissions")
-	if access, ok := readAccess(dst, p.dst.SSHUser); !ok || access != p.access || !p.current(ctx) || src.run(sourceStopped, nil, nil) != nil {
+	if access, ok := readAccess(dst, p.dst.SSHUser, p.stack()); !ok || access != p.access || !p.current(ctx) || src.run(sourceStopped, nil, nil) != nil {
 		return
 	}
 	// A lost SSH reply may mean the destination already started. Never

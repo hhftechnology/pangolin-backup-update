@@ -80,7 +80,7 @@ func parseMoveChecks(raw string, d *state.RehearsalDraft) (moveChecks, bool) {
 
 // A healthy dashboard cannot substitute for a connected, enrolled WireGuard
 // peer. Check against each host's own clock and the actual Compose services.
-const checkPeers = `cd /opt/pangolin
+const checkPeers = `cd "$S"
 python3 -I -c '
 import hashlib,json,subprocess,sys,time
 def compose(*args):

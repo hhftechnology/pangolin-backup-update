@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { featuresForRole, missingChecks, parseHostCheck } from '../host-checks'
+import { featuresForRole, missingChecks, parseHostCheck, validStackPath } from '../host-checks'
 import { HostPrerequisites, HostReadinessList, MissingList } from '../HostPrerequisites'
 import { operationNotice } from '../OperationBanner'
 import type { OperationsSummary } from '../api'
@@ -17,6 +17,7 @@ const raw = {
       upgrades: { ready: false, checks: [
         { id: 'python', label: 'Python 3.8 or newer', ok: false, fix: 'sudo apt-get update && sudo apt-get install -y python3' },
         { id: 'disk', label: 'Free space', ok: false, fix: 'Free disk space on the VPS (check with: df -h /opt), or grow the disk.' },
+        { id: 'sudo', label: 'Passwordless sudo for the SSH user', ok: false, fix: "echo 'pabu ALL=(ALL) NOPASSWD:ALL' | sudo EDITOR='tee' visudo -f /etc/sudoers.d/pangolin-backup" },
       ] },
       migrationDestination: { ready: true, checks: [] },
       bogus: { ready: true, checks: [] },
@@ -35,7 +36,7 @@ describe('host prerequisite checks', () => {
 
   it('lists each missing prerequisite once across features', () => {
     const check = parseHostCheck(raw)
-    expect(missingChecks(check, ['backups', 'upgrades']).map(c => c.id)).toEqual(['python', 'disk'])
+    expect(missingChecks(check, ['backups', 'upgrades']).map(c => c.id)).toEqual(['python', 'disk', 'sudo'])
     expect(missingChecks(check, ['migrationDestination'])).toEqual([])
   })
 
@@ -57,6 +58,8 @@ describe('host prerequisite checks', () => {
     expect(html).toContain('sudo apt-get update &amp;&amp; sudo apt-get install -y python3')
     expect(html).toContain('Copy command')
     expect(html).toContain('Free disk space on the VPS')
+    expect(html).toContain('visudo -f /etc/sudoers.d/pangolin-backup')
+    expect(html.match(/Copy command/g)).toHaveLength(2)
     expect(html).toContain('Check again')
     const changed = renderToStaticMarkup(<HostPrerequisites host={{ ...host, revision: 3 }} report={check} onChecked={() => undefined} />)
     expect(changed).toContain('Check this VPS again')
@@ -95,5 +98,21 @@ describe('session origin', async () => {
     expect(originMismatch({ authenticated: true, readOnly: false }, 'https://a')).toBe(false)
     expect(originMismatch({ authenticated: true, readOnly: false, origin: 'https://a' }, 'https://a')).toBe(false)
     expect(originMismatch({ authenticated: true, readOnly: false, origin: 'https://a' }, 'http://b')).toBe(true)
+  })
+
+  it('offers the folder where Pangolin is running', () => {
+    expect(validStackPath('/srv/pangolin')).toBe(true)
+    for (const bad of ['', '/pangolin', 'srv/pangolin', '/srv/../etc', '/srv/pan golin', "/srv/x'y", '/srv/-rf', '/srv/pangolin/']) {
+      expect(validStackPath(bad)).toBe(false)
+    }
+    expect(parseHostCheck({ ...raw, foundStack: '/srv/x y' }).foundStack).toBeUndefined()
+    const check = parseHostCheck({ ...raw, foundStack: '/srv/pangolin' })
+    expect(check.foundStack).toBe('/srv/pangolin')
+    const host = { id: 3, revision: 2, name: 'Primary', role: 'source' as const, ip: '1.1.1.1', sshPort: 22, sshUser: 'pabu', hostKeyFingerprint: 'SHA256:x', credentialRef: '' }
+    const html = renderToStaticMarkup(<HostPrerequisites host={host} report={check} onChecked={() => undefined} onUseFolder={() => undefined} />)
+    expect(html).toContain('Pangolin is running from /srv/pangolin')
+    expect(html).toContain('This VPS is set to use /opt/pangolin')
+    expect(html).toContain('Use this folder')
+    expect(renderToStaticMarkup(<HostPrerequisites host={host} report={check} onChecked={() => undefined} />)).not.toContain('Use this folder')
   })
 })

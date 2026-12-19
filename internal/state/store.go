@@ -21,7 +21,7 @@ import (
 const (
 	maxHistory      = 500
 	maxRetentionCap = 10000
-	schemaVersion   = 18
+	schemaVersion   = 19
 	applicationID   = 0x50414255 // PABU
 	openTimeout     = 5 * time.Second
 )
@@ -374,6 +374,12 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		if _, err := tx.ExecContext(ctx, stateV18Schema); err != nil {
 			return fmt.Errorf("upgrade state schema to v18: %w", err)
 		}
+		version = 18
+	}
+	if version == 18 {
+		if err := upgradeToV19(ctx, tx); err != nil {
+			return err
+		}
 	}
 
 	var inventoryTables int
@@ -386,7 +392,7 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 	var expectedCols int
 	if err := tx.QueryRowContext(ctx, `
 	 SELECT
-	  (SELECT count(*) FROM pragma_table_info('hosts') WHERE name = 'revision') +
+	  (SELECT count(*) FROM pragma_table_info('hosts') WHERE name IN ('revision', 'stack_path')) +
 	  (SELECT count(*) FROM pragma_table_info('domains') WHERE name = 'revision') +
 	  (SELECT count(*) FROM pragma_table_info('stage_archive') WHERE name IN ('seq', 'substatus', 'reviewed_at')) +
 	  (SELECT count(*) FROM pragma_table_info('audit_history') WHERE name = 'subject') +
@@ -394,7 +400,7 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 	`).Scan(&expectedCols); err != nil {
 		return fmt.Errorf("verify state table columns: %w", err)
 	}
-	if expectedCols != 7 {
+	if expectedCols != 8 {
 		return ErrIncompatibleSchema
 	}
 	var dangling int

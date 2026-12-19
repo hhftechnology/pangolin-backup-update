@@ -47,7 +47,7 @@ func configureRecoveryReceiptVerifier(opts StageArchiveOptions, db inventoryStor
 	raw, err := hex.DecodeString(opts.RecoveryVerifier)
 	writer, ok := db.(recoveryReceiptStore)
 	if len(raw) != ed25519.PublicKeySize || err != nil || opts.RecoveryVerifier != strings.ToLower(opts.RecoveryVerifier) ||
-		scope == "" || opts.StackStageDirectory == "" || !ok {
+		scope == "" || !opts.fullStack() || !ok {
 		return nil, errors.New("recovery receipts require a lowercase hexadecimal Ed25519 public key, scoped stack backup, and durable state")
 	}
 	sum := sha256.Sum256(raw)

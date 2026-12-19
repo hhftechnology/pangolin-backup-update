@@ -69,6 +69,9 @@ type rehearsalHostIdentityV1 struct {
 	SSHUser            string `json:"sshUser"`
 	HostKeyFingerprint string `json:"hostKeyFingerprint"`
 	CredentialRef      string `json:"credentialRef"`
+	// StackPath is omitted when empty, so drafts saved before v19 keep
+	// their identity until a folder is set.
+	StackPath string `json:"stackPath,omitempty"`
 }
 
 type rehearsalDomainIdentityV1 struct {
@@ -86,8 +89,8 @@ type rehearsalDomainIdentityV1 struct {
 // evolve without silently invalidating saved drafts (F-27).
 func ComputeRehearsalIdentityV1(src, dst Host, relevant []Domain, selection RehearsalSelection) ([32]byte, error) {
 	hosts := [2]rehearsalHostIdentityV1{
-		{ID: src.ID, Name: src.Name, Role: src.Role, IP: src.IP, SSHPort: src.SSHPort, SSHUser: src.SSHUser, HostKeyFingerprint: src.HostKeyFingerprint, CredentialRef: src.CredentialRef},
-		{ID: dst.ID, Name: dst.Name, Role: dst.Role, IP: dst.IP, SSHPort: dst.SSHPort, SSHUser: dst.SSHUser, HostKeyFingerprint: dst.HostKeyFingerprint, CredentialRef: dst.CredentialRef},
+		{ID: src.ID, Name: src.Name, Role: src.Role, IP: src.IP, SSHPort: src.SSHPort, SSHUser: src.SSHUser, HostKeyFingerprint: src.HostKeyFingerprint, CredentialRef: src.CredentialRef, StackPath: src.StackPath},
+		{ID: dst.ID, Name: dst.Name, Role: dst.Role, IP: dst.IP, SSHPort: dst.SSHPort, SSHUser: dst.SSHUser, HostKeyFingerprint: dst.HostKeyFingerprint, CredentialRef: dst.CredentialRef, StackPath: dst.StackPath},
 	}
 	records := make([]rehearsalDomainIdentityV1, 0, len(relevant))
 	for _, d := range relevant {

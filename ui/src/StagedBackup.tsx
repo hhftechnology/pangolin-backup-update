@@ -135,6 +135,16 @@ const archiveCopy = {
     scope: 'Capture only the configured Pangolin database. The recovery identity stays off the controller.',
     confirm: 'The controller will not stop services, change DNS, or overwrite an existing file.',
   },
+  'pangolin-vps': {
+    heading: 'Encrypted Pangolin stack backup',
+    summary: 'Capture the running Pangolin database with the Compose and config files from the VPS into one encrypted recovery bundle. Pangolin keeps running.',
+    reviewButton: 'Review stack backup',
+    reviewHeading: 'Review stack capture',
+    createButton: 'Capture and encrypt stack',
+    pending: 'Capturing…',
+    scope: 'Includes the Compose files, .env and config folder from the VPS’s Pangolin folder, with a live copy of its database. The recovery identity stays off the controller.',
+    confirm: 'The controller signs in over SSH and only reads. It will not stop services, change DNS, or overwrite an existing file.',
+  },
   'pangolin-bundle': {
     heading: 'Encrypted Pangolin recovery bundle',
     summary: 'Capture the running Pangolin SQLite database and seal it with the prepared Compose and recovery files. This does not discover or snapshot other services.',
