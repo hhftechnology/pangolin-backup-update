@@ -44,11 +44,13 @@ export function FeatureBadges({ check, features }: { check: HostCheck; features:
 }
 
 /** Shows what a VPS is missing, with install commands, and runs a new check. */
-export function HostPrerequisites({ host, report, savedKey = false, onChecked, disabled = false, features }: {
+export function HostPrerequisites({ host, report, savedKey = false, onChecked, onUseFolder, disabled = false, features }: {
   host: Host
   report?: HostCheck
   savedKey?: boolean
   onChecked: (check: HostCheck) => void
+  /** Saves the folder where Pangolin was found as this VPS's Pangolin folder. */
+  onUseFolder?: (folder: string) => void
   disabled?: boolean
   features?: readonly FeatureName[]
 }) {
@@ -81,6 +83,13 @@ export function HostPrerequisites({ host, report, savedKey = false, onChecked, d
     </div>
     {!report && <Text color="subtle">Not checked yet. The controller signs in over SSH and only reads what is installed.</Text>}
     {report && !current && <Banner type="warning" title="The previous report may be out of date. Check this VPS again." />}
+    {report && current && report.foundStack && <Banner type="info" title={'Pangolin is running from ' + report.foundStack}>
+      <div className="flex flex-col gap-2">
+        <Text>This VPS is set to use {host.stackPath || '/opt/pangolin'}. Use the folder where Pangolin is running, then check again.</Text>
+        {onUseFolder && <div><Button type="button" appearance="secondary" disabled={disabled || busy}
+          onClick={() => { if (report.foundStack) onUseFolder(report.foundStack) }}>Use this folder</Button></div>}
+      </div>
+    </Banner>}
     {report && current && <FeatureBadges check={report} features={shown} />}
     {report && current && shown.every(name => report.features[name]?.ready) && missing.length === 0 && <Text>Everything these features need is installed.</Text>}
     {missing.length > 0 && <>
