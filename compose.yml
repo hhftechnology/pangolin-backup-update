@@ -1,9 +1,10 @@
-# docker compose up -d
-# Sign in as operator. Read the generated password privately in your terminal:
-# docker compose exec controller /pangolin-backup operator-token
+# Pangolin Backup & Move
+#   docker compose up -d
+#   docker compose exec controller /pangolin-backup operator-token
+# Then open http://127.0.0.1:8088 and sign in as "operator" with that password.
 services:
   controller:
-    image: ${PABU_IMAGE:-hhftechnology/pangolin-backup-update:dev}
+    image: ${PABU_IMAGE:-hhftechnology/pangolin-backup-update:latest}
     user: "65532:65532"
     read_only: true
     cap_drop: [ALL]
