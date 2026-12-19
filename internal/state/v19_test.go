@@ -42,3 +42,17 @@ func TestHostStackPathIsSavedAndMigrated(t *testing.T) {
 		t.Fatalf("migrated host %+v %v", got, err)
 	}
 }
+
+func TestRehearsalIdentityCoversTheStackFolder(t *testing.T) {
+	src, dst := stateHostFixture(), stateHostFixture()
+	src.ID, dst.ID, dst.Name, dst.IP = 1, 2, "Destination", "9.9.9.9"
+	before, err := ComputeRehearsalIdentityV1(src, dst, nil, RehearsalSelection{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.StackPath = "/srv/pangolin"
+	after, err := ComputeRehearsalIdentityV1(src, dst, nil, RehearsalSelection{})
+	if err != nil || before == after {
+		t.Fatal("a new stack folder kept the reviewed identity")
+	}
+}
