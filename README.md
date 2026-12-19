@@ -25,7 +25,7 @@ You never copy scripts to your servers. The dashboard connects over SSH and does
 ## What you need
 
 - **A computer to run the dashboard.** Any Linux machine, Mac or Windows PC with [Docker](https://docs.docker.com/get-docker/) installed. A small separate server or a home machine is best, so the dashboard keeps working even when your Pangolin VPS is down.
-- **Your Pangolin VPS.** The standard install in `/opt/pangolin`, using the built-in SQLite database.
+- **Your Pangolin VPS.** A Pangolin install using the built-in SQLite database. The standard folder is `/opt/pangolin`, and you can choose another one when you add the VPS.
 - **SSH access to that VPS.** You will create a dedicated login for the dashboard during setup.
 
 ## Install in 5 minutes
@@ -125,6 +125,7 @@ Then, in the dashboard, open **Hosts & DNS** and choose **Add VPS**:
 | SSH port | `22`, unless you changed it |
 | SSH username | `pabu` |
 | Verified SHA256 host fingerprint | The `SHA256:...` value you just copied |
+| Pangolin folder | Leave it empty if Pangolin's `docker-compose.yml` is in `/opt/pangolin`. Otherwise enter its folder, such as `/srv/pangolin`. |
 
 Choose **Review details**, then **Save host**.
 
@@ -135,6 +136,8 @@ Choose **Review details**, then **Save host**.
 ### Step 4: Check prerequisites
 
 On the VPS you just saved, choose **Check prerequisites** and select your SSH private key. The dashboard signs in, looks at what is installed and lists anything missing, with the install command for your Linux distribution (Debian, Ubuntu, Fedora, RHEL, Rocky, Alma, Alpine, Arch or openSUSE).
+
+If Pangolin is running from a different folder than the one you saved, the check says so. Choose **Use this folder** to save the right one.
 
 Run the commands it shows on the VPS, then choose **Check again** until everything you need is ready. The dashboard never installs packages itself, so nothing changes on your server without you.
 
@@ -207,7 +210,7 @@ The database is now at `restored/config/db/db.sqlite`. Copy it to your VPS:
 scp restored/config/db/db.sqlite pabu@YOUR_VPS_IP:~/db.sqlite
 ```
 
-Then, **on the VPS**, stop Pangolin, keep a copy of the current database, put the restored one in place and start Pangolin again:
+Then, **on the VPS**, stop Pangolin, keep a copy of the current database, put the restored one in place and start Pangolin again. If your Pangolin folder isn't `/opt/pangolin`, use yours in the first line:
 
 ```sh
 cd /opt/pangolin
@@ -261,6 +264,7 @@ To use another port, change both the `ports` line in `compose.yml` (for example 
 | Port 8088 is already in use | Pick another port, as shown in [Settings you can change](#settings-you-can-change). |
 | "Could not sign in" when checking a VPS | Check the IP, SSH port and username `pabu`, and that you chose the private key file, not the `.pub` one. Test it with `ssh -i ~/.ssh/pangolin-backup pabu@YOUR_VPS_IP`. |
 | The fingerprint doesn't match | Get it again on the VPS with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. If it changed and you didn't rebuild the server, stop and find out why before you continue. |
+| The check says `docker-compose.yml` was not found | Pangolin isn't in the folder saved for that VPS. Choose **Use this folder** if the check found it, or set **Pangolin folder** on **Hosts & DNS** yourself. |
 | Something is missing on the VPS | Run the commands shown on **Overview** or **Hosts & DNS** on that VPS, then choose **Check again**. |
 | Settings won't save | Open the dashboard at exactly the address in `PABU_PUBLIC_ORIGIN`, including the port. |
 | A backup failed | **Activity** shows what happened. Check prerequisites again, then retry from **Backups**. |
