@@ -158,7 +158,7 @@ Open **Settings → Backups & schedule**.
 
 ### Step 6: Take your first backup
 
-Open **Backups**. Choose **Review database backup**, then **Capture and encrypt database**. When the backup shows as sealed, choose **Download encrypted copy** and keep the file somewhere safe, away from the VPS.
+Open **Backups**. Choose **Review stack backup**, then **Capture and encrypt stack**. When the backup shows as sealed, choose **Download encrypted copy** and keep the file somewhere safe, away from the VPS.
 
 <!-- SCREENSHOT: docs/screenshots/readme/06-first-backup.png (see docs/screenshots-prompt.md)
 <img src="docs/screenshots/readme/06-first-backup.png" alt="Backups page with one sealed backup and the download button" width="800">

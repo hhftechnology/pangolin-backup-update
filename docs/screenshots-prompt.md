@@ -22,7 +22,7 @@ For each file you add, open `README.md`, find the comment that starts with `<!--
 | 03 | `03-add-vps.png` | **Hosts & DNS → Add VPS** | The form filled in as in the README: label `Pangolin`, role **Source**, IP `203.0.113.10`, port `22`, user `pabu`, a fingerprint starting `SHA256:` (blurred or fake). The **Review details** button visible. |
 | 04 | `04-prerequisites.png` | **Hosts & DNS**, after **Check prerequisites** on the saved VPS | A report with most items ready and one item missing (for example Python, or `sqlite3` support), showing the install command for Debian or Ubuntu and the **Check again** button. |
 | 05 | `05-backup-settings.png` | **Settings → Backups & schedule** | Source VPS chosen, SSH key selected, recovery key downloaded and confirmed, **I have the matching private recovery key stored safely** ticked, **Schedule daily backups** ticked with a time such as 02:15, and the **Review backup settings** button. Blur the public recipient. |
-| 06 | `06-first-backup.png` | **Backups** | Backup history with one sealed database backup from today and its **Download encrypted copy** button. |
+| 06 | `06-first-backup.png` | **Backups** | Backup history with one sealed stack backup from today and its **Download encrypted copy** button. |
 | 07 | `07-update.png` | **Updates → Update a VPS** | A newer stable Pangolin release available, the source VPS chosen, current and target versions filled in, before typing the confirmation. |
 | 08 | `08-migration.png` | **VPS migration** | The page header and the five steps (Set up hosts, Map domains, Plan move, Verify recovery, Review & move), with the first two done. |
 
