@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -58,6 +59,17 @@ type movePlan struct {
 	marker    func(context.Context, migration.StagedHTTPSCheck) error
 	checks    moveChecks
 	access    moveAccess
+}
+
+// stack is the source's Pangolin folder. The move installs it at the same
+// path on the destination.
+func (p movePlan) stack() string { return hostcheck.StackDir(p.src.StackPath) }
+
+// destinationForStack is the destination checked for the source's folder.
+func (p movePlan) destinationForStack() state.Host {
+	h := p.dst
+	h.StackPath = p.src.StackPath
+	return h
 }
 
 func (e *inventoryEndpoints) movePlan(ctx context.Context, d *state.RehearsalDraft, review moveReview, dashboard string) (movePlan, bool) {

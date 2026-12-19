@@ -27,7 +27,7 @@ type moveAccess struct {
 
 const readMoveAccess = `python3 -I -c '
 import grp,json,os,pwd,stat
-path="/opt/pangolin"
+path=os.environ["S"]
 s=os.lstat(path)
 mode=stat.S_IMODE(s.st_mode)
 if os.geteuid()!=0 or not stat.S_ISDIR(s.st_mode) or os.path.realpath(path)!=path: raise SystemExit(1)
@@ -41,26 +41,26 @@ a=json.load(sys.stdin)
 if os.geteuid()!=0 or os.environ.get("SUDO_USER")!=a["sshUser"]: sys.exit(1)
 if pwd.getpwnam(a["owner"]).pw_uid!=a["uid"] or grp.getgrnam(a["group"]).gr_gid!=a["gid"]: sys.exit(1)
 if pwd.getpwuid(a["uid"]).pw_name!=a["owner"] or grp.getgrgid(a["gid"]).gr_name!=a["group"]: sys.exit(1)
-parent="/opt"
+parent=os.environ["P"]
 s=os.stat(parent)
 if os.path.realpath(parent)!=parent or s.st_uid!=0 or s.st_mode & 0o022: sys.exit(1)
 if os.statvfs(parent).f_flag & os.ST_RDONLY or not os.access(parent,os.W_OK|os.X_OK): sys.exit(1)
-if a["path"]!="/opt/pangolin" or os.path.lexists(a["path"]) or os.path.lexists("/opt/.pabu-stage"): sys.exit(1)
+if a["path"]!=os.environ["S"] or os.path.lexists(a["path"]) or os.path.lexists(parent+"/.pabu-stage"): sys.exit(1)
 '`
 
-func readAccess(host moveHost, user string) (moveAccess, bool) {
+func readAccess(host moveHost, user, stack string) (moveAccess, bool) {
 	var b moveBuffer
 	var a moveAccess
 	if host.run(readMoveAccess, nil, &b) != nil || json.Unmarshal(b.Bytes(), &a) != nil ||
-		a.Path != "/opt/pangolin" || a.Owner == "" || a.Group == "" || a.Mode == "" || user == "" {
+		a.Path != stack || a.Owner == "" || a.Group == "" || a.Mode == "" || user == "" {
 		return moveAccess{}, false
 	}
 	a.SSHUser = user
 	return a, true
 }
 
-func verifyAccess(src, dst moveHost, user string) (moveAccess, bool) {
-	a, ok := readAccess(src, user)
+func verifyAccess(src, dst moveHost, user, stack string) (moveAccess, bool) {
+	a, ok := readAccess(src, user, stack)
 	if !ok {
 		return moveAccess{}, false
 	}
@@ -76,20 +76,23 @@ func (e *inventoryEndpoints) reviewMoveAccess(w http.ResponseWriter, r *http.Req
 		problem(w, 409, "Check the source SSH login and pinned host key.")
 		return
 	}
+	src.stack = plan.stack()
 	defer func() { _ = src.Close() }()
 	dst, err := dialMove(ctx, plan.dst, dest)
 	if err != nil {
 		problem(w, 409, "Check the destination SSH login and pinned host key.")
 		return
 	}
+	dst.stack = plan.stack()
 	defer func() { _ = dst.Close() }()
 	if gaps := e.checkMoveHosts(ctx, plan, src.Client, dst.Client); gaps != "" {
 		problem(w, 409, gaps)
 		return
 	}
-	access, ok := verifyAccess(src, dst, plan.dst.SSHUser)
+	access, ok := verifyAccess(src, dst, plan.dst.SSHUser, plan.stack())
 	if !ok {
-		problem(w, 409, "Check non-interactive sudo, the source directory mode, matching user and group IDs, and an unused /opt/pangolin under a writable root-owned /opt.")
+		stack := plan.stack()
+		problem(w, 409, "Check non-interactive sudo, the source directory mode, matching user and group IDs, and an unused "+stack+" under a writable root-owned "+hostcheck.StackParent(stack)+".")
 		return
 	}
 	if !plan.current(ctx) {
@@ -118,7 +121,7 @@ func (e *inventoryEndpoints) checkMoveHosts(ctx context.Context, plan movePlan, 
 		label   string
 	}{
 		{plan.src, src, hostcheck.MigrationSource, "Source"},
-		{plan.dst, dst, hostcheck.MigrationDestination, "Destination"},
+		{plan.destinationForStack(), dst, hostcheck.MigrationDestination, "Destination"},
 	} {
 		if side.client == nil {
 			continue
