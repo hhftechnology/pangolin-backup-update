@@ -43,7 +43,11 @@ func (b *remoteSource) zone() string {
 }
 
 // python returns the fixed snapshot command, run through sudo when needed.
+// Only a validated stack folder replaces the default database path.
 func (b *remoteSource) python(script string) string {
+	if dir := b.Host.StackPath; dir != "" && hostcheck.ValidStackPath(dir) {
+		script = strings.ReplaceAll(script, "'"+hostcheck.DefaultStack+"/config/db/db.sqlite'", "'"+dir+"/config/db/db.sqlite'")
+	}
 	if b.Sudo {
 		return "sudo -n " + script
 	}
@@ -101,7 +105,7 @@ func (m *Managed) checkSource(parent context.Context, in workerChange) (*remoteS
 	b.Sudo = hostcheck.DatabaseNeedsSudo(facts)
 	var result strings.Builder
 	if err := b.run(ctx, b.python(probeSQLite), &boundedSnapshot{dst: &result, left: 16}); err != nil || result.String() != "ready\n" {
-		return nil, errors.New("the VPS passed its prerequisite check, but the Pangolin database could not be opened read-only. Check that Pangolin uses SQLite in /opt/pangolin")
+		return nil, errors.New("the VPS passed its prerequisite check, but the Pangolin database could not be opened read-only. Check that Pangolin uses SQLite in " + hostcheck.StackDir(h.StackPath))
 	}
 	return b, nil
 }

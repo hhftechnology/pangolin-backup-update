@@ -54,6 +54,16 @@ func TestRemoteSourceRunsOverPinnedSSH(t *testing.T) {
 	if b.python(probeSQLite) != "sudo -n "+probeSQLite {
 		t.Fatal("python not wrapped in sudo")
 	}
+	b.Host.StackPath = "/srv/pangolin"
+	for _, script := range []string{probeSQLite, snapshotSQLite} {
+		if got := b.python(script); !strings.Contains(got, "p='/srv/pangolin/config/db/db.sqlite'") || strings.Contains(got, "/opt/pangolin") {
+			t.Fatalf("saved stack folder not used: %s", got)
+		}
+	}
+	b.Host.StackPath = "/srv/x'y"
+	if b.python(probeSQLite) != "sudo -n "+probeSQLite {
+		t.Fatal("an invalid folder reached the script")
+	}
 }
 
 func sqliteFixtureBytes(t *testing.T) []byte {
