@@ -543,14 +543,21 @@ func doctorCommand(ctx context.Context, out io.Writer) error {
 }
 
 func main() {
+	os.Exit(start(os.Args[1:], os.Stdout))
+}
+
+// start runs the controller, or one command when arguments are given, until
+// an interrupt or SIGTERM, and returns the process exit code.
+func start(args []string, out io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	start := func() error { return run(ctx) }
-	if len(os.Args) > 1 {
-		start = func() error { return command(ctx, os.Args[1:], os.Stdout) }
+	work := func() error { return run(ctx) }
+	if len(args) > 0 {
+		work = func() error { return command(ctx, args, out) }
 	}
-	if err := start(); err != nil {
+	if err := work(); err != nil {
 		slog.Error("cannot run Pangolin Backup", "error", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }

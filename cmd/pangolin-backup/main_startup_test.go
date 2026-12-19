@@ -72,3 +72,19 @@ func TestRunSweepsInterruptedBackupsAtStartup(t *testing.T) {
 		t.Fatalf("interrupted backup still reserved: %+v %v", entry, err)
 	}
 }
+
+func TestStartReturnsExitCodes(t *testing.T) {
+	var out strings.Builder
+	if code := start([]string{"no-such-command"}, &out); code != 1 {
+		t.Fatalf("unknown command exited %d", code)
+	}
+	controllerEnv(t)
+	t.Setenv("PABU_PROJECT", "Not Valid")
+	if code := start(nil, &out); code != 1 {
+		t.Fatalf("controller with a bad project exited %d", code)
+	}
+	t.Setenv("PABU_PROJECT", "pangolin")
+	if code := start([]string{"check-config"}, &out); code != 0 || out.Len() == 0 {
+		t.Fatalf("check-config exited %d: %q", code, out.String())
+	}
+}
