@@ -219,7 +219,7 @@ sudo cp ~pabu/db.sqlite config/db/db.sqlite
 sudo docker compose up -d
 ```
 
-Backups cover the Pangolin database. Keep your own copy of the rest of `/opt/pangolin` too, such as `config/config.yml`, certificates and your Compose file.
+Backups taken from your VPS also hold the rest of your Pangolin folder: `docker-compose.yml`, `.env` if you have one, and the `config` folder. So if you ever rebuild the server, `restored` has everything to put back. It includes your secrets, so keep it private and delete it when you're done.
 
 ## Keep the dashboard up to date
 
