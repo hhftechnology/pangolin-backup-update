@@ -435,7 +435,9 @@ func TestManagedUpgradeEndpoint(t *testing.T) {
 	if f.m.jobs.check(host.ID) == nil {
 		t.Fatal("upgrade did not save the host report")
 	}
-	checkRelease = func(context.Context, string) (upstream.Report, error) { return upstream.Report{}, errors.New("offline") }
+	checkRelease = func(context.Context, string) (upstream.Report, error) {
+		return upstream.Report{}, errors.New("offline")
+	}
 	f.call("POST", "updates/apply", body, 202)
 	for time.Now().Before(deadline) {
 		_ = json.Unmarshal([]byte(f.call("GET", "updates/apply", nil, 200)), &status)
