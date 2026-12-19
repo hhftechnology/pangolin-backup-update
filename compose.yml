@@ -22,6 +22,9 @@ services:
       - controller_state:/data
     ports:
       - "127.0.0.1:8088:8080"
+    # Lets the dashboard reach Pangolin over SSH when both run on this machine.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
 volumes:

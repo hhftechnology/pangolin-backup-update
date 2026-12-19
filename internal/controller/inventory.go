@@ -244,7 +244,8 @@ func (e *inventoryEndpoints) hosts(w http.ResponseWriter, r *http.Request) {
 		Hosts        []state.Host        `json:"hosts"`
 		Refs         []string            `json:"credentialRefs"`
 		Observations []state.Observation `json:"observations,omitempty"`
-	}{hosts, refs, obs})
+		LocalHost    string              `json:"localHost,omitempty"`
+	}{hosts, refs, obs, localHostAddress(r.Context())})
 }
 
 func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {
