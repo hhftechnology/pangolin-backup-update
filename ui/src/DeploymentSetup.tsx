@@ -121,20 +121,20 @@ export function BackupSetup({ readOnly }: { readOnly?: boolean }) {
     <Heading level={2} size="xl">Backups &amp; schedule</Heading>
     {control.feedback}
     <Card padding={4} className="min-w-0 gap-3 wrap-anywhere sm:p-6">
-      <Heading level={3} size="lg">1. Choose the source VPS</Heading>
-      <Text>Capture a consistent SQLite snapshot from /opt/pangolin/config/db/db.sqlite over SSH. The controller encrypts it in its persistent vault. The 64 MiB limit applies to the database. This backup excludes stack configuration and other files.</Text>
+      <Heading level={3} size="lg">1. Choose where Pangolin runs</Heading>
+      <Text>The dashboard signs in over SSH and copies Pangolin’s database and the rest of its folder: docker-compose.yml, .env and the config folder. It encrypts the copy in its own vault. The database can be up to 64 MiB.</Text>
       {settings?.enabled && <Text weight="semibold">{settings.managed ? 'Active stage ' + settings.stageId : 'Using the deployment source'}</Text>}
       <div className="flex flex-wrap items-center gap-3">
-        <Link href="#hosts/vps">Add or edit a VPS</Link>
+        <Link href="#hosts/vps">Add or edit a host</Link>
         <Link href="#backups">Open Backups</Link>
         {settings?.enabled && <Button appearance="secondary" disabled={locked} onClick={() => control.setAction('disable')}>Disable capture</Button>}
       </div>
       {inventory.error && <Button appearance="secondary" onClick={inventory.refresh}>Retry loading hosts</Button>}
-      {!hosts.length && !inventory.loading && <Text>Save a public source VPS with a verified SSH fingerprint first. Leave the mounted key reference empty.</Text>}
+      {!hosts.length && !inventory.loading && <Text>Add the server that runs Pangolin on Hosts &amp; DNS first. If Pangolin runs on this same machine, choose This machine there.</Text>}
       {hosts.length > 0 && <Field label="Backup source" nativeLabel={false}>
-        <Select disabled={locked} placeholder="Select a VPS" value={host?.id ?? null}
+        <Select disabled={locked} placeholder="Select a host" value={host?.id ?? null}
           onValueChange={v => { select(Number(v)); setKey(undefined); setSaved(false) }}>
-          {hosts.map(h => <Select.Item key={h.id} value={h.id}>{h.name} · {h.ip}</Select.Item>)}
+          {hosts.map(h => <Select.Item key={h.id} value={h.id}>{h.name} · {h.ip === inventory.data?.localHost ? 'this machine' : h.ip}</Select.Item>)}
         </Select>
       </Field>}
       {host && <>
