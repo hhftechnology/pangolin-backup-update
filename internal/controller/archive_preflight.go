@@ -26,6 +26,9 @@ type archivePreflight struct {
 }
 
 func (e *stagedArchiveEndpoints) sourceKind() string {
+	if e.config.remote != nil {
+		return "pangolin-vps"
+	}
 	if e.config.StackStageDirectory != "" {
 		return "pangolin-bundle"
 	}
@@ -94,7 +97,7 @@ func (e *stagedArchiveEndpoints) archivePreflight(ctx context.Context) archivePr
 	if out.Source == "pangolin-bundle" {
 		source = e.config.StackStageDirectory
 	}
-	if out.Source != "pangolin-sqlite" {
+	if out.Source == "staged" || out.Source == "pangolin-bundle" {
 		summary, err := backup.ReviewStagedSource(ctx, source,
 			backup.Limits{MaxBytes: maxBytes, MaxFiles: 1000}, out.Source == "pangolin-bundle")
 		if err != nil {

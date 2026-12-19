@@ -70,3 +70,16 @@ func TestManagedCaptureIsAFullRecoveryBundle(t *testing.T) {
 		t.Fatal("a database that fills the budget left room for stack files")
 	}
 }
+
+func TestSourceKindNamesTheVPSStackBackup(t *testing.T) {
+	for want, opts := range map[string]StageArchiveOptions{
+		"pangolin-vps":    {remote: &remoteSource{}, SQLiteSourceDirectory: "/s"},
+		"pangolin-bundle": {StackStageDirectory: "/b", SQLiteSourceDirectory: "/s"},
+		"pangolin-sqlite": {SQLiteSourceDirectory: "/s"},
+		"staged":          {},
+	} {
+		if got := (&stagedArchiveEndpoints{config: opts}).sourceKind(); got != want {
+			t.Errorf("%s: got %s", want, got)
+		}
+	}
+}
