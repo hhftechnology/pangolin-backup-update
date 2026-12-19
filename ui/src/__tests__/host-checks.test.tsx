@@ -17,6 +17,7 @@ const raw = {
       upgrades: { ready: false, checks: [
         { id: 'python', label: 'Python 3.8 or newer', ok: false, fix: 'sudo apt-get update && sudo apt-get install -y python3' },
         { id: 'disk', label: 'Free space', ok: false, fix: 'Free disk space on the VPS (check with: df -h /opt), or grow the disk.' },
+        { id: 'sudo', label: 'Passwordless sudo for the SSH user', ok: false, fix: "echo 'pabu ALL=(ALL) NOPASSWD:ALL' | sudo EDITOR='tee' visudo -f /etc/sudoers.d/pangolin-backup" },
       ] },
       migrationDestination: { ready: true, checks: [] },
       bogus: { ready: true, checks: [] },
@@ -35,7 +36,7 @@ describe('host prerequisite checks', () => {
 
   it('lists each missing prerequisite once across features', () => {
     const check = parseHostCheck(raw)
-    expect(missingChecks(check, ['backups', 'upgrades']).map(c => c.id)).toEqual(['python', 'disk'])
+    expect(missingChecks(check, ['backups', 'upgrades']).map(c => c.id)).toEqual(['python', 'disk', 'sudo'])
     expect(missingChecks(check, ['migrationDestination'])).toEqual([])
   })
 
@@ -57,6 +58,8 @@ describe('host prerequisite checks', () => {
     expect(html).toContain('sudo apt-get update &amp;&amp; sudo apt-get install -y python3')
     expect(html).toContain('Copy command')
     expect(html).toContain('Free disk space on the VPS')
+    expect(html).toContain('visudo -f /etc/sudoers.d/pangolin-backup')
+    expect(html.match(/Copy command/g)).toHaveLength(2)
     expect(html).toContain('Check again')
     const changed = renderToStaticMarkup(<HostPrerequisites host={{ ...host, revision: 3 }} report={check} onChecked={() => undefined} />)
     expect(changed).toContain('Check this VPS again')

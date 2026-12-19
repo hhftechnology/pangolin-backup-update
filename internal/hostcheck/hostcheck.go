@@ -193,12 +193,19 @@ func install(family, what string) string {
 	return "Install " + names[what] + " with your distribution's package manager."
 }
 
+// sudoers is the one-line administrator command that lets the SSH user run
+// the controller's scripts without a password. The scripts start Bash and
+// Python as root, so a narrower command list would not limit what they can
+// do. visudo checks the entry before installing it with mode 0440.
 func sudoers(user string) string {
 	if !userPattern.MatchString(user) || user == "root" {
 		user = "<ssh-user>"
 	}
-	return fmt.Sprintf("Ask the VPS administrator to review NOPASSWD access for %s with visudo. Running managed scripts as root grants full control of this VPS.", user)
+	return fmt.Sprintf("echo '%s ALL=(ALL) NOPASSWD:ALL' | sudo EDITOR='tee' visudo -f /etc/sudoers.d/pangolin-backup", user)
 }
+
+// SudoNote explains what the sudoers command grants, beside the command.
+const SudoNote = "Run this once as an administrator. It lets the SSH user run commands as root without a password, which backups, updates and moves need."
 
 func addUser(family string) string {
 	if family == "debian" {
@@ -256,13 +263,14 @@ func Evaluate(f Facts, user string) Result {
 	case "root":
 		sudoCheck.Detail = "Signed in as root"
 	case "password":
-		sudoCheck.Detail = "sudo asks for a password"
+		sudoCheck.Detail = "sudo asks for a password. " + SudoNote
 		sudoCheck.Fix = sudoers(user)
 	case "missing":
 		sudoCheck.Detail = "sudo is not installed"
 		sudoCheck.Fix = install(family, "sudo")
 	default:
 		if !sudoCheck.OK {
+			sudoCheck.Detail = SudoNote
 			sudoCheck.Fix = sudoers(user)
 		}
 	}

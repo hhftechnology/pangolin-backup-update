@@ -150,7 +150,7 @@ func TestEvaluateFreshUbuntu(t *testing.T) {
 	if !strings.Contains(fixes["compose"], "docker-compose-plugin") {
 		t.Fatalf("compose fix %q", fixes["compose"])
 	}
-	if !strings.Contains(fixes["sudo"], "NOPASSWD access for deploy") {
+	if !strings.Contains(fixes["sudo"], "'deploy ALL=(ALL) NOPASSWD:ALL'") {
 		t.Fatalf("sudo fix %q", fixes["sudo"])
 	}
 	if r.Features[Backups].Ready || r.Features[Upgrades].Ready {
@@ -174,7 +174,7 @@ func TestEvaluateEdgeCases(t *testing.T) {
 		{"db needs sudo is fine", func(f Facts) { f["db"] = "sudo" }, "pabu", Backups, "", ""},
 		{"db unreadable", func(f Facts) { f["db"] = "unreadable" }, "pabu", Backups, "db", "NOPASSWD"},
 		{"db missing", func(f Facts) { f["db"] = "missing" }, "pabu", Backups, "db", "SQLite edition"},
-		{"docker denied", func(f Facts) { f["docker"] = "denied" }, "pabu", Upgrades, "docker", "NOPASSWD access for pabu"},
+		{"docker denied", func(f Facts) { f["docker"] = "denied" }, "pabu", Upgrades, "docker", "'pabu ALL=(ALL) NOPASSWD:ALL'"},
 		{"docker denied bad user", func(f Facts) { f["docker"] = "denied" }, "Bad User", Upgrades, "docker", "<ssh-user>"},
 		{"docker down", func(f Facts) { f["docker"] = "down" }, "pabu", Upgrades, "docker", "systemctl enable --now docker"},
 		{"docker via sudo", func(f Facts) { f["docker"] = "sudo" }, "pabu", Upgrades, "", ""},
@@ -321,7 +321,7 @@ func TestProbeWithoutPythonOrDocker(t *testing.T) {
 				if c.ID == "python" && !c.OK && strings.Contains(c.Fix, "apt-get install -y python3") {
 					found = true
 				}
-				if strings.Contains(c.Fix, "NOPASSWD:ALL") || strings.Contains(c.Fix, "| sudo sh") {
+				if strings.Contains(c.Fix, "| sudo sh") || (strings.Contains(c.Fix, "NOPASSWD") && !strings.Contains(c.Fix, "visudo -f /etc/sudoers.d/")) {
 					t.Fatal("unsafe administrator command")
 				}
 			}
