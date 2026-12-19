@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { ApiError, isRecord, requestJson } from './api'
 import { ConfirmDialog } from './ConfirmDialog'
+import { CopyButton } from './CopyButton'
 import { useResource } from './useResource'
 import { Badge } from './yads/components/Badge'
 import { Banner } from './yads/components/Banner'
@@ -18,6 +19,32 @@ const presets = {
   healthchecks: 'Healthchecks',
 } as const
 type Preset = keyof typeof presets
+
+// Each format gets a sample address and where to find the real one, so a
+// first-time user knows exactly what to paste.
+export const receiverExamples: Record<Preset, { url: string; where: string }> = {
+  standard: { url: 'https://alerts.example.com/pangolin-backup', where: 'Any HTTPS address that accepts a JSON POST.' },
+  slack: { url: 'https://hooks.slack.com/services/T0000/B0000/XXXXXXXX', where: 'In Slack, add an incoming webhook to a channel and copy its webhook URL.' },
+  discord: { url: 'https://discord.com/api/webhooks/123456789012345678/your-token', where: 'In Discord, open the channel’s settings, choose Integrations, then Webhooks, create one and choose Copy Webhook URL.' },
+  ntfy: { url: 'https://ntfy.sh/your-hard-to-guess-topic', where: 'Use ntfy.sh or your own ntfy server, followed by a topic name that is hard to guess. Subscribe to the same topic in the ntfy app.' },
+  healthchecks: { url: 'https://hc-ping.com/your-check-uuid', where: 'In Healthchecks.io, open your check and copy its ping URL.' },
+}
+
+// receiverHost names the host in an entered URL, for the IP lookup help.
+export function receiverHost(endpoint: string, preset: Preset) {
+  try {
+    const url = new URL(endpoint.trim())
+    if (url.protocol === 'https:' && url.hostname) return url.hostname
+  } catch { /* fall back to the example's host */ }
+  return new URL(receiverExamples[preset].url).hostname
+}
+
+// generateSigningKey makes a 43-character random key from the browser's
+// cryptographic random source.
+export function generateSigningKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32))
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
 
 type SavedDraft = { revision: number; addressFamily: 'ipv4' | 'ipv6'; preset: Preset }
 type Setup = { mode: 'off' | 'environment'; reviewAvailable: boolean; draftAvailable: boolean; savedDraft?: SavedDraft }
@@ -60,6 +87,7 @@ export function NotificationSetupReview({ setup, activeRevision }: {
   const [problem, setProblem] = useState('')
   const [reviewing, setReviewing] = useState(false)
   const [signingSecret, setSigningSecret] = useState('')
+  const [showSecret, setShowSecret] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveBlocked, setSaveBlocked] = useState(false)
@@ -71,6 +99,7 @@ export function NotificationSetupReview({ setup, activeRevision }: {
     setResult(undefined)
     setProblem('')
     setSigningSecret('')
+    setShowSecret(false)
     setSaved(false)
   }
 
@@ -127,12 +156,15 @@ export function NotificationSetupReview({ setup, activeRevision }: {
         : 'The controller could not confirm whether the draft was saved. Reload its status before trying again.')
     } finally {
       setSigningSecret('')
+      setShowSecret(false)
       setConfirmOpen(false)
       setSaving(false)
       running.current = false
     }
   }
 
+  const example = receiverExamples[preset]
+  const host = receiverHost(endpoint, preset)
   if (loading) return <Text color="subtle" role="status">Checking setup options…</Text>
   if (error || !data) return <div className="flex flex-wrap items-center gap-2">
     <Text color="subtle">Receiver setup options are unavailable.</Text>
@@ -155,21 +187,21 @@ export function NotificationSetupReview({ setup, activeRevision }: {
     {storedDraft}
     {saved && data.savedDraft?.revision !== activeRevision && <Banner type="success" title="Receiver draft saved">Saving a draft does not change delivery or send a test.</Banner>}
     <Text color="subtle">Check the receiver address and format before enrollment. This review does not verify connectivity, save settings, or send anything.</Text>
-    <Field label="HTTPS receiver URL" description="Use the exact receiver hostname and path.">
-      <Input type="url" name="endpoint" autoComplete="off" spellCheck={false} required maxLength={2048}
-        value={endpoint} disabled={reviewing || saving} onChange={event => { setEndpoint(event.currentTarget.value); clearReview() }} />
-    </Field>
-    <Field label="Pinned public IP" description="Use the receiver’s public IPv4 or IPv6 address.">
-      <Input name="pinnedIP" autoComplete="off" spellCheck={false} required maxLength={45}
-        value={pinnedIP} disabled={reviewing || saving} onChange={event => { setPinnedIP(event.currentTarget.value); clearReview() }} />
-    </Field>
-    <Field label="Receiver format" nativeLabel={false}>
+    <Field label="Receiver format" nativeLabel={false} description="Where your alerts go. Pick Standard webhook for any other HTTPS receiver.">
       <Select value={preset} disabled={reviewing || saving} onValueChange={value => {
         if (typeof value === 'string' && Object.hasOwn(presets, value)) setPreset(value as Preset)
         clearReview()
       }}>
         {Object.entries(presets).map(([value, label]) => <Select.Item key={value} value={value}>{label}</Select.Item>)}
       </Select>
+    </Field>
+    <Field label="HTTPS receiver URL" description={<>{example.where} It looks like <code className="wrap-anywhere">{example.url}</code></>}>
+      <Input type="url" name="endpoint" autoComplete="off" spellCheck={false} required maxLength={2048} placeholder={example.url}
+        value={endpoint} disabled={reviewing || saving} onChange={event => { setEndpoint(event.currentTarget.value); clearReview() }} />
+    </Field>
+    <Field label="Pinned public IP" description={<>The dashboard always connects to this address for {host}, so a changed DNS answer can’t redirect your alerts. To find it, run <code>nslookup {host}</code> on any computer and copy one of the addresses it lists. If the receiver moves to a new address later, alerts stop until you update this.</>}>
+      <Input name="pinnedIP" autoComplete="off" spellCheck={false} required maxLength={45} placeholder="203.0.113.25"
+        value={pinnedIP} disabled={reviewing || saving} onChange={event => { setPinnedIP(event.currentTarget.value); clearReview() }} />
     </Field>
     {problem && <Banner type="danger" title={saveBlocked ? 'Draft status needs verification' : 'Could not review receiver'}>{problem}</Banner>}
     {saveBlocked && <div><Button type="button" appearance="secondary" onClick={() => {
@@ -186,10 +218,14 @@ export function NotificationSetupReview({ setup, activeRevision }: {
     )}
     {result && data.draftAvailable && !saveBlocked && (
       <div className="flex min-w-0 flex-col gap-2">
-        <Field label="Signing key" description="Enter 16 to 1,024 printable characters without spaces. The key is not shown after saving.">
-          <Input type="password" name="notificationSigningSecret" autoComplete="new-password" spellCheck={false}
-            value={signingSecret} disabled={saving} maxLength={1024} onChange={event => setSigningSecret(event.currentTarget.value)} />
+        <Field label="Signing key" description="A secret of 16 or more characters, without spaces, that the dashboard signs each alert with. Choose Generate to make one. Only a standard webhook that checks signatures needs a copy; Slack, Discord, ntfy and Healthchecks ignore it. The key isn’t shown after saving.">
+          <Input type={showSecret ? 'text' : 'password'} name="notificationSigningSecret" autoComplete="new-password" spellCheck={false}
+            value={signingSecret} disabled={saving} maxLength={1024} onChange={event => { setSigningSecret(event.currentTarget.value); setShowSecret(false) }} />
         </Field>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" appearance="secondary" disabled={saving} onClick={() => { setSigningSecret(generateSigningKey()); setShowSecret(true) }}>Generate</Button>
+          {showSecret && validSecret && <CopyButton value={signingSecret} label="Copy key" ariaLabel="Copy the signing key" />}
+        </div>
         <div><Button type="button" disabled={!validSecret || saving} onClick={() => setConfirmOpen(true)}>Save receiver draft</Button></div>
       </div>
     )}

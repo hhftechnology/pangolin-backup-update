@@ -738,6 +738,7 @@ test('notification receiver setup only reviews an explicit draft without enablin
     await page.waitForSelector('form input[name="endpoint"]')
     await page.type('input[name="endpoint"]', 'https://receiver.example/path')
     await page.type('input[name="pinnedIP"]', '1.1.1.1')
+    await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('nslookup receiver.example'))
     assert.deepEqual(notificationReviews, [])
     await page.locator('button::-p-text(Review receiver)').click()
     await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('Nothing was saved or sent'))
