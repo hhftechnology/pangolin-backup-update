@@ -28,6 +28,7 @@ import { NotificationSettings } from './NotificationDelivery'
 import { Settings } from './Settings'
 import { Activity } from './Activity'
 import { ErrorBoundary, lazyWithRetry } from './ErrorBoundary'
+import { ControllerReleaseNote, useControllerRelease } from './ControllerRelease'
 import { OperationBanner } from './OperationBanner'
 import { SessionOrigin } from './SessionOrigin'
 import { logoutSession, subscribeUnauthorized } from './api'
@@ -123,6 +124,7 @@ function useController() {
 }
 
 function Overview({ pending, error, snapshot, refresh }: OverviewState & { refresh: () => void }) {
+  const release = useControllerRelease()
   const values: [string, string, boolean][] = snapshot ? [
     ['Controller version', snapshot.version, false],
     ['Compose project', snapshot.project, snapshot.projectLocked],
@@ -166,6 +168,7 @@ function Overview({ pending, error, snapshot, refresh }: OverviewState & { refre
               <dd className="flex flex-col items-start gap-2">
                 <span className="wrap-anywhere max-w-full font-mono">{value}</span>
                 {locked && <Badge startIcon={LockKeyhole}>Locked by environment</Badge>}
+                {label === 'Controller version' && <ControllerReleaseNote release={release.data} />}
               </dd>
             </Card>
           ))}
