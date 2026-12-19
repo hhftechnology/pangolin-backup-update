@@ -70,6 +70,10 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	if !probe(p.src.IP) {
 		return
 	}
+	step("Verifying source resource markers, Newt peers and protection profile")
+	if !p.verify(ctx, p.src.IP, src) {
+		return
+	}
 	ids := map[int64]string{}
 	for _, d := range p.records {
 		step("Checking Cloudflare for " + d.Name)
@@ -82,13 +86,21 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	if !p.current(ctx) {
 		return
 	}
+	step("Rechecking destination folder, sudo, owner, group and mode")
+	if access, ok := verifyAccess(src, dst, p.dst.SSHUser); !ok || access != p.access {
+		return
+	}
 	step("Stopping source services")
 	outcome = "restart"
 	if src.run(stopSource, nil, nil) != nil {
 		return
 	}
 	step("Creating, transferring and verifying the offline backup")
-	if !copyMove(src, dst) || !p.current(ctx) {
+	if !copyMove(src, dst) {
+		return
+	}
+	step("Confirming restored folder ownership and permissions")
+	if access, ok := readAccess(dst, p.dst.SSHUser); !ok || access != p.access || !p.current(ctx) || src.run(sourceStopped, nil, nil) != nil {
 		return
 	}
 	// A lost SSH reply may mean the destination already started. Never
@@ -98,8 +110,24 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	if dst.run(startDestination, nil, nil) != nil {
 		return
 	}
-	step("Verifying destination Pangolin over trusted HTTPS")
-	for attempt := 0; !probe(p.dst.IP); attempt++ {
+	oneWriter := func() bool {
+		if src.run(sourceStopped, nil, nil) != nil {
+			outcome = "check-writers"
+			return false
+		}
+		return true
+	}
+	step("Verifying destination dashboard, resource markers, Newt and CrowdSec")
+	ready := func() bool {
+		return probe(p.dst.IP) && p.verify(ctx, p.dst.IP, dst) && p.checks.verifyDenial(src, p.src.IP, p.dst.IP)
+	}
+	for attempt := 0; ; attempt++ {
+		if !oneWriter() {
+			return
+		}
+		if ready() {
+			break
+		}
 		if attempt >= 11 {
 			return
 		}
@@ -120,7 +148,8 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	}
 	for _, d := range p.records {
 		step("Updating and verifying " + d.Name)
-		if !p.current(ctx) || dns.lookup(ctx, d, p.src.IP) != ids[d.ID] {
+		if !oneWriter() || !ready() || !p.current(ctx) || !oneWriter() ||
+			dns.lookup(ctx, d, p.src.IP) != ids[d.ID] || ctx.Err() != nil {
 			return
 		}
 		outcome = "check-dns"
@@ -129,8 +158,8 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 		}
 		status.Changed++
 	}
-	step("Confirming Pangolin after DNS changes")
-	if !probe(p.dst.IP) {
+	step("Confirming services and source shutdown after DNS changes")
+	if !oneWriter() || !ready() {
 		return
 	}
 	outcome = "complete"

@@ -119,6 +119,7 @@ def upgrade():
         return 20
 
     replaced = False
+    attempted = False
     temp = backup / "override.tmp"
     try:
         compose("stop", "pangolin", timeout=60)
@@ -128,10 +129,21 @@ def upgrade():
         temp.replace(override)
         replaced = True
         check(compose("config", "--images", "pangolin") == new)
+        attempted = True
         start(new, wanted)
         return 0
     except Exception:
         try:
+            # Even a failed compose up can have committed a schema migration.
+            # Preserve both copies and never boot the old image on these bytes.
+            if attempted:
+                compose("stop", "pangolin", timeout=60)
+                for cid in compose("ps", "-aq", "pangolin").splitlines():
+                    docker("update", "--restart=no", cid)
+                    check(docker("inspect", "--format", "{{.State.Status}}", cid)
+                          in ("created", "exited"))
+                check(not compose("ps", "-q", "pangolin"))
+                return 24
             if replaced:
                 if previous is None:
                     override.unlink()
@@ -139,7 +151,7 @@ def upgrade():
                     temp.write_text(previous)
                     temp.replace(override)
             start(image, digest)
-            return 22 if replaced else 21
+            return 21
         except Exception:
             return 23
 

@@ -49,7 +49,7 @@ func validStagedAuthority(hostname string, endpoint netip.AddrPort) bool {
 	return true
 }
 
-func (c StagedHTTPSCheck) valid() bool {
+func (c StagedHTTPSCheck) Valid() bool {
 	if !validStagedAuthority(c.Hostname, c.Endpoint) || !markerPath.MatchString(c.Path) || !validateDigest(c.SHA256) {
 		return false
 	}
@@ -65,7 +65,7 @@ func (c StagedHTTPSCheck) valid() bool {
 // IPv4 endpoint with the unchanged hostname. It does not resolve that hostname,
 // send credentials, follow redirects, change DNS, or authorize a cutover.
 func VerifyStagedHTTPS(ctx context.Context, check StagedHTTPSCheck) (resultErr error) {
-	if !check.valid() {
+	if !check.Valid() {
 		return errors.New("expected an exact lowercase DNS name, literal IPv4 endpoint, marker path, and lowercase SHA-256")
 	}
 	client, target := stagedHTTPSClient(check.Hostname, check.Endpoint, check.Roots)

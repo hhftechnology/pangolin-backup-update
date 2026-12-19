@@ -20,7 +20,8 @@ const messages = {
   backup_failed: 'Preparation failed. The previous image is healthy. Check backup permissions and space.',
   updated: 'Updated and verified the running image, container health and SQLite connection. Check public routes.',
   rolled_back: 'Update failed. The previous image is healthy again. Check database compatibility and public routes.',
-  rollback_failed: 'Recovery failed. Inspect the VPS immediately and verify the backup before restoring.',
+  recovery_required: 'Pangolin stopped after a failed start. Keep it stopped. Preserve the changed config, verify the snapshot manifest and restore the complete pre-update config and Compose files under supervision. Verify the original login and routes before reopening traffic.',
+  rollback_failed: 'Service state uncertain. Check the VPS immediately. Stop Pangolin before recovery. Never start the old image on changed data.',
   unknown: 'Outcome unknown. Inspect the VPS and its outcome file before retrying.',
 }
 type Status = { state: keyof typeof messages; host: string; target: string; at: string; backup?: string }
@@ -102,7 +103,7 @@ export function ManagedUpgrade() {
   return <Card padding={4} className="min-w-0 gap-4 wrap-anywhere sm:p-6">
     <Heading level={2} size="lg" id="managed-upgrade" tabIndex={-1}>Update Pangolin on a VPS</Heading>
     <Text>Use a private controller connection and a saved source VPS with Python 3.11+, Docker Compose v2 and a healthy SQLite deployment in /opt/pangolin/docker-compose.yml. Confirm the release notes and schedule downtime.</Text>
-    <Text color="subtle">The controller pulls the latest same-major image, stops Pangolin, verifies a private local copy of config and Compose files, then writes docker-compose.override.yml. Failed health checks trigger image rollback. Database changes may require manual recovery. Keep an off-host backup.</Text>
+    <Text color="subtle">The controller pulls the latest same-major image, stops Pangolin, verifies a private local copy of config and Compose files, then writes docker-compose.override.yml. If startup fails, it attempts to stop Pangolin for supervised recovery. Keep an off-host backup.</Text>
     <div role="status" className="flex flex-col gap-2 wrap-anywhere">
       {status && <Text>{status.host && status.host + ' → ' + status.target + ' · ' + new Date(status.at).toLocaleString() + ' · '}{messages[status.state]}</Text>}
       {status?.backup && <Text>Check /opt/pangolin/.pabu/{status.backup}/ on the VPS for the manifest and outcome.</Text>}

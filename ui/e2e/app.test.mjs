@@ -24,11 +24,15 @@ let settingsMode = 'ok'
 let receivedPayload
 let receivedOrigin
 let migrationDraftFixture
+let managedDashboard
+let accessRequest
+const verifiedAccess = { path: '/opt/pangolin', sshUser: 'pabu', owner: 'deploy', group: 'ops', uid: 1001, gid: 1002, mode: '0750' }
 let migrationGateRequests = []
 let inventoryFail = false
 let inventoryWrites = []
 let workerWrites = []
 let hostRequest
+let upgradeStatus
 const defaultWorkers = () => ({
   revision: 1, backups: { enabled: false, managed: false },
   notifications: { enabled: false, activeRevision: 0 }, updates: { enabled: false, installed: '' },
@@ -100,6 +104,12 @@ before(async () => {
       }
       return res.writeHead(200).end(JSON.stringify(workers))
     }
+    if (req.method === 'POST' && req.url === '/api/v1/managed-migration/1/preflight') {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      accessRequest = JSON.parse(Buffer.concat(chunks).toString())
+      return res.writeHead(200).end(JSON.stringify(verifiedAccess))
+    }
     if (req.method === 'POST' && ['/api/v1/updates/apply', '/api/v1/managed-migration/1'].includes(req.url)) {
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
@@ -112,7 +122,7 @@ before(async () => {
       return res.writeHead(200).end(JSON.stringify({ revision: 1, running: false, stage: 'Destination healthy', outcome: 'complete', changed: 1 }))
     }
     if (req.url === '/api/v1/updates/apply' && req.method === 'GET') {
-      return res.writeHead(200).end(JSON.stringify({ state: 'idle', host: '', target: '', at: '' }))
+      return res.writeHead(200).end(JSON.stringify(upgradeStatus ?? { state: 'idle', host: '', target: '', at: '' }))
     }
     if (req.url.startsWith('/api/v1/managed-migration/') && req.method === 'GET') {
       return res.writeHead(200).end(JSON.stringify({ revision: Number(req.url.split('/').pop()), stage: 'idle', running: false, changed: 0, outcome: '' }))
@@ -301,8 +311,10 @@ before(async () => {
       const revision = Number(gateRoute[1])
       migrationGateRequests.push(revision)
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-        revision, planSha256: 'a'.repeat(64), cutoverAllowed: false, recovery: 'not-attached',
-        blockers: ['verified_restore_required', 'cutover_not_available'],
+        revision, planSha256: 'a'.repeat(64), cutoverAllowed: false, managedDashboard,
+        recovery: managedDashboard ? 'isolated-only' : 'not-attached',
+        archiveSha256: managedDashboard ? 'b'.repeat(64) : undefined,
+        blockers: managedDashboard ? ['cutover_not_available'] : ['verified_restore_required', 'cutover_not_available'],
       }))
       return
     }
@@ -400,6 +412,7 @@ async function withPage(run) {
     workers = defaultWorkers()
     workerWrites = []
     hostRequest = undefined
+    upgradeStatus = undefined
     inventoryDomains = []
     observationRequests = []
     unblock?.()
@@ -1256,16 +1269,39 @@ test('VPS migration requires a saved review and explicit typed cutover before se
     await page.setViewport({ width: 320, height: 820, isMobile: true, hasTouch: true })
     await page.goto(origin + '/#rehearsal')
     await page.locator('button::-p-text(Review saved migration)').click()
+    await mainText(page, 'Move blocked.')
+    assert.equal(await page.$('input[name="source"]'), null)
+    assert.equal(hostRequest, undefined)
+    managedDashboard = record.name
+    await page.locator('button::-p-text(Review saved migration)').click()
     await supplyKey(page, 'input[name="source"]')
     await supplyKey(page, 'input[name="destination"]')
+    assert.equal(await page.$('input[name="token"]'), null)
+    await page.locator('button::-p-text(Check destination access)').click()
+    await mainText(page, 'Owner deploy (UID 1001)')
+    await mainText(page, 'Group ops (GID 1002)')
+    await mainText(page, 'Mode 0750')
+    assert.deepEqual(accessRequest, { dashboard: record.name, planSha256: 'a'.repeat(64), sourceKey: 'fake-key', destinationKey: 'fake-key' })
     await page.type('input[name="token"]', 'synthetic')
     assert.equal(hostRequest, undefined)
     assert.equal(await page.$eval('main', el => el.scrollWidth <= el.clientWidth), true)
     await page.type('input[name="moveConfirmation"]', 'MOVE 9.9.9.9')
+    assert.equal(await page.$eval('input[name="moveConfirmation"]', input => input.form.querySelector('button[type="submit"]').disabled), true)
+    await page.locator('label::-p-text(I confirm this destination folder)').click()
+    await page.type('input[name="moveConfirmation"]', 'MOVE 9.9.9.9')
     await page.locator('button::-p-text(Stop source, move stack and switch DNS)').click()
     await mainText(page, '1 of 1 DNS changes verified')
-    assert.deepEqual(hostRequest, { dashboard: record.name, confirmation: 'MOVE 9.9.9.9', token: 'synthetic', planSha256: 'a'.repeat(64), sourceKey: 'fake-key', destinationKey: 'fake-key' })
-  } finally { migrationDraftFixture = undefined; migrationGateRequests = [] }
+    assert.deepEqual(hostRequest, { ...accessRequest, confirmedAccess: verifiedAccess, confirmation: 'MOVE 9.9.9.9', token: 'synthetic' })
+  } finally { managedDashboard = undefined; migrationDraftFixture = undefined; migrationGateRequests = [] }
+}))
+
+test('Failed candidate startup shows supervised recovery and the retained job directory', () => withPage(async page => {
+  upgradeStatus = { state: 'recovery_required', host: sampleVPS.ip, target: '1.2.4', at: new Date().toISOString(), backup: 'pabu-EXAMPLE' }
+  await page.goto(origin + '/#updates')
+  await mainText(page, 'Keep it stopped.')
+  await mainText(page, '/opt/pangolin/.pabu/pabu-EXAMPLE/')
+  await mainText(page, 'Verify the original login and routes')
+  assert.equal(hostRequest, undefined)
 }))
 
 test('Pangolin upgrade requires an exact target and confirmation and shows the verified result', () => withPage(async page => {

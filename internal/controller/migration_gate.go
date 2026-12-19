@@ -17,12 +17,13 @@ import (
 )
 
 type migrationGate struct {
-	Revision       int64    `json:"revision"`
-	PlanSHA256     string   `json:"planSha256"`
-	Recovery       string   `json:"recovery"`
-	ArchiveSHA256  string   `json:"archiveSha256,omitempty"`
-	CutoverAllowed bool     `json:"cutoverAllowed"`
-	Blockers       []string `json:"blockers"`
+	Revision         int64    `json:"revision"`
+	PlanSHA256       string   `json:"planSha256"`
+	Recovery         string   `json:"recovery"`
+	ArchiveSHA256    string   `json:"archiveSha256,omitempty"`
+	ManagedDashboard string   `json:"managedDashboard,omitempty"`
+	CutoverAllowed   bool     `json:"cutoverAllowed"`
+	Blockers         []string `json:"blockers"`
 }
 
 // readMigrationGate binds a review to an exact saved revision, effective
@@ -90,18 +91,32 @@ func (e *inventoryEndpoints) readMigrationGate(w http.ResponseWriter, r *http.Re
 		problem(w, http.StatusServiceUnavailable, "Could not identify the saved rehearsal")
 		return
 	}
-	payload, err := json.Marshal(struct {
-		Revision                          int64
-		Identity, SavedAt, Project, Proof string
-	}{revision, draft.InventoryIdentitySHA256, draft.SavedAt, project, proofSignature})
-	if err != nil {
+	result.PlanSHA256 = e.moveDigest(draft, project, proofSignature)
+	if result.PlanSHA256 == "" {
 		problem(w, http.StatusServiceUnavailable, "Could not identify the migration review")
 		return
 	}
-	sum := sha256.Sum256(append([]byte("pabu:migration-gate:v1\x00"), payload...))
-	result.PlanSHA256 = hex.EncodeToString(sum[:])
-	e.rememberMoveReview(draft, result.PlanSHA256, project)
+	if proofSignature != "" {
+		if checks, valid := parseMoveChecks(e.moveChecksJSON, draft); valid {
+			result.ManagedDashboard = checks.Dashboard
+		} else {
+			result.Blockers = append(result.Blockers, "managed_route_checks_required")
+		}
+	}
+	e.rememberMoveReview(draft, result, project)
 	respondJSON(w, http.StatusOK, result)
+}
+
+func (e *inventoryEndpoints) moveDigest(d *state.RehearsalDraft, project, signature string) string {
+	payload, err := json.Marshal(struct {
+		Revision                                  int64
+		Identity, SavedAt, Project, Proof, Checks string
+	}{d.Revision, d.InventoryIdentitySHA256, d.SavedAt, project, signature, e.moveChecksJSON})
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(append([]byte("pabu:migration-gate:v2\x00"), payload...))
+	return hex.EncodeToString(sum[:])
 }
 
 func sameRecoveryReference(a, b *state.RehearsalRecoveryReference) bool {

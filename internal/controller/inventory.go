@@ -40,6 +40,7 @@ type InventoryOptions struct {
 	BackupSchedule      *BackupSchedule
 	AutomaticUpdate     *AutomaticUpdate
 	UpdateSnapshotPath  string
+	MoveChecksJSON      string
 	ReadOnly            bool
 	Draining            *atomic.Bool
 	TrustedProxies      []netip.Prefix
@@ -72,6 +73,7 @@ type inventoryExtendedStore interface {
 }
 
 type inventoryEndpoints struct {
+	moveChecksJSON  string
 	jobs            *operationHistory
 	provider        providerRead
 	settings        *settingsEndpoints
@@ -112,7 +114,8 @@ func makeInventory(settings *settingsEndpoints, db inventoryStore, opts Inventor
 		return nil, errors.New("PABU_SSH_SECRET_DIR must be a normalized absolute directory")
 	}
 	e := &inventoryEndpoints{
-		db: db, settings: settings, secretDirectory: path,
+		moveChecksJSON: opts.MoveChecksJSON,
+		db:             db, settings: settings, secretDirectory: path,
 		enrollments: map[string]enrollment{}, sshSlot: make(chan struct{}, 1), dnsSlot: make(chan struct{}, 1),
 		preflight: hostssh.Preflight,
 		observe: func(ctx context.Context, name string, ip netip.Addr) (dnsobserve.Observation, error) {
@@ -163,6 +166,7 @@ func makeInventory(settings *settingsEndpoints, db inventoryStore, opts Inventor
 
 func (e *inventoryEndpoints) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/managed-migration/{id}", e.startManagedMigration)
+	mux.HandleFunc("POST /api/v1/managed-migration/{id}/preflight", e.startManagedMigration)
 	mux.HandleFunc("GET /api/v1/managed-migration/{id}", e.managedMigrationStatus)
 	mux.HandleFunc("POST /api/v1/updates/apply", e.applyManagedUpgrade)
 	mux.HandleFunc("GET /api/v1/updates/apply", e.managedUpgradeStatus)

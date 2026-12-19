@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -169,9 +170,13 @@ func TestMigrationRecoveryReferenceBindsExactDraftAndCiphertext(t *testing.T) {
 	input := fixtureHost()
 	input.Name, input.Role, input.IP, input.HostKeyFingerprint = "Other host", "destination", "9.9.9.9", "SHA256:BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	dst := assertDecoded[state.Host](t, req("POST", "/hosts", input), 201)
-	rec := assertDecoded[state.Domain](t, req("POST", "/domains", fixtureDomain(src.ID)), 201)
+	domain := domainPayload{Name: "dashboard.example.org", HostID: src.ID, RecordType: "A", Provider: "cloudflare", ZoneID: strings.Repeat("a", 32), ExpectedIP: src.IP}
+	rec := assertDecoded[state.Domain](t, req("POST", "/domains", domain), 201)
+	domain.Name = "app.example.org"
+	resource := assertDecoded[state.Domain](t, req("POST", "/domains", domain), 201)
+	e.moveChecksJSON = `{"dashboard":"dashboard.example.org","routes":[{"hostname":"app.example.org","path":"/ready","sha256":"` + strings.Repeat("a", 64) + `","newtPeerSHA256":"` + strings.Repeat("b", 64) + `"}]}`
 	revision := int64(0)
-	draftPayload := rehearsalPayload{ExpectedRevision: &revision, SourceID: src.ID, DestinationID: dst.ID, DomainIDs: []int64{rec.ID}, DestinationIPv4: "8.8.4.4"}
+	draftPayload := rehearsalPayload{ExpectedRevision: &revision, SourceID: src.ID, DestinationID: dst.ID, DomainIDs: []int64{rec.ID, resource.ID}, DestinationIPv4: dst.IP}
 	assertStatus(t, req("PUT", "/rehearsal-draft", draftPayload), 200)
 	const gatePath = "/rehearsal-draft/migration-gate/1"
 	assertStatus(t, inventoryRequest(t, h, "GET", gatePath, nil, "", false), 401)
@@ -247,11 +252,65 @@ func TestMigrationRecoveryReferenceBindsExactDraftAndCiphertext(t *testing.T) {
 	if again.PlanSHA256 != bound.PlanSHA256 {
 		t.Fatal("unchanged gate binding was not stable")
 	}
+	review := e.jobs.review
+	plan, ok := e.movePlan(t.Context(), privateDraft, review, rec.Name)
+	if !ok || !plan.current(t.Context()) || bound.ManagedDashboard != rec.Name {
+		t.Fatal("current proof and enrolled checks should admit a plan")
+	}
+	// Missing SSH keys stop these requests before any connection. A direct
+	// cutover must be held even earlier, until its exact access review matches.
+	e.settings.canonicalOrigin = inventoryOrigin
+	move := map[string]any{"planSha256": bound.PlanSHA256, "dashboard": rec.Name}
+	post := func(suffix string, code int) {
+		t.Helper()
+		data, err := json.Marshal(move)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", inventoryOrigin+"/api/v1/managed-migration/1"+suffix, strings.NewReader(string(data)))
+		r.RemoteAddr = "127.0.0.1:4321"
+		r.Header.Set("Origin", inventoryOrigin)
+		r.Header.Set("Content-Type", "application/json")
+		r.SetBasicAuth("operator", inventoryToken)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		assertStatus(t, w, code)
+	}
+	post("/preflight", 400)
+	move["confirmation"] = "MOVE " + dst.IP
+	post("", 409)
+	e.jobs.review.access = testAccess
+	mismatch := testAccess
+	mismatch.GID++
+	move["confirmedAccess"] = mismatch
+	post("", 409)
+	move["confirmedAccess"] = testAccess
+	post("", 400)
+	if _, ok := e.movePlan(t.Context(), privateDraft, review, resource.Name); ok {
+		t.Fatal("dashboard substitution accepted")
+	}
+	originalChecks := e.moveChecksJSON
+	e.moveChecksJSON = strings.Replace(originalChecks, "/ready", "/changed", 1)
+	if plan.current(t.Context()) {
+		t.Fatal("review survived a change to the route roster")
+	}
+	e.moveChecksJSON = originalChecks
+	expired := review
+	expired.expires = time.Now().Add(-time.Second)
+	if _, ok := e.movePlan(t.Context(), privateDraft, expired, rec.Name); ok {
+		t.Fatal("expired review accepted")
+	}
 	if err := os.WriteFile(file, []byte("changed vault copy"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if plan.current(t.Context()) {
+		t.Fatal("review survived changed archive")
+	}
+	if _, ok := e.movePlan(t.Context(), privateDraft, review, rec.Name); ok {
+		t.Fatal("stale recovery admitted")
+	}
 	changed := assertDecoded[migrationGate](t, req("GET", gatePath, nil), 200)
-	if changed.CutoverAllowed || changed.Recovery != "not-current" || changed.ArchiveSHA256 != "" ||
+	if changed.CutoverAllowed || changed.Recovery != "not-current" || changed.ArchiveSHA256 != "" || e.jobs.review.digest != "" ||
 		changed.PlanSHA256 == bound.PlanSHA256 || !slices.Contains(changed.Blockers, "verified_restore_required") {
 		t.Fatalf("changed archive still admitted: %+v", changed)
 	}
@@ -263,4 +322,48 @@ func TestMigrationRecoveryReferenceBindsExactDraftAndCiphertext(t *testing.T) {
 	if d := assertDecoded[rehearsalResponse](t, req("GET", "/rehearsal-draft", nil), 200).Draft; d.Revision != 2 || d.RecoveryReference != nil {
 		t.Fatalf("a new revision inherited a historical reference: %+v", d)
 	}
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if plan.current(t.Context()) {
+		t.Fatal("old approval survived a new draft")
+	}
+}
+
+func TestManagedMoveCheckRoster(t *testing.T) {
+	var draft state.RehearsalDraft
+	draft.Selection.DestinationIPv4 = "9.9.9.9"
+	draft.Records = []state.RehearsalRecord{{Name: "dashboard.example.org"}, {Name: "app.example.org"}}
+	draft.RecoveryReference = &state.RehearsalRecoveryReference{Profile: rescueproof.Profile}
+	digest := strings.Repeat("a", 64)
+	route := moveRoute{Hostname: "app.example.org", Path: "/marker", Peer: digest, SHA256: digest}
+	checks := moveChecks{Dashboard: "dashboard.example.org", Routes: []moveRoute{route}, DenySHA256: digest}
+	require := func(want bool) {
+		t.Helper()
+		data, err := json.Marshal(checks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := parseMoveChecks(string(data), &draft); ok != want {
+			t.Fatalf("accepted=%v, want %v", ok, want)
+		}
+	}
+	require(true)
+	checks.DenySHA256 = ""
+	require(false)
+	draft.RecoveryReference.Profile = rescueproof.ProfileWithoutCrowdSec
+	require(true)
+	checks.Routes[0].Peer = ""
+	require(false)
+	checks.Routes = []moveRoute{route, route}
+	require(false)
+	checks.Routes = []moveRoute{route}
+	draft.Records = append(draft.Records, state.RehearsalRecord{Name: "missing.example.org"})
+	require(false)
+	draft.Records = draft.Records[:2]
+	checks.Routes[0].Path = "/../bad"
+	require(false)
+	checks.Routes[0] = route
+	draft.RecoveryReference = nil
+	require(false)
 }

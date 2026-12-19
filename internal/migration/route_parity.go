@@ -65,7 +65,7 @@ func verifyRouteParity(ctx context.Context, source, destination netip.AddrPort, 
 	for _, marker := range roster.Routes {
 		check := StagedHTTPSCheck{Hostname: marker.Hostname, Endpoint: source, Path: marker.Path, SHA256: marker.SHA256, Roots: roots}
 		key := [2]string{marker.Hostname, marker.Path}
-		if !check.valid() || seen[key] || (marker.Hostname != scope && !strings.HasSuffix(marker.Hostname, "."+scope)) {
+		if !check.Valid() || seen[key] || (marker.Hostname != scope && !strings.HasSuffix(marker.Hostname, "."+scope)) {
 			return RouteParityReport{}, errors.New("route roster must use unique exact hostname/path pairs inside the scope and lowercase marker digests")
 		}
 		seen[key] = true

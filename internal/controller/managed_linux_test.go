@@ -13,11 +13,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
+	"github.com/hhftechnology/pangolin-backup-update/internal/migration"
 	"github.com/hhftechnology/pangolin-backup-update/internal/notices"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 	"golang.org/x/crypto/ssh"
@@ -202,26 +205,17 @@ func TestManagedLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	draft, err := db.SaveRehearsal(t.Context(), 0, state.RehearsalSelection{SourceID: host.ID, DestinationID: dst.ID, DestinationIPv4: dst.IP, DomainIDs: []int64{domain.ID}})
+	_, err = db.SaveRehearsal(t.Context(), 0, state.RehearsalSelection{SourceID: host.ID, DestinationID: dst.ID, DestinationIPv4: dst.IP, DomainIDs: []int64{domain.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	call("rehearsal-draft/migration-gate/1", nil, 200)
-	review := m.jobs.review
-	e := inventoryEndpoints{db: db, settings: &settingsEndpoints{db: db, defaults: Overview{Project: "pangolin"}}}
-	plan, valid := e.movePlan(t.Context(), &draft, review, domain.Name)
-	if !valid || !plan.current(t.Context()) {
-		t.Fatal("valid managed plan was not usable")
+	var gate migrationGate
+	if json.Unmarshal([]byte(call("rehearsal-draft/migration-gate/1", nil, 200)), &gate) != nil ||
+		gate.PlanSHA256 == "" || gate.ManagedDashboard != "" || m.jobs.review.digest != "" {
+		t.Fatal("review without recovery evidence enabled a move")
 	}
-	call("managed-migration/1", map[string]any{"dashboard": domain.Name, "planSha256": review.digest, "confirmation": "MOVE 9.9.9.9"}, 400)
+	call("managed-migration/1", map[string]any{"dashboard": domain.Name, "planSha256": gate.PlanSHA256, "confirmation": "MOVE 9.9.9.9"}, 409)
 	call("managed-migration/1", map[string]any{"dashboard": domain.Name, "planSha256": "old", "confirmation": "MOVE 9.9.9.9"}, 409)
-	host.Name = "Changed"
-	if _, err = db.PutHost(t.Context(), host); err != nil {
-		t.Fatal(err)
-	}
-	if plan.current(t.Context()) {
-		t.Fatal("host change did not invalidate plan")
-	}
 	m.jobs.reportMove(moveStatus{Revision: 1, Running: true, Stage: "Transferring"})
 	if err := m.jobs.reportUpgrade(upgradeStatus{State: "running"}); err != nil {
 		t.Fatal(err)
@@ -240,12 +234,21 @@ type fakeMoveHost struct {
 	calls []string
 }
 
+var testAccess = moveAccess{Path: "/opt/pangolin", SSHUser: "pabu", Owner: "deploy", Group: "ops", UID: 1001, GID: 1002, Mode: "0750"}
+
 func (f *fakeMoveHost) run(cmd string, in io.Reader, out io.Writer) error {
 	f.calls = append(f.calls, cmd)
 	if cmd == f.fail {
 		return io.ErrUnexpectedEOF
 	}
 	switch cmd {
+	case readMoveAccess:
+		return json.NewEncoder(out).Encode(testAccess)
+	case checkMoveAccess:
+		var got moveAccess
+		if json.NewDecoder(in).Decode(&got) != nil || got != testAccess {
+			return io.ErrUnexpectedEOF
+		}
 	case sourceCheck:
 		_, err := io.WriteString(out, "100")
 		return err
@@ -271,12 +274,13 @@ func (f *fakeMoveHost) run(cmd string, in io.Reader, out io.Writer) error {
 type fakeMoveProvider struct {
 	changes int
 	fail    bool
+	failAt  int
 }
 
 func (f *fakeMoveProvider) lookup(context.Context, state.Domain, string) string { return "record" }
 func (f *fakeMoveProvider) change(context.Context, state.Domain, string, string) bool {
 	f.changes++
-	return !f.fail
+	return !f.fail && f.changes != f.failAt
 }
 func TestManagedMoveFailureBoundaries(t *testing.T) {
 	for _, tc := range []struct {
@@ -289,6 +293,9 @@ func TestManagedMoveFailureBoundaries(t *testing.T) {
 			src, dst := &fakeMoveHost{fail: tc.fail}, &fakeMoveHost{fail: tc.fail}
 			dns := &fakeMoveProvider{fail: tc.fail == "dns"}
 			p := movePlan{src: state.Host{IP: "1.1.1.1"}, dst: state.Host{IP: "9.9.9.9"}, records: []state.Domain{{ID: 1}}, current: func(context.Context) bool { return true }}
+			p.checks.Routes = []moveRoute{{Hostname: "app.example.org"}}
+			p.access, p.dst.SSHUser = testAccess, testAccess.SSHUser
+			p.marker = func(context.Context, migration.StagedHTTPSCheck) error { return nil }
 			var result moveStatus
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
@@ -301,6 +308,88 @@ func TestManagedMoveFailureBoundaries(t *testing.T) {
 					t.Fatal("restarted a potentially competing writer")
 				}
 			}
+		})
+	}
+}
+
+func TestManagedCutoverChecks(t *testing.T) {
+	for _, tc := range []struct {
+		fault, outcome      string
+		attempted, verified int
+	}{
+		{"missing-proof", "unchanged", 0, 0},
+		{"account-mismatch", "unchanged", 0, 0},
+		{"changed-mode", "unchanged", 0, 0},
+		{"restored-owner", "restored", 0, 0},
+		{"proof-changed", "check-destination", 0, 0},
+		{"dashboard", "check-destination", 0, 0},
+		{"resource", "check-destination", 0, 0},
+		{"newt", "check-destination", 0, 0},
+		{"guard", "check-destination", 0, 0},
+		{"source-returned", "check-writers", 0, 0},
+		{"second-write", "check-dns", 2, 1},
+		{"lost-route", "check-dns", 1, 1},
+		{"protected", "complete", 3, 3},
+		{"without-guard", "complete", 3, 3},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				src, dst, dns := &fakeMoveHost{}, &fakeMoveHost{}, &fakeMoveProvider{}
+				p := movePlan{src: state.Host{IP: "1.1.1.1"}, dst: state.Host{IP: "9.9.9.9"}, records: []state.Domain{{ID: 1}, {ID: 2}, {ID: 3}}}
+				p.checks.Routes = []moveRoute{{Hostname: "app.example.org", Path: "/ready"}, {Hostname: "second.example.org", Path: "/ready"}}
+				p.access, p.dst.SSHUser = testAccess, testAccess.SSHUser
+				if tc.fault != "without-guard" {
+					p.checks.DenySHA256 = strings.Repeat("d", 64)
+				}
+				switch tc.fault {
+				case "account-mismatch":
+					dst.fail = checkMoveAccess
+				case "changed-mode":
+					p.access.Mode = "0700"
+				case "restored-owner":
+					dst.fail = readMoveAccess
+				case "guard":
+					src.fail = checkDenial
+				case "newt":
+					dst.fail = checkPeers
+				case "second-write":
+					dns.failAt = 2
+				}
+				started := func() bool { return slices.Contains(dst.calls, startDestination) }
+				p.current = func(context.Context) bool {
+					return tc.fault != "missing-proof" && !(tc.fault == "proof-changed" && started())
+				}
+				p.marker = func(_ context.Context, c migration.StagedHTTPSCheck) error {
+					if c.Endpoint.Addr().String() == p.dst.IP && c.Hostname == "second.example.org" &&
+						(tc.fault == "resource" || (tc.fault == "lost-route" && dns.changes == 1)) {
+						return io.ErrUnexpectedEOF
+					}
+					return nil
+				}
+				var result moveStatus
+				executeMove(t.Context(), p, src, dst, dns, func(ip string) bool {
+					if ip == p.src.IP {
+						return true
+					}
+					if !slices.Contains(src.calls, stopSource) || !slices.Contains(src.calls, sourceStopped) || !started() {
+						t.Fatal("destination without confirmed source stop")
+					}
+					if tc.fault == "source-returned" {
+						src.fail = sourceStopped
+					}
+					return tc.fault != "dashboard"
+				}, func(s moveStatus) { result = s })
+				if result.Running || result.Outcome != tc.outcome || dns.changes != tc.attempted || result.Changed != tc.verified {
+					t.Fatalf("%+v attempted %d", result, dns.changes)
+				}
+				if slices.Contains(src.calls, restartSource) != (tc.outcome == "restored") ||
+					(tc.outcome == "unchanged" && slices.Contains(src.calls, stopSource)) || (tc.outcome == "restored" && started()) {
+					t.Fatal("unsafe source transition")
+				}
+				if tc.outcome == "complete" && slices.Contains(src.calls, checkDenial) != (tc.fault == "protected") {
+					t.Fatal("wrong enforcement profile")
+				}
+			})
 		})
 	}
 }

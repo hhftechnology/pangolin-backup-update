@@ -174,10 +174,10 @@ func runUpgrade(ctx context.Context, peer enrollment, signer ssh.Signer, install
 			return "preflight_failed"
 		case 21:
 			return "backup_failed"
-		case 22:
-			return "rolled_back"
 		case 23:
 			return "rollback_failed"
+		case 24:
+			return "recovery_required"
 		}
 	}
 	return "unknown"

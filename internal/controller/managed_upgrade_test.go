@@ -39,41 +39,66 @@ db.parent.mkdir(parents=True)
 Path("config/config.yml").write_text("config")
 conn = sqlite3.connect(db)
 conn.execute("create table app(id)")
+conn.execute("insert into app values (1)")
+conn.commit()
 conn.close()
 before = ("fosrl/pangolin:1.2.3", "old")
 after = ("fosrl/pangolin:1.2.4", "new")
 stopped = False
+started = []
+restart_disabled = False
 def current():
     check(not stopped)
     return after if override.exists() else before
 def docker(*args, **kwargs):
-    global stopped
+    global stopped, restart_disabled
     if args[0] == "pull":
         check(mode != "pull")
     elif args[0] == "image":
         return "old" if args[-1] == before[0] else "new"
+    elif args[0] == "update":
+        assert stopped and args[1:] == ("--restart=no", "candidate")
+        restart_disabled = True
+    elif args[0] == "inspect":
+        return "exited" if stopped else "running"
     elif args[1] == "config":
         return after[0] if override.exists() else before[0]
     elif args[1] == "stop":
+        if started and mode == "unrecoverable":
+            raise RuntimeError("stop failed")
         stopped = True
         if mode == "backup":
             db.write_text("invalid")
     elif args[1] == "ps":
-        return ""
+        if "-aq" in args:
+            return "candidate"
+        return "" if stopped else "candidate"
     elif args[1] == "up":
+        started.append("candidate" if override.exists() else "old")
+        stopped = False
         if override.exists():
             check((backup / "manifest.json").is_file())
+            if mode != "success":
+                with sqlite3.connect(db) as candidate:
+                    candidate.execute("update app set id = 2")
+                candidate.close()
             check(mode == "success")
-        check(mode != "unrecoverable")
-        stopped = False
     else:
         raise RuntimeError(args)
 result = upgrade()
+if mode in ("unhealthy", "unrecoverable"):
+    assert sqlite3.connect(backup / db).execute("select id from app").fetchone() == (1,)
+    assert sqlite3.connect(db).execute("select id from app").fetchone() == (2,)
+    assert started == ["candidate"], (started, result)
+    assert override.exists()
+    assert stopped == (mode == "unhealthy")
+    assert restart_disabled == stopped
+else:
+    assert override.exists() == (result == 0)
+    assert not stopped
 assert result == expected, result
-assert override.exists() == (result == 0)
-assert stopped == (result == 23)
 `
-	for _, tc := range []struct{ mode, code string }{{"success", "0"}, {"pull", "20"}, {"backup", "21"}, {"unhealthy", "22"}, {"unrecoverable", "23"}} {
+	for _, tc := range []struct{ mode, code string }{{"success", "0"}, {"pull", "20"}, {"backup", "21"}, {"unhealthy", "24"}, {"unrecoverable", "23"}} {
 		t.Run(tc.mode, func(t *testing.T) {
 			cmd := exec.Command(py, "-I", "-")
 			cmd.Dir = t.TempDir()

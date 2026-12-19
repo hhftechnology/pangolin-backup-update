@@ -131,6 +131,7 @@ var knownEnvVars = map[string]bool{
 	"PABU_BACKUP_FRESHNESS_HOURS":          true,
 	"PABU_AUTO_UPDATE_INSTALLED_VERSION":   true,
 	"PABU_UPDATE_SNAPSHOT":                 true,
+	"PABU_MOVE_CHECKS":                     true,
 	"PABU_NOTIFICATION_HTTPS_URL":          true,
 	"PABU_NOTIFICATION_HTTPS_URL_FILE":     true,
 	"PABU_NOTIFICATION_PUBLIC_IPV4":        true,
@@ -311,6 +312,7 @@ func run(ctx context.Context) (result error) {
 	}, token, origin, db, controller.ManagedOptions{LoopbackBridge: env("PABU_ALLOW_PRIVATE_BIND", "") == "1", Schedule: schedule, Version: env("PABU_AUTO_UPDATE_INSTALLED_VERSION", ""), StatePath: statePath, Receiver: receiver, Inventory: controller.InventoryOptions{
 		NotificationDrafts: drafts,
 		UpdateSnapshotPath: env("PABU_UPDATE_SNAPSHOT", ""),
+		MoveChecksJSON:     env("PABU_MOVE_CHECKS", ""),
 		ReadOnly:           env("PABU_READ_ONLY", "") == "1",
 		Draining:           draining,
 		TrustedProxies:     trustedProxies,

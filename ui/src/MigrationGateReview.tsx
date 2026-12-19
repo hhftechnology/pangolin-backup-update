@@ -14,6 +14,7 @@ const blockers: Record<string, string> = {
   authoritative_dns_required: 'Verify authoritative DNS and the current A records.',
   destination_service_verification_required: 'Verify the destination services and unchanged hostname before moving traffic.',
   verified_restore_required: 'Attach current, verified isolated recovery evidence.',
+  managed_route_checks_required: 'Ask the controller operator to configure PABU_MOVE_CHECKS for these names, Newt peers and recovery profile.',
   cutover_not_available: 'The rehearsal itself leaves traffic unchanged.',
   manual_dns_record: 'This DNS provider is check-only. The controller will not change its records.',
   record_already_points_to_candidate: 'At least one selected A record already points to the candidate address.',
@@ -25,7 +26,7 @@ const recovery = {
   'isolated-only': 'Verified isolated recovery only',
 } as const
 
-type Gate = { planSha256: string; recovery: keyof typeof recovery; archiveSha256?: string; blockers: string[] }
+type Gate = { planSha256: string; recovery: keyof typeof recovery; archiveSha256?: string; blockers: string[]; managedDashboard?: string }
 
 function readGate(raw: unknown, revision: number): Gate {
   if (!isRecord(raw) || raw.revision !== revision || raw.cutoverAllowed !== false || !isValidSha256(raw.planSha256) ||
@@ -35,7 +36,9 @@ function readGate(raw: unknown, revision: number): Gate {
     !raw.blockers.every((item: unknown) => typeof item === 'string' && /^[a-z_]{1,80}$/.test(item))) {
     throw new Error('Invalid migration gate')
   }
-  return { planSha256: raw.planSha256, recovery: raw.recovery, archiveSha256: raw.archiveSha256 as string | undefined,
+  const managedDashboard = raw.recovery === 'isolated-only' && !raw.blockers.includes('verified_restore_required') &&
+    typeof raw.managedDashboard === 'string' ? raw.managedDashboard : undefined
+  return { planSha256: raw.planSha256, recovery: raw.recovery, archiveSha256: raw.archiveSha256 as string | undefined, managedDashboard,
     blockers: [...new Set<string>(raw.blockers)] }
 }
 
@@ -93,7 +96,7 @@ export function MigrationGateReview({ draft }: { draft: RehearsalDraft }) {
         </ul>
       </>}
     </div>
-    {gate && <ManagedMigration draft={draft} digest={gate.planSha256} />}
+    {gate && <ManagedMigration draft={draft} digest={gate.planSha256} dashboard={gate.managedDashboard} />}
   </Card>
 }
 

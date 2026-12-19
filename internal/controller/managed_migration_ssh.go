@@ -86,10 +86,15 @@ test -z "$(docker ps -aq --filter label=com.docker.compose.project=pangolin)"
 ports=$(ss -Hlnut 'sport = :80 or sport = :443 or sport = :51820 or sport = :21820')
 test -z "$ports"
 df -B1 --output=avail /opt | tail -1`
+	sourceStopped = `cd /opt/pangolin
+ids=$(docker compose ps -aq)
+test -n "$ids"
+for id in $ids; do
+  test "$(docker inspect -f '{{.State.Status}}' "$id")" = exited
+done`
 	stopSource = `cd /opt/pangolin
 docker compose stop --timeout 60
-running=$(docker compose ps -q --status running)
-test -z "$running"`
+` + sourceStopped
 	backupSource = `cd /opt
 mkdir -m700 .pabu-source
 tar --numeric-owner --acls --xattrs -cf .pabu-source/stack.tar pangolin

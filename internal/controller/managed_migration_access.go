@@ -1,0 +1,100 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+// The archive preserves numeric ownership. Never guess accounts or chown the
+// extracted tree to the SSH login, which may be a different operator.
+type moveAccess struct {
+	Path    string `json:"path"`
+	SSHUser string `json:"sshUser"`
+	Owner   string `json:"owner"`
+	Group   string `json:"group"`
+	UID     int64  `json:"uid"`
+	GID     int64  `json:"gid"`
+	Mode    string `json:"mode"`
+}
+
+const readMoveAccess = `python3 -c '
+import grp,json,os,pwd,stat
+path="/opt/pangolin"
+s=os.lstat(path)
+mode=stat.S_IMODE(s.st_mode)
+if os.geteuid()!=0 or not stat.S_ISDIR(s.st_mode) or os.path.realpath(path)!=path: raise SystemExit(1)
+if mode & 0o700 != 0o700 or mode & 0o7002: raise SystemExit(1)
+print(json.dumps(dict(path=path,owner=pwd.getpwuid(s.st_uid).pw_name,group=grp.getgrgid(s.st_gid).gr_name,uid=s.st_uid,gid=s.st_gid,mode=format(mode,"04o"))))
+'`
+
+const checkMoveAccess = `python3 -c '
+import grp,json,os,pwd,sys
+a=json.load(sys.stdin)
+if os.geteuid()!=0 or os.environ.get("SUDO_USER")!=a["sshUser"]: sys.exit(1)
+if pwd.getpwnam(a["owner"]).pw_uid!=a["uid"] or grp.getgrnam(a["group"]).gr_gid!=a["gid"]: sys.exit(1)
+if pwd.getpwuid(a["uid"]).pw_name!=a["owner"] or grp.getgrgid(a["gid"]).gr_name!=a["group"]: sys.exit(1)
+parent="/opt"
+s=os.stat(parent)
+if os.path.realpath(parent)!=parent or s.st_uid!=0 or s.st_mode & 0o022: sys.exit(1)
+if os.statvfs(parent).f_flag & os.ST_RDONLY or not os.access(parent,os.W_OK|os.X_OK): sys.exit(1)
+if a["path"]!="/opt/pangolin" or os.path.lexists(a["path"]) or os.path.lexists("/opt/.pabu-stage"): sys.exit(1)
+'`
+
+func readAccess(host moveHost, user string) (moveAccess, bool) {
+	var b moveBuffer
+	var a moveAccess
+	if host.run(readMoveAccess, nil, &b) != nil || json.Unmarshal(b.Bytes(), &a) != nil ||
+		a.Path != "/opt/pangolin" || a.Owner == "" || a.Group == "" || a.Mode == "" || user == "" {
+		return moveAccess{}, false
+	}
+	a.SSHUser = user
+	return a, true
+}
+
+func verifyAccess(src, dst moveHost, user string) (moveAccess, bool) {
+	a, ok := readAccess(src, user)
+	if !ok {
+		return moveAccess{}, false
+	}
+	data, err := json.Marshal(a)
+	return a, err == nil && dst.run(checkMoveAccess, bytes.NewReader(data), nil) == nil
+}
+
+func (e *inventoryEndpoints) reviewMoveAccess(w http.ResponseWriter, r *http.Request, plan movePlan, review moveReview, source, dest ssh.Signer) {
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	src, err := connectMove(ctx, plan.src, source)
+	if err != nil {
+		problem(w, 409, "Check the source SSH login and pinned host key.")
+		return
+	}
+	defer func() { _ = src.Close() }()
+	dst, err := connectMove(ctx, plan.dst, dest)
+	if err != nil {
+		problem(w, 409, "Check the destination SSH login and pinned host key.")
+		return
+	}
+	defer func() { _ = dst.Close() }()
+	access, ok := verifyAccess(src, dst, plan.dst.SSHUser)
+	if !ok {
+		problem(w, 409, "Check non-interactive sudo, the source directory mode, matching user and group IDs, and an unused /opt/pangolin under a writable root-owned /opt.")
+		return
+	}
+	if !plan.current(ctx) {
+		problem(w, 409, "The saved move or recovery evidence changed. Review again.")
+		return
+	}
+	e.jobs.Lock()
+	defer e.jobs.Unlock()
+	if e.jobs.review != review {
+		problem(w, 409, "The migration review changed. Review again.")
+		return
+	}
+	e.jobs.review.access = access
+	respondJSON(w, 200, access)
+}
