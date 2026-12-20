@@ -242,10 +242,12 @@ func (e *inventoryEndpoints) startManagedMigration(w http.ResponseWriter, r *htt
 		defer cancel()
 		e.runManagedMove(ctx, plan, source, dest, token, func(s moveStatus) {
 			s.Revision = id
-			e.jobs.reportMove(s)
+			// Record the outcome before publishing it, so anyone who sees the
+			// final status also finds it in the activity log.
 			if !s.Running && s.Outcome != "" {
 				recordAudit(e.db, "migration_finished", fmt.Sprintf("%s %d/%d records", s.Outcome, s.Changed, total))
 			}
+			e.jobs.reportMove(s)
 		})
 	}(body.Token)
 	respondJSON(w, 202, status)
