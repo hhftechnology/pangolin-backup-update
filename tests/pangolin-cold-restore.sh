@@ -57,8 +57,23 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-docker pull --quiet "$pangolin" >/dev/null
-docker pull --quiet "$traefik" >/dev/null
+# Docker Hub sometimes answers a pinned manifest with a 5xx. Retry the pull a
+# few times so a registry hiccup does not read as a failed cold restore.
+pull_image() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if docker pull --quiet "$1" >/dev/null; then
+      return 0
+    fi
+    printf 'Pull of %s failed (attempt %d of 5); retrying.\n' "${1%%@*}" "$attempt" >&2
+    sleep $((attempt * 5))
+  done
+  printf 'Pull of %s failed after 5 attempts.\n' "${1%%@*}" >&2
+  return 1
+}
+
+pull_image "$pangolin"
+pull_image "$traefik"
 mkdir -p "$source/config/db" "$source/config/tls"
 
 # Trust only this fresh fixture CA, kept outside the backup.
@@ -339,7 +354,7 @@ go run "$lab/keygen.go" "$lab/recovery" "$lab/recipient"
 # The fixture runner, not the controller or operator CLI, owns this update.
 # Recreate ONLY its Pangolin container; the TLS edge retains its exact ID.
 phase=update-fixture-source
-docker pull --quiet "$pangolin_previous" >/dev/null
+pull_image "$pangolin_previous"
 update_source=$lab/update-source
 update_stage=$lab/update-stage
 update_candidate=$lab/update-candidate
@@ -603,7 +618,7 @@ login
 printf '%s\n' 'Cold restored Pangolin login passed on unchanged trusted HTTPS hostname (no Gerbil, Newt or CrowdSec).'
 
 phase=wireguard-capability
-docker pull --quiet "$gerbil" >/dev/null
+pull_image "$gerbil"
 # Use only the container's disposable network namespace. Never load modules
 # on the host or share its interfaces. Deleting the container removes the link.
 docker run --rm --pull=never --network none --cap-drop ALL --cap-add NET_ADMIN \
@@ -616,7 +631,7 @@ printf '%s\n' 'Gerbil obtained its WireGuard configuration from restored Pangoli
 # A raw TCP resource needs no ACME or downloaded plugins. It still uses the
 # real Pangolin Traefik configuration provider and the actual WireGuard peer.
 phase=isolated-origin
-docker pull --quiet "$newt" >/dev/null
+pull_image "$newt"
 docker network create --internal --subnet 172.30.238.0/28 "$name-origin" >/dev/null
 marker="pabu-tunnel-$(openssl rand -hex 16)"
 docker run -d --pull=never --name "$name-origin" --network "$name-origin" --ip 172.30.238.4 \
@@ -668,7 +683,7 @@ for client in allow deny; do
     --mount "type=bind,src=$lab/ca.pem,dst=/fixture-ca.pem,readonly" \
     --entrypoint /bin/sleep "$pangolin" infinity >/dev/null
 done
-docker pull --quiet "$crowdsec" >/dev/null
+pull_image "$crowdsec"
 start_crowdsec "$name-after" "$name-cs-source"
 docker exec "$name-crowdsec" cscli bouncers add pabu-remediator -o raw > "$lab/crowdsec.key"
 test -s "$lab/crowdsec.key"
