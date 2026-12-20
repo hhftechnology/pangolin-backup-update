@@ -57,6 +57,21 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
+# Docker Hub sometimes answers a pinned manifest with a 5xx. Retry the pull a
+# few times so a registry hiccup does not read as a failed cold restore.
+pull_image() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    if docker pull --quiet "$1" >/dev/null; then
+      return 0
+    fi
+    printf 'Pull of %s failed (attempt %d of 5); retrying.\n' "${1%%@*}" "$attempt" >&2
+    sleep $((attempt * 5))
+  done
+  printf 'Pull of %s failed after 5 attempts.\n' "${1%%@*}" >&2
+  return 1
+}
+
 docker pull --quiet "$pangolin" >/dev/null
 docker pull --quiet "$traefik" >/dev/null
 mkdir -p "$source/config/db" "$source/config/tls"
