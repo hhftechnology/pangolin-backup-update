@@ -212,6 +212,7 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 		}{Error: "Operator signed out", SignedOut: true})
 	})
 	mux.HandleFunc("GET /api/v1/overview", settings.overview)
+	mux.HandleFunc("GET /api/v1/controller-release", settings.controllerRelease)
 	mux.HandleFunc("GET /api/v1/health", settings.healthStatus)
 	mux.HandleFunc("PUT /api/v1/settings", settings.put)
 	mux.HandleFunc("GET /api/v1/activity", settings.activity)

@@ -19,7 +19,7 @@ import { Skeleton } from './yads/components/Skeleton'
 import { Link } from './yads/components/Link'
 import { Heading, Text } from './yads/components/Text'
 import {
-  InventoryError, exactDomain, exportInventoryJson, literalAddress, observationRecent, observeDNS, observeHost, observeProvider, readInventory, removeInventory, storeDomain, storeHost,
+  InventoryError, addressProblem, exactDomain, exportInventoryJson, literalAddress, observationRecent, observeDNS, observeHost, observeProvider, readInventory, removeInventory, storeDomain, storeHost,
   type DNSObservation, type Domain, type DomainValues, type Host, type HostPreflight, type HostRole, type HostValues, type Inventory, type PersistedObservation, type Provider, type ProviderObservation, type RecordType,
 } from './hosts-dns-api'
 
@@ -87,12 +87,36 @@ function Wizard({ heading, done, busy, saveLabel, note, onBack, onCancel, onSubm
   </Card>
 }
 
-function HostWizard({ initial, refs, busy, onSave, onCancel }: {
-  initial?: Host; refs: string[]; busy: boolean; onSave: (host: HostValues & { expectedRevision?: number }) => void; onCancel: () => void;
+type Place = 'remote' | 'local'
+const placeItems: { value: Place; label: string }[] = [
+  { value: 'remote', label: 'A remote VPS' }, { value: 'local', label: 'This machine' },
+]
+export const localHostCompose = `    extra_hosts:
+      - "host.docker.internal:host-gateway"`
+
+function HostWizard({ initial, refs, busy, localHost, onSave, onCancel }: {
+  initial?: Host; refs: string[]; busy: boolean; localHost?: string;
+  onSave: (host: HostValues & { expectedRevision?: number }) => void; onCancel: () => void;
 }) {
+  const [place, setPlace] = useState<Place>(initial && localHost && initial.ip === localHost ? 'local' : 'remote')
   const [name, setName] = useState(initial?.name ?? '')
   const [role, setRole] = useState<HostRole>(initial?.role ?? 'either')
   const [ip, setIP] = useState(initial?.ip ?? '')
+  const local = place === 'local'
+  const lockedIP = local && Boolean(localHost)
+  function choosePlace(next: Place) {
+    setPlace(next)
+    setFieldErrors({})
+    setProblem('')
+    if (next === 'local') {
+      if (localHost) setIP(localHost)
+      if (!name.trim()) setName('This machine')
+      setRole('source')
+    } else if (localHost && ip === localHost) {
+      setIP('')
+      if (name === 'This machine') setName('')
+    }
+  }
   const [port, setPort] = useState(initial ? String(initial.sshPort) : '22')
   const [user, setUser] = useState(initial?.sshUser ?? '')
   const [fingerprint, setFingerprint] = useState(initial?.hostKeyFingerprint ?? '')
@@ -122,8 +146,9 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
     if (!host.name || host.name.length > 64) {
       nextErrors.name = 'Enter a host label of 1 to 64 characters.'
     }
-    if (!literalAddress(host.ip)) {
-      nextErrors.ip = 'Enter a literal IPv4 or IPv6 address, without brackets or a port.'
+    const ipProblem = addressProblem(host.ip, local)
+    if (ipProblem) {
+      nextErrors.ip = ipProblem
     }
     if (!/^\d{1,5}$/.test(port) || host.sshPort < 1 || host.sshPort > 65535) {
       nextErrors.port = 'SSH port must be an integer from 1 to 65535.'
@@ -168,17 +193,29 @@ function HostWizard({ initial, refs, busy, onSave, onCancel }: {
       ['SSH username', review.sshUser], ['Verified host fingerprint', review.hostKeyFingerprint], ['Pangolin folder', review.stackPath || '/opt/pangolin'],
       ['Mounted credential', review.credentialRef || 'Not enrolled'],
     ]}/> : <>
-      <div className="grid gap-4 sm:grid-cols-2 sm:items-end">
-        <Field label="Host label" error={fieldErrors.name}><Input ref={nameRef} value={name} maxLength={64} disabled={busy} onChange={event => { setName(event.target.value); setFieldErrors(prev => ({ ...prev, name: '' })) }} /></Field>
-        <Field label="IP address" description="Literal IPv4 or IPv6. Don’t include a port or brackets." error={fieldErrors.ip}><Input ref={ipRef} value={ip} maxLength={45} autoComplete="off" spellCheck={false} disabled={busy} onChange={event => { setIP(event.target.value); setFieldErrors(prev => ({ ...prev, ip: '' })) }} /></Field>
-        <Field label="SSH port" error={fieldErrors.port}><Input ref={portRef} value={port} inputMode="numeric" maxLength={5} disabled={busy} onChange={event => { setPort(event.target.value); setFieldErrors(prev => ({ ...prev, port: '' })) }} /></Field>
-        <Field label="SSH username" description="Use a dedicated non-root account." error={fieldErrors.user}><Input ref={userRef} value={user} maxLength={32} autoComplete="off" spellCheck={false} disabled={busy} onChange={event => { setUser(event.target.value); setFieldErrors(prev => ({ ...prev, user: '' })) }} /></Field>
+      {!initial && <Choices label="Where does Pangolin run?" value={place} options={placeItems} disabled={busy} onChange={choosePlace} />}
+      {local && localHost && <Banner type="info" title="The dashboard signs in to this machine over SSH, just like a VPS">
+        Create the <code>pabu</code> login and SSH key on this machine as for a VPS, then fill in the rest below. Docker reaches this machine at {localHost}, so that address is filled in for you.
+      </Banner>}
+      {local && !localHost && <Banner type="warning" title="The dashboard can’t see this machine yet">
+        <div className="flex min-w-0 flex-col gap-2">
+          <Text>Add these lines to the controller service in <code>compose.yml</code>, under <code>ports</code>, then run <code>docker compose up -d</code> and reload this page:</Text>
+          <pre className="max-w-full overflow-x-auto rounded-input bg-surface-background-secondary px-2 py-1 font-mono text-sm">{localHostCompose}</pre>
+          <div><CopyButton value={localHostCompose} label="Copy lines" ariaLabel="Copy the compose.yml lines" /></div>
+          <Text>Or enter this machine’s network IP address below, such as 192.168.1.20.</Text>
+        </div>
+      </Banner>}
+      <div className="grid gap-4 sm:grid-cols-2 sm:items-start">
+        <Field label="Host label" description="A name you’ll recognize, such as Pangolin." error={fieldErrors.name}><Input ref={nameRef} value={name} maxLength={64} disabled={busy} onChange={event => { setName(event.target.value); setFieldErrors(prev => ({ ...prev, name: '' })) }} /></Field>
+        <Field label="IP address" description={lockedIP ? 'Docker’s address for this machine.' : local ? 'This machine’s network IP address. Not localhost.' : 'Your VPS’s public IP, without a port.'} error={fieldErrors.ip}><Input ref={ipRef} value={ip} maxLength={45} autoComplete="off" spellCheck={false} placeholder={local ? '192.168.1.20' : '203.0.113.10'} readOnly={lockedIP} disabled={busy} onChange={event => { setIP(event.target.value); setFieldErrors(prev => ({ ...prev, ip: '' })) }} /></Field>
+        <Field label="SSH port" description="Usually 22." error={fieldErrors.port}><Input ref={portRef} value={port} inputMode="numeric" maxLength={5} disabled={busy} onChange={event => { setPort(event.target.value); setFieldErrors(prev => ({ ...prev, port: '' })) }} /></Field>
+        <Field label="SSH username" description="A dedicated account, not root." error={fieldErrors.user}><Input ref={userRef} value={user} maxLength={32} autoComplete="off" spellCheck={false} placeholder="pabu" disabled={busy} onChange={event => { setUser(event.target.value); setFieldErrors(prev => ({ ...prev, user: '' })) }} /></Field>
       </div>
-      <Choices label="Host role" value={role} options={roleItems} disabled={busy} onChange={setRole} />
-      <Field label="Verified SHA256 host fingerprint" description="Verify this on the VPS console or another trusted channel before saving." error={fieldErrors.fingerprint}>
+      {!local && <Choices label="Host role" value={role} options={roleItems} disabled={busy} onChange={setRole} />}
+      <Field label="Verified SHA256 host fingerprint" description={<>Run <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> on {local ? 'this machine' : 'the VPS'} and copy the part that starts with SHA256:.</>} error={fieldErrors.fingerprint}>
         <Input ref={fingerprintRef} value={fingerprint} maxLength={50} autoComplete="off" spellCheck={false} placeholder="SHA256:…" disabled={busy} onChange={event => { setFingerprint(event.target.value); setFieldErrors(prev => ({ ...prev, fingerprint: '' })) }} />
       </Field>
-      <Field label="Pangolin folder" description="Where Pangolin's docker-compose.yml is on this VPS. Leave empty for /opt/pangolin. Check prerequisites shows where Pangolin is running." error={fieldErrors.stackPath}>
+      <Field label="Pangolin folder" description="Where Pangolin's docker-compose.yml is on this server. Leave empty for /opt/pangolin. Check prerequisites shows where Pangolin is running." error={fieldErrors.stackPath}>
         <Input ref={stackRef} value={stackPath} maxLength={200} autoComplete="off" spellCheck={false} placeholder="/opt/pangolin" disabled={busy} onChange={event => { setStackPath(event.target.value); setFieldErrors(prev => ({ ...prev, stackPath: '' })) }} />
       </Field>
       <Field label="Mounted SSH credential" nativeLabel={false} error={fieldErrors.credentialRef}
@@ -469,7 +506,7 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
     {notice && editor?.kind !== 'remove' && <Banner type={notice.type} title={notice.text} onDismiss={() => setNotice(undefined)} />}
     {loading && !data && <Card aria-hidden="true"><Skeleton className="h-5 w-40" /><Skeleton className="h-12 w-full" /></Card>}
     {data && <>
-      {editor?.kind === 'host' && <HostWizard initial={editor.record} refs={data.credentialRefs} busy={busy} onCancel={close}
+      {editor?.kind === 'host' && <HostWizard initial={editor.record} refs={data.credentialRefs} busy={busy} localHost={data.localHost} onCancel={close}
         onSave={values => void mutate(() => storeHost(values, editor.record?.id), 'VPS host saved. SSH was not checked.')} />}
       {editor?.kind === 'domain' && <DomainWizard initial={editor.record} hosts={data.hosts} busy={busy} onCancel={close}
         onSave={values => void mutate(() => storeDomain(values, editor.record?.id), 'Domain profile saved. DNS was not checked or changed.')} />}
@@ -487,7 +524,7 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
         </div>
         {!data.hosts.length ? <Card padding={4} className="gap-3 sm:p-6">
           <Heading level={4} size="base">No VPS hosts yet</Heading>
-          <Text color="subtle">Verify the host fingerprint on the VPS console before adding a profile. You can assign a mounted SSH credential later.</Text>
+          <Text color="subtle">Add the server that runs Pangolin. If Pangolin runs on the same machine as this dashboard, choose This machine in the form.</Text>
         </Card> :
           <ul className="flex flex-col gap-3">{data.hosts.map(host => {
             const linked = data.domains.filter(domain => domain.hostId === host.id).length
@@ -498,6 +535,7 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
             return <li key={host.id}><Card padding={4} className="gap-3 sm:p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <Heading level={4} size="base" className="wrap-anywhere">{host.name}</Heading>
+                {data.localHost && host.ip === data.localHost && <Badge color="blue">This machine</Badge>}
                 <Badge>{roleLabel(host.role)}</Badge><Badge>{!enrolled ? 'Not enrolled' : preflight ? observationRecent(preflight.observedAt, now) ? 'SSH observed' : 'SSH check not current' : persistedHostObs?.fresh ? 'SSH check saved' : 'SSH not checked'}</Badge>
               </div>
               <Text color="subtle" className="wrap-anywhere">{host.sshUser}@{host.ip.includes(':') ? '[' + host.ip + ']' : host.ip}:{host.sshPort} · Pangolin folder {host.stackPath || '/opt/pangolin'}</Text>

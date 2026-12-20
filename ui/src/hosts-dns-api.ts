@@ -52,6 +52,9 @@ export type Inventory = {
   credentialRefs: string[]
   hostObservations?: PersistedObservation[]
   domainObservations?: PersistedObservation[]
+  // localHost is Docker's address for the machine running the dashboard, when
+  // Docker provides one.
+  localHost?: string
 }
 
 export class InventoryError extends ApiError {
@@ -129,7 +132,24 @@ export async function readInventory(signal: AbortSignal): Promise<Inventory> {
     credentialRefs: hosts.credentialRefs,
     hostObservations,
     domainObservations,
+    ...(typeof hosts.localHost === 'string' && literalAddress(hosts.localHost) ? { localHost: hosts.localHost } : {}),
   }
+}
+
+// addressProblem explains why a value isn't a usable IP address, in words a
+// first-time user can act on.
+export function addressProblem(value: string, local: boolean): string | undefined {
+  const lower = value.trim().toLowerCase()
+  if (lower === 'localhost' || lower.startsWith('127.') || lower === '::1' || lower === 'host.docker.internal') {
+    return local ? 'localhost points at the dashboard’s own container. Enter this machine’s network IP address instead, such as 192.168.1.20.'
+      : 'localhost points at the dashboard’s own container, not at this machine. If Pangolin runs here, choose This machine above.'
+  }
+  if (literalAddress(value)) return undefined
+  if (!lower) return local ? 'Enter this machine’s IP address.' : 'Enter your VPS’s public IP address.'
+  if (/[a-z]/.test(lower.replace(/^\[|\]$/g, '')) && !lower.includes(':')) {
+    return 'Enter the IP address, not a name. On the server, run curl -4 ifconfig.me, or look it up in your provider’s control panel.'
+  }
+  return 'Enter only the IP address, such as 203.0.113.10, without a port or brackets.'
 }
 
 export async function storeHost(values: HostValues & { expectedRevision?: number }, id?: number) {

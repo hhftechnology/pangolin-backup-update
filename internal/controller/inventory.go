@@ -45,6 +45,9 @@ type InventoryOptions struct {
 	ReadOnly            bool
 	Draining            *atomic.Bool
 	TrustedProxies      []netip.Prefix
+	// DisableControllerReleaseCheck stops the dashboard from asking GitHub
+	// for newer controller releases.
+	DisableControllerReleaseCheck bool
 	// EnrollmentsJSON maps key names to operator-provisioned SSH peer identities.
 	// This environment-provided mapping cannot be extended through the UI.
 	EnrollmentsJSON        string
@@ -241,7 +244,8 @@ func (e *inventoryEndpoints) hosts(w http.ResponseWriter, r *http.Request) {
 		Hosts        []state.Host        `json:"hosts"`
 		Refs         []string            `json:"credentialRefs"`
 		Observations []state.Observation `json:"observations,omitempty"`
-	}{hosts, refs, obs})
+		LocalHost    string              `json:"localHost,omitempty"`
+	}{hosts, refs, obs, localHostAddress(r.Context())})
 }
 
 func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {

@@ -233,6 +233,11 @@ before(async () => {
       }))
       return
     }
+    if (req.url === '/api/v1/controller-release') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ installed: '1.0.0', status: 'update_available', latest: '1.1.0', tag: 'v1.1.0' }))
+      return
+    }
     if (req.url === '/api/v1/overview') {
       if (overviewMode === 'hold') await new Promise(resolve => { unblock = resolve })
       if (overviewMode === 'unavailable') {
@@ -335,7 +340,7 @@ before(async () => {
       const respond = (status, value) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value))
       if (req.method === 'GET') {
         if (inventoryFail) { respond(503, { error: 'fixture temporarily unavailable' }); return }
-        respond(200, resource === 'hosts' ? { hosts: rows, credentialRefs: ['mounted-gateway'] } : { domains: rows })
+        respond(200, resource === 'hosts' ? { hosts: rows, credentialRefs: ['mounted-gateway'], localHost: '172.17.0.1' } : { domains: rows })
         return
       }
       if (req.headers.origin !== origin) { respond(403, { error: 'invalid origin' }); return }
@@ -501,6 +506,8 @@ test('initial loading, successful overview, refresh failure, and retry', () => w
   await page.click(statusSection + ' button')
   await page.waitForSelector('[role="alert"]', { hidden: true })
   await page.waitForFunction(selector => document.querySelector(selector + ' [role="status"]')?.textContent === 'Controller status loaded', {}, statusSection)
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent?.includes('Update available: 1.1.0'), {}, statusSection)
+  assert.match(await page.$eval(statusSection, el => el.textContent), /docker compose pull && docker compose up -d/)
 }))
 
 test('native desktop rail, keyboard navigation, persisted theme, and browser history', () => withPage(async page => {
@@ -731,6 +738,7 @@ test('notification receiver setup only reviews an explicit draft without enablin
     await page.waitForSelector('form input[name="endpoint"]')
     await page.type('input[name="endpoint"]', 'https://receiver.example/path')
     await page.type('input[name="pinnedIP"]', '1.1.1.1')
+    await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('nslookup receiver.example'))
     assert.deepEqual(notificationReviews, [])
     await page.locator('button::-p-text(Review receiver)').click()
     await page.waitForFunction(() => document.querySelector('main')?.innerText.includes('Nothing was saved or sent'))
@@ -940,6 +948,23 @@ test('mobile Hosts & DNS review keeps focus and content within the viewport', ()
   await page.waitForFunction(() => document.activeElement?.textContent === 'Add VPS')
 }))
 
+
+test('adding this machine fills in Docker’s address and explains localhost', () => withPage(async page => {
+  await page.setViewport({ width: 1150, height: 900 })
+  await page.goto(origin + '/#hosts')
+  await mainText(page, 'No VPS hosts yet')
+  const writes = inventoryWrites.length
+  await inventoryButton(page, 'Add VPS')
+  await inventoryField(page, 'IP address', 'localhost')
+  await inventoryButton(page, 'Review details')
+  await mainText(page, 'If Pangolin runs here, choose This machine above.')
+  await page.locator('::-p-xpath(//form//button[@role="radio" and text()="This machine"])').click()
+  await page.waitForFunction(() => document.querySelector('input[placeholder="192.168.1.20"]')?.value === '172.17.0.1')
+  await mainText(page, 'Docker reaches this machine at 172.17.0.1')
+  assert.equal(await page.$eval('input[placeholder="192.168.1.20"]', input => input.readOnly), true)
+  assert.equal(inventoryWrites.length, writes)
+  await inventoryButton(page, 'Cancel')
+}))
 
 test('dashboard actions deep-link to the VPS and domain sections on a phone', () => withPage(async page => {
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
