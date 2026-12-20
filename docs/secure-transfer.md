@@ -77,7 +77,7 @@ On Linux, also set `PABU_ARCHIVE_SQLITE_SOURCE_DIRECTORY` to the canonical root 
 
 The Backups screen explicitly scopes the operation to the database. Review and select **Capture and encrypt database**. The controller captures a consistent SQLite snapshot, encrypts it into the configured vault and removes its temporary plaintext work directory. Use a private encrypted scratch volume: if the process is killed mid-capture, the reservation is not repeated and a temporary directory may need operator cleanup after inspecting the vault. The location and recovery identity are not exposed to the browser.
 
-Database-only capture can be [scheduled daily or weekly](../README.md#optional-scheduled-backups) on an enrolled controller. It does not discover or capture a full Compose stack. A separate operator must still verify and restore the result with the off-host recovery identity.
+Database-only capture can be [scheduled daily or weekly](configuration.md#optional-scheduled-backups) on an enrolled controller. It does not discover or capture a full Compose stack. A separate operator must still verify and restore the result with the off-host recovery identity.
 
 ### Controller: add prepared Compose and recovery files
 
