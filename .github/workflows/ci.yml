@@ -1,0 +1,234 @@
+name: Verify Pangolin Backup
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Test version selection and generate release notes
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ github.event_name == 'push' && github.ref_name || 'ci' }}
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -s .github/scripts
+          if [[ "$CHANNEL" == main ]]; then
+            labels=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --paginate \
+              --jq '.[] | select(.merged_at and .base.ref == "main") | .labels[].name')
+            export LABELS="$labels"
+          fi
+          version=$(python3 .github/scripts/version.py)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - name: Enforce pnpm-only tooling
+        run: |
+          set -euo pipefail
+          test -f ui/pnpm-lock.yaml
+          legacy=$(git ls-files -- ':(glob)**/package-lock.json' ':(glob)**/npm-shrinkwrap.json' ':(glob)**/yarn.lock' ':(glob)**/bun.lock' ':(glob)**/bun.lockb')
+          test -z "$legacy" || { printf 'Unexpected lockfiles:\n%s\n' "$legacy"; exit 1; }
+          if git grep -nIE '(^|[[:space:];&|`])n(pm|px)[[:space:]]' -- .github/workflows Dockerfile README.md docs; then
+            echo "Use the pinned pnpm toolchain for all UI commands."
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+      - name: Go format, vet, race and coverage
+        run: |
+          set -euo pipefail
+          go mod verify
+          GOBIN="$RUNNER_TEMP" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          "$RUNNER_TEMP/actionlint"
+          shellcheck .github/scripts/*.sh
+          bad=$(gofmt -l cmd internal)
+          test -z "$bad" || { printf '%s\n' "$bad"; exit 1; }
+          go vet ./...
+          go test -race -count=1 -shuffle=on -coverpkg=./... -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out
+          bash .github/scripts/coverage-gate.sh coverage.out 90
+      - uses: golangci/golangci-lint-action@d583c34f0599d37dbac4a198b9c83201be380893 # v9.3.0
+        with:
+          version: v2.16.0
+      - name: Go vulnerability scan
+        run: |
+          set -euo pipefail
+          tool_path="$RUNNER_TEMP/go-bin"
+          GOBIN="$tool_path" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$tool_path/govulncheck" ./...
+      - name: Linux amd64 and arm64 cross-builds
+        run: |
+          set -euo pipefail
+          for architecture in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$architecture" go build -mod=readonly -trimpath -ldflags="-s -w -X main.version=$VERSION" -o "$RUNNER_TEMP/pabu-$architecture" ./cmd/pangolin-backup
+            CGO_ENABLED=0 GOOS=linux GOARCH="$architecture" go build -mod=readonly -trimpath -ldflags="-s -w -X main.version=$VERSION" -o "$RUNNER_TEMP/pabu-host-$architecture" ./cmd/pabu-host
+          done
+      - name: UI lint, unit tests, build, and dependency audit
+        working-directory: ui
+        run: |
+          set -euo pipefail
+          corepack pnpm install --frozen-lockfile --ignore-scripts
+          corepack pnpm audit --audit-level=high
+          corepack pnpm run lint
+          corepack pnpm run test:unit
+          corepack pnpm run build
+      - name: Verify no orphaned UI e2e smoke scripts
+        run: |
+          set -euo pipefail
+          for script in ui/e2e/*-smoke.mjs; do
+            grep -q "$(basename "$script")" .github/workflows/ci.yml || {
+              printf 'Orphaned smoke script not referenced in ci.yml: %s\n' "$script"
+              exit 1
+            }
+          done
+      - name: Chromium navigation and accessibility
+        working-directory: ui
+        run: |
+          set -euo pipefail
+          CHROME_EXECUTABLE=$(command -v google-chrome)
+          export CHROME_EXECUTABLE
+          corepack pnpm test
+      - name: Controller e2e smoke suites (Go controller live harness)
+        run: |
+          set -euo pipefail
+          # Runs all 6 live controller/Chromium smoke suites:
+          # stage-archive-smoke.mjs schedule-cadence-smoke.mjs automatic-retention-smoke.mjs
+          # release-notice-smoke.mjs service-release-observations-smoke.mjs selective-update-picker-smoke.mjs
+          CHROME_EXECUTABLE=$(command -v google-chrome)
+          export CHROME_EXECUTABLE
+          bash tests/run-ui-smoke-suites.sh "$RUNNER_TEMP/pabu-amd64"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Scan source, build and scan both runtime images, generate SBOMs
+        run: bash .github/scripts/images.sh
+      - name: Container end-to-end with isolated localhost listener
+        env:
+          PABU_TEST_ROUTE_PARITY: "1"
+        run: |
+          set -euo pipefail
+          image=pabu-ci:amd64
+          fixture=$(mktemp -d)
+          name="pabu-ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          volume="$name-state"
+          cleanup() {
+            status=$?
+            if [ "$status" != 0 ]; then
+              docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$name" 2>/dev/null || true
+              docker logs --tail 30 "$name" 2>&1 || true
+            fi
+            docker rm -f "$name" >/dev/null 2>&1 || true
+            docker volume rm "$volume" >/dev/null 2>&1 || true
+            rm -rf -- "$fixture"
+          }
+          trap cleanup EXIT
+          openssl rand -hex 32 > "$fixture/operator_token"
+          sudo chgrp 65532 "$fixture/operator_token"
+          chmod 640 "$fixture/operator_token"
+          start_controller() {
+            port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+            origin="http://127.0.0.1:$port"
+            docker run -d --name "$name" --read-only --cap-drop ALL --security-opt=no-new-privileges \
+              --mount "type=bind,src=$fixture/operator_token,dst=/run/secrets/operator_token,readonly" \
+              --mount "type=volume,src=$volume,dst=/data" \
+              -e PABU_LISTEN=:8080 -e PABU_ALLOW_PRIVATE_BIND=1 -e "PABU_PUBLIC_ORIGIN=$origin" \
+              -p "127.0.0.1:$port:8080" "$image"
+            for _ in $(seq 1 40); do
+              anonymous=$(curl -q -s -o /dev/null -w '%{http_code}' --max-time 2 "$origin/" || true)
+              if [ "$anonymous" = 401 ]; then return 0; fi
+              if [ "$(docker inspect --format '{{.State.Running}}' "$name")" != true ]; then break; fi
+              sleep .25
+            done
+            return 1
+          }
+          start_controller
+          credentials="operator:$(cat "$fixture/operator_token")"
+          curl -qfsS --max-time 5 -u "$credentials" "$origin/" | grep -q '<title>'
+          curl -qfsS --max-time 5 -u "$credentials" "$origin/api/v1/overview" |
+            jq -e '.project == "pangolin" and .backupDirectory == "/data/backups" and .version == env.VERSION'
+          export PABU_TEST_ORIGIN="$origin" PABU_TEST_OPERATOR_FILE="$fixture/operator_token"
+          CHROME_EXECUTABLE=$(command -v google-chrome)
+          export CHROME_EXECUTABLE
+          (cd ui && corepack pnpm exec node e2e/controller-smoke.mjs)
+          (cd ui && corepack pnpm exec node e2e/inventory-smoke.mjs)
+          (cd ui && corepack pnpm exec node e2e/rehearsal-smoke.mjs)
+          docker stop "$name" >/dev/null
+          docker rm "$name" >/dev/null
+          start_controller
+          export PABU_TEST_ORIGIN="$origin"
+          (cd ui && PABU_CHECK_PERSISTED=1 corepack pnpm exec node e2e/inventory-smoke.mjs)
+          (cd ui && PABU_CHECK_PERSISTED=1 corepack pnpm exec node e2e/rehearsal-smoke.mjs)
+          curl -qfsS --max-time 5 -u "$credentials" "$origin/api/v1/overview" |
+            jq -e '.project == "pangolin-e2e"'
+          curl -qfsS --max-time 5 -u "$credentials" "$origin/api/v1/activity" |
+            jq -e '[.entries[] | select(.action == "settings_updated")] | length == 1'
+      - name: Verify exact route parity over two local TLS listeners
+        run: python3 -O tests/route-parity-smoke.py "$RUNNER_TEMP/pabu-amd64"
+      - name: Cold restore real Pangolin on an internal network
+        timeout-minutes: 12
+        run: bash tests/pangolin-cold-restore.sh "$RUNNER_TEMP/pabu-amd64"
+
+      - name: Package verified images and Linux downloads
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/bundle"
+          if [[ "$GITHUB_REF_NAME" == main ]]; then
+            cp ../notes.md .
+            cp ../CHANGELOG.md dist/
+            for arch in amd64 arm64; do
+              cp "../pabu-$arch" "dist/pangolin-backup-linux-$arch"
+              cp "../pabu-host-$arch" "dist/pabu-host-linux-$arch"
+            done
+            tar -C "$GITHUB_WORKSPACE/ui/dist" -czf dist/ui.tar.gz .
+            (cd dist && sha256sum ./* > ../sums && mv ../sums SHA256SUMS.txt)
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
+        with:
+          name: verified-${{ github.sha }}
+          path: ${{ runner.temp }}/bundle/
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: verify
+    if: github.event_name == 'push'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
+    secrets:
+      docker_username: ${{ secrets.DOCKER_USERNAME || secrets.DOCKERHUB_USERNAME }}
+      docker_token: ${{ secrets.DOCKER_TOKEN || secrets.DOCKERHUB_TOKEN }}

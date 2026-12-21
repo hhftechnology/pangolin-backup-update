@@ -1,0 +1,20 @@
+# Changelog
+
+Each successful main release publishes [its release notes](https://github.com/hhftechnology/pangolin-backup-update/releases) and a [cumulative changelog](https://github.com/hhftechnology/pangolin-backup-update/releases/latest/download/CHANGELOG.md). The download becomes available with the first automated release. The notes below are maintained by hand.
+
+## Unreleased (`dev`)
+
+### Security & Reliability
+- Decoupled archive actions, retention planning, quarantine closeout, protection, export, and Quick Rescue lookup from the 30-row recent-history UI slice (`StageArchiveEntryByID`, `ScopedSealedArchives`, `seq`-ordered history).
+- Switched encrypted archive export (`GET /api/v1/staged-archives/{id}/export`) to verified size-scaled streaming downloads (`openVerifiedVaultStream`), preventing 15s write-timeout cutoffs on large encrypted vaults.
+- Fixed scheduled backup future-clock clamping, bounded retry backoff slots (`-r2`..`-r9`), startup stale reservation recovery, and `SQLITE_BUSY` retry/integrity hardening.
+- Split retention snapshot computation into a two-phase unlocked disk hash sweep followed by a short write transaction (`CAS` relocation guard), preventing controller HTTP stalls during cold vault reads.
+- Increased HTTP shutdown grace period (`30s`) with request drain tracking and `Workers.Wait()`, paired with Docker `HEALTHCHECK` and `stop_grace_period: 30s`.
+- Added optimistic concurrency `revision` checks (`409 Conflict`) on host and domain mutations and expanded the redacted `audit_history` (29 actions) with cursor pagination.
+- Added webhook HMAC-SHA256 signing (`X-PABU-Timestamp` + `X-PABU-Signature`), persistent `webhook_outbox` batch retry backoff, preset payloads (`standard`, `slack`, `discord`, `ntfy`, `healthchecks`), and `POST /api/v1/notification-test`.
+- Added `pangolin-backup check-config`, `pangolin-backup doctor`, `GET /healthz`, `GET /api/v1/health`, `POST /api/v1/logout`, `PABU_READ_ONLY`, `PABU_TRUSTED_PROXIES`, `PABU_ALLOW_QUARANTINE_DELETE`, and multi-recipient hybrid `age` encryption (`1..3` recipients).
+
+### UI & Verification
+- Added `ErrorBoundary` with `lazyWithRetry`, `RecoveryReadiness` Overview card, `#updates` and `#incident` routes, CSP-safe `/theme-init.js`, and shared `api.ts`/`format.ts`/`ConfirmDialog`/`CopyButton` components.
+- Added Vitest unit tests, ESLint (`eslint-plugin-jsx-a11y`, `eslint-plugin-react-hooks`), strict TypeScript compiler checks, and `@axe-core/puppeteer` accessibility checks.
+- Wired all controller/UI smoke suites into `.github/workflows/ci.yml` alongside an orphan smoke script check.

@@ -1,0 +1,4 @@
+@import "./yads/styles/theme.css";
+
+html { color-scheme: light; }
+html.dark { color-scheme: dark; }

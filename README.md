@@ -1,476 +1,301 @@
-# Pangolin Backup & Update Management
+<div align="center">
+  <img src="ui/public/logo.svg" alt="HHF Technology" width="180">
+  <h1>Pangolin Backup &amp; Move</h1>
+  <p><strong>Back up, update and move your self-hosted Pangolin server from one simple dashboard.</strong></p>
+  <p><a href="#install-in-5-minutes">Install</a> · <a href="#first-time-setup">First-time setup</a> · <a href="#restore-a-backup">Restore</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="https://github.com/hhftechnology/pangolin-backup-update/releases">Releases</a> · <a href="https://forum.hhf.technology/">Community</a></p>
+</div>
 
-## Features
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/overview.webp">
+  <img src="docs/screenshots/light/overview.webp" alt="The Pangolin Backup & Move dashboard">
+</picture>
 
-### Core Features
+## What it does
 
-- **Automated Backups** - Scheduled backups of Docker compose configurations and data
-- **Easy Restore** - Simple restoration from any backup point
-- **Retention Management** - Automatic cleanup of old backups
-- **Interactive & CLI Modes** - Full menu-driven interface or command-line usage
+Pangolin Backup &amp; Move is one small container with a web dashboard. You point it at the VPS that runs Pangolin, and it:
 
-### Docker Update Automation (NEW!)
+- **Backs up** your Pangolin database on a schedule, encrypted with a key only you hold.
+- **Checks your servers** for everything it needs (Docker, Python and so on) and shows the exact command to install anything that is missing.
+- **Updates Pangolin** to the latest stable release, taking a backup first.
+- **Moves Pangolin** to a new VPS and switches your Cloudflare DNS records, when you are ready.
+- **Alerts you** when a backup fails or a new Pangolin release is out.
 
-- **Automatic Update Detection** - Checks Docker registries for new image versions
-- **Selective Updates** - Include/exclude containers, label-based filtering
-- **Notification System** - Multi-channel notifications (Gotify, Discord, Telegram, ntfy, Slack, Email, Apprise)
-- **Safe Updates** - Image backups before updating with configurable retention
-- **Auto-Prune** - Automatic cleanup of dangling images
-- **Flexible Scheduling** - Cron-ready for automated update checks
-- **Dry-Run Mode** - Test updates without making changes
+You never copy scripts to your servers. The dashboard connects over SSH and does the work for you.
 
-## Quick Start
+## What you need
 
-### Installation
+- **A computer to run the dashboard.** Any Linux machine, Mac or Windows PC with [Docker](https://docs.docker.com/get-docker/) installed. A small separate server or a home machine is best, so the dashboard keeps working even when your Pangolin VPS is down.
+- **Your Pangolin server.** Usually a VPS, but it can also be the same machine that runs the dashboard. Pangolin must use its built-in SQLite database. The standard folder is `/opt/pangolin`, and you can choose another one when you add the server.
+- **SSH access to that server.** You will create a dedicated login for the dashboard during setup. The dashboard signs in over SSH even when Pangolin runs on the same machine.
 
-1. Clone the repository:
+## Install in 5 minutes
 
-```bash
-git clone https://github.com/hhftechnology/pangolin-backup-update.git
-cd pangolin-backup-update
+**1. Make a folder and download the Compose file.**
+
+```sh
+mkdir pangolin-backup && cd pangolin-backup
+curl -fsSL -o compose.yml https://raw.githubusercontent.com/hhftechnology/pangolin-backup-update/main/compose.yml
 ```
 
-2. Make scripts executable:
+**2. Start the container.**
 
-```bash
-chmod +x *.sh
+```sh
+docker compose up -d
 ```
 
-3. Run the interactive menu:
+**3. Get your password.** The container creates one for you the first time it starts.
 
-```bash
-./backup-update-master.sh
+```sh
+docker compose exec controller /pangolin-backup operator-token
 ```
 
-### Basic Usage
+**4. Open the dashboard.** Go to **http://127.0.0.1:8088** in your browser. Sign in with the username `operator` and the password from step 3.
 
-#### Interactive Mode
+<!-- SCREENSHOT: docs/screenshots/readme/01-sign-in.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/01-sign-in.png" alt="Browser sign-in prompt for the dashboard" width="600">
+-->
 
-```bash
-./backup-update-master.sh
+That's it. Keep the password somewhere safe, such as a password manager.
+
+> **Running the dashboard on a remote server?** It only listens on that server's own address, so it is never open to the Internet. To reach it from your laptop, open an SSH tunnel, then browse to http://127.0.0.1:8088 on your laptop:
+>
+> ```sh
+> ssh -L 8088:127.0.0.1:8088 you@your-dashboard-server
+> ```
+>
+> For phone access, see [Reach the dashboard from your phone](docs/phone-recovery.md).
+
+## First-time setup
+
+Follow these steps once. **Overview** always shows what is left to do.
+
+<!-- SCREENSHOT: docs/screenshots/readme/02-overview-first-run.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/02-overview-first-run.png" alt="Overview on a new install, showing the setup steps" width="800">
+-->
+
+Running Pangolin on the same machine as the dashboard? Follow the same steps on that machine. Wherever a step says "on the VPS", use that machine, and use `localhost` in place of `YOUR_VPS_IP` in step 2.
+
+### Step 1: Create a login for the dashboard on your VPS
+
+Run these commands **on your Pangolin VPS**. They create a user called `pabu` for the dashboard to sign in as.
+
+```sh
+sudo adduser --disabled-password --gecos "" pabu
+echo 'pabu ALL=(ALL) NOPASSWD:ALL' | sudo EDITOR='tee' visudo -f /etc/sudoers.d/pangolin-backup
 ```
 
-#### Command-Line Mode
+The dashboard needs `sudo` without a password to read the Pangolin database, update Pangolin and move it. The second command saves that rule through `visudo`, which checks it before saving so a typo can't lock you out of `sudo`. The user has no password, so only the dashboard's key can sign in.
 
-**Backup Operations:**
+### Step 2: Make an SSH key for the dashboard
 
-```bash
-# Create backup
-./backup-update-master.sh backup
+Run these commands **on your own computer**. The first makes a new key just for the dashboard. The second lets that key sign in as `pabu`. Replace `YOUR_VPS_IP` with your server's address.
 
-# Restore from latest backup
-./backup-update-master.sh restore
-
-# Delete specific backup
-./backup-update-master.sh delete 2
+```sh
+ssh-keygen -t ed25519 -N "" -C pangolin-backup -f ~/.ssh/pangolin-backup
+ssh-copy-id -i ~/.ssh/pangolin-backup.pub pabu@YOUR_VPS_IP
 ```
 
-**Manual Updates:**
+If `ssh-copy-id` asks for a password, add the key on the VPS by hand instead. Run this **on the VPS**, pasting the contents of `~/.ssh/pangolin-backup.pub`:
 
-```bash
-# Update stack without CrowdSec
-./backup-update-master.sh update-basic
-
-# Update stack with CrowdSec
-./backup-update-master.sh update-full
+```sh
+sudo mkdir -p /home/pabu/.ssh
+echo "PASTE THE CONTENTS OF pangolin-backup.pub HERE" | sudo tee /home/pabu/.ssh/authorized_keys
+sudo chown -R pabu:pabu /home/pabu/.ssh
+sudo chmod 700 /home/pabu/.ssh && sudo chmod 600 /home/pabu/.ssh/authorized_keys
 ```
 
-**Automated Update Checks:**
+Whenever the dashboard asks for an SSH key, choose the private key file `~/.ssh/pangolin-backup` (not the `.pub` file).
 
-```bash
-# Check for available updates
-./docker-update-check.sh
+### Step 3: Add your VPS
 
-# Auto-update all containers
-./docker-update-check.sh --auto
+First, get your VPS's fingerprint. It lets the dashboard confirm it is talking to the right server. Run this **on the VPS**:
 
-# Check and notify only (no updates)
-./docker-update-check.sh --notify-only
-
-# Update with backup and prune
-./docker-update-check.sh --auto --backup-days 7 --prune
-
-# Exclude specific containers
-./docker-update-check.sh --exclude "traefik,crowdsec"
-
-# Include only specific containers
-./docker-update-check.sh --include "pangolin,gerbil"
-
-# Update containers with specific label
-./docker-update-check.sh --label "auto-update=true" --auto
-
-# Dry run (see what would be updated)
-./docker-update-check.sh --dry-run
-
-# Interactive configuration wizard
-./docker-update-check.sh --configure
-
-# Test notification setup
-./docker-update-check.sh --test-notify
+```sh
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
-## Docker Update Automation
+Copy the part that starts with `SHA256:`.
 
-### Configuration
+Then, in the dashboard, open **Hosts & DNS** and choose **Add VPS**. Under **Where does Pangolin run?**, choose **A remote VPS**, or **This machine** if Pangolin runs on the same computer as the dashboard. Then fill in:
 
-1. **Copy example configuration:**
+| Field | What to enter |
+| --- | --- |
+| Host label | Any name, such as `Pangolin` |
+| IP address | Your VPS's public IP, without a port. With **This machine**, it's filled in for you. Don't use `localhost`. |
+| SSH port | `22`, unless you changed it |
+| SSH username | `pabu` |
+| Verified SHA256 host fingerprint | The `SHA256:...` value you just copied |
+| Host role | **Source** for the VPS that runs Pangolin today. Not asked for **This machine**. |
+| Pangolin folder | Leave it empty if Pangolin's `docker-compose.yml` is in `/opt/pangolin`. Otherwise enter its folder, such as `/srv/pangolin`. |
 
-```bash
-mkdir -p ~/.pangolin
-cp update.conf.example ~/.pangolin/update.conf
+Choose **Review details**, then **Save host**.
+
+<!-- SCREENSHOT: docs/screenshots/readme/03-add-vps.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/03-add-vps.png" alt="The Add VPS form in Hosts & DNS, filled in" width="800">
+-->
+
+### Step 4: Check prerequisites
+
+On the VPS you just saved, choose **Check prerequisites** and select your SSH private key. The dashboard signs in, looks at what is installed and lists anything missing, with the install command for your Linux distribution (Debian, Ubuntu, Fedora, RHEL, Rocky, Alma, Alpine, Arch or openSUSE).
+
+If Pangolin is running from a different folder than the one you saved, the check says so. Choose **Use this folder** to save the right one.
+
+Run the commands it shows on the VPS, then choose **Check again** until everything you need is ready. The dashboard never installs packages itself, so nothing changes on your server without you.
+
+<!-- SCREENSHOT: docs/screenshots/readme/04-prerequisites.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/04-prerequisites.png" alt="Prerequisite check results with one missing item and its install command" width="800">
+-->
+
+### Step 5: Turn on backups
+
+Open **Settings → Backups & schedule**.
+
+1. Choose your VPS as the **Backup source** and select your SSH private key.
+2. Choose **Download new recovery key**. **This key is the only way to open your backups.** Save it away from both servers, such as in a password manager or on a USB stick. When asked, select the downloaded file again so the dashboard can confirm you have it.
+3. Tick **I have the matching private recovery key stored safely**.
+4. Tick **Schedule daily backups** and pick a time. Your browser's time zone is used unless you change it.
+5. Choose **Review backup settings**, then **Verify and activate**.
+
+<!-- SCREENSHOT: docs/screenshots/readme/05-backup-settings.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/05-backup-settings.png" alt="Backups & schedule settings, ready to activate" width="800">
+-->
+
+### Step 6: Take your first backup
+
+Open **Backups**. Choose **Review stack backup**, then **Capture and encrypt stack**. When the backup shows as sealed, choose **Download encrypted copy** and keep the file somewhere safe, away from the VPS.
+
+<!-- SCREENSHOT: docs/screenshots/readme/06-first-backup.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/06-first-backup.png" alt="Backups page with one sealed backup and the download button" width="800">
+-->
+
+From now on, backups run by themselves every day. **Overview** warns you if one is missed or fails.
+
+## Optional extras
+
+### Get alerts
+
+Open **Notifications** to send alerts to an HTTPS webhook. Pick the format first: Slack, Discord, ntfy, Healthchecks or a standard webhook. The form then shows an example address and where to find yours. For the public IP, it shows the command to look it up, such as `nslookup discord.com`. Choose **Generate** for the signing key, save and activate the receiver, then send a test.
+
+### Update Pangolin
+
+Open **Updates** and turn on release checks to see when a new Pangolin version is out. To install it, choose **Update a VPS**, enter the current and new versions, select your SSH key and confirm. The dashboard checks the server and takes a backup on the VPS before it stops Pangolin. Expect a few minutes of downtime.
+
+<!-- SCREENSHOT: docs/screenshots/readme/07-update.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/07-update.png" alt="Update a VPS form with a newer Pangolin release available" width="800">
+-->
+
+### Move Pangolin to a new VPS
+
+Open **VPS migration** and follow the five steps on screen. The dashboard copies your stack to the new server, checks that it works and then switches your Cloudflare DNS records. Read the [migration guide](docs/managed-operations.md#live-migration) first, and try it on spare servers before you move your real one.
+
+<!-- SCREENSHOT: docs/screenshots/readme/08-migration.png (see docs/screenshots-prompt.md)
+<img src="docs/screenshots/readme/08-migration.png" alt="VPS migration page showing the five steps" width="800">
+-->
+
+## Restore a backup
+
+You need two files: a backup you downloaded (it ends in `.age`) and your recovery key. On any Linux machine with Docker:
+
+```sh
+mkdir -m 700 restore && cd restore
+# Copy your backup here as backup.age and your recovery key as recovery-key.txt
+chmod 600 recovery-key.txt
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/work -w /work \
+  hhftechnology/pangolin-backup-update:latest \
+  archive restore --archive backup.age --identity-file recovery-key.txt --destination restored
 ```
 
-2. **Edit configuration:**
+The database is now at `restored/config/db/db.sqlite`. Copy it to your VPS:
 
-```bash
-nano ~/.pangolin/update.conf
+```sh
+scp restored/config/db/db.sqlite pabu@YOUR_VPS_IP:~/db.sqlite
 ```
 
-3. **Or use interactive wizard:**
+Then, **on the VPS**, stop Pangolin, keep a copy of the current database, put the restored one in place and start Pangolin again. If your Pangolin folder isn't `/opt/pangolin`, use yours in the first line:
 
-```bash
-./docker-update-check.sh --configure
+```sh
+cd /opt/pangolin
+sudo docker compose down
+sudo cp config/db/db.sqlite config/db/db.sqlite.before-restore
+sudo cp ~pabu/db.sqlite config/db/db.sqlite
+sudo docker compose up -d
 ```
 
-### Configuration Options
+Backups taken from your VPS also hold the rest of your Pangolin folder: `docker-compose.yml`, `.env` if you have one, and the `config` folder. So if you ever rebuild the server, `restored` has everything to put back. It includes your secrets, so keep it private and delete it when you're done.
 
-#### General Settings
+## Keep the dashboard up to date
 
-- `UPDATE_CHECK_ENABLED` - Enable/disable update checking
-- `UPDATE_AUTO_UPDATE` - Automatically apply updates without prompting
-- `UPDATE_NOTIFY_ONLY` - Only check and notify, don't update
-- `UPDATE_USE_COMPOSE` - Use docker-compose for container management
+When a new release is out, **Overview** shows **Update available** on the **Controller version** card. The dashboard checks GitHub for new releases every few hours.
 
-#### Filtering Options
+Save a copy of the dashboard's data first. The volume name starts with your folder name, so it is `pangolin-backup_controller_state` if you followed the install steps.
 
-- `UPDATE_INCLUDE_CONTAINERS` - Comma-separated list of containers to include (empty = all)
-- `UPDATE_EXCLUDE_CONTAINERS` - Comma-separated list of containers to exclude
-- `UPDATE_LABEL_FILTER` - Only update containers with specific label (e.g., "auto-update=true")
-- `UPDATE_MIN_AGE` - Only update containers older than specified age (e.g., "7d", "2w")
-
-#### Update Behavior
-
-- `UPDATE_BACKUP_DAYS` - Keep image backups for N days (0 = no backup)
-- `UPDATE_AUTO_PRUNE` - Automatically prune dangling images after update
-- `UPDATE_FORCE_RECREATE` - Force recreate containers even if config unchanged
-- `UPDATE_REGISTRY_TIMEOUT` - Registry query timeout in seconds
-
-#### Notification Settings
-
-- `UPDATE_NOTIFY_ENABLED` - Enable/disable notifications
-- `UPDATE_NOTIFY_CHANNELS` - Comma-separated list of notification channels
-
-### Notification Services
-
-#### Gotify
-
-```bash
-UPDATE_GOTIFY_URL="https://gotify.example.com"
-UPDATE_GOTIFY_TOKEN="your-token"
-UPDATE_GOTIFY_PRIORITY=5
+```sh
+docker compose stop
+docker run --rm -v pangolin-backup_controller_state:/data -v "$PWD":/backup alpine \
+  tar czf /backup/dashboard-data-$(date +%F).tar.gz -C /data .
+docker compose pull
+docker compose up -d
 ```
 
-#### ntfy
+Keep that `.tar.gz` file private, because it holds your saved SSH key and settings.
 
-```bash
-UPDATE_NTFY_URL="https://ntfy.sh"
-UPDATE_NTFY_TOPIC="docker-updates"
-UPDATE_NTFY_PRIORITY="high"
-UPDATE_NTFY_TOKEN="optional-access-token"
+To stay on one version instead of `latest`, create a file named `.env` next to `compose.yml` with a version from [Releases](https://github.com/hhftechnology/pangolin-backup-update/releases):
+
+```sh
+PABU_IMAGE=hhftechnology/pangolin-backup-update:1.0.0
 ```
 
-#### Discord
+## Settings you can change
 
-```bash
-UPDATE_DISCORD_WEBHOOK="https://discord.com/api/webhooks/..."
-UPDATE_DISCORD_USERNAME="Docker Update Bot"
-```
+Put these in a `.env` file next to `compose.yml`, then run `docker compose up -d` again. Most people never need them.
 
-#### Telegram
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `PABU_IMAGE` | `hhftechnology/pangolin-backup-update:latest` | Which version of the dashboard runs |
+| `PABU_PUBLIC_ORIGIN` | `http://127.0.0.1:8088` | The exact address you type in your browser. Change it if you use another port or a private HTTPS address |
+| `PABU_MOVE_CHECKS` | empty | Route checks for VPS migration. See the [migration guide](docs/managed-operations.md#live-migration) |
 
-```bash
-UPDATE_TELEGRAM_BOT_TOKEN="your-bot-token"
-UPDATE_TELEGRAM_CHAT_ID="your-chat-id"
-```
+Every other setting, including backup schedules set from the environment, is listed in [Advanced configuration](docs/configuration.md).
 
-#### Slack
-
-```bash
-UPDATE_SLACK_WEBHOOK="https://hooks.slack.com/services/..."
-UPDATE_SLACK_USERNAME="Docker Update Bot"
-```
-
-#### Email
-
-```bash
-UPDATE_EMAIL_SMTP_SERVER="smtp.gmail.com"
-UPDATE_EMAIL_SMTP_PORT=587
-UPDATE_EMAIL_FROM="sender@example.com"
-UPDATE_EMAIL_TO="recipient@example.com"
-UPDATE_EMAIL_USERNAME="smtp-username"
-UPDATE_EMAIL_PASSWORD="smtp-password"
-```
-
-#### Apprise (Multi-Service)
-
-```bash
-# Install apprise: pip install apprise
-UPDATE_APPRISE_URL="discord://webhook_id/token telegram://bot_token/chat_id"
-```
-
-#### Custom Script
-
-```bash
-UPDATE_CUSTOM_SCRIPT="/path/to/notification-script.sh"
-# Script receives JSON via stdin:
-# {"title":"...","message":"...","timestamp":"...","updates":{...}}
-```
-
-### Label-Based Selective Updates
-
-Add labels to your `docker-compose.yml`:
-
-```yaml
-services:
-  pangolin:
-    image: fosrl/pangolin:latest
-    labels:
-      - "auto-update=true"
-
-  traefik:
-    image: traefik:latest
-    labels:
-      - "auto-update=false"
-```
-
-Then use label filtering:
-
-```bash
-./docker-update-check.sh --label "auto-update=true" --auto
-```
-
-### Cron Automation
-
-#### Check for updates daily, notify only
-
-```bash
-crontab -e
-# Add:
-0 9 * * * /path/to/docker-update-check.sh --notify-only --config ~/.pangolin/update.conf >> /var/log/docker-updates.log 2>&1
-```
-
-#### Auto-update weekly with backup and prune
-
-```bash
-# Every Sunday at 2 AM
-0 2 * * 0 /path/to/docker-update-check.sh --auto --backup-days 7 --prune --config ~/.pangolin/update.conf >> /var/log/docker-updates.log 2>&1
-```
-
-#### Check specific containers daily
-
-```bash
-# Check only critical services
-0 10 * * * /path/to/docker-update-check.sh --include "pangolin,gerbil" --notify-only >> /var/log/docker-updates.log 2>&1
-```
-
-### Backup & Rollback
-
-#### Image Backups
-
-When `UPDATE_BACKUP_DAYS` is set, images are automatically backed up before updates:
-
-```bash
-# Backups are tagged as: dockcheck/container:YYYY-MM-DD_HHMM_tag
-docker images | grep dockcheck
-```
-
-#### Rollback
-
-To rollback to a previous image:
-
-```bash
-# 1. List backup images
-./docker-update-check.sh --list-backups
-
-# 2. Stop container
-docker-compose stop container-name
-
-# 3. Retag backup as current
-docker tag dockcheck/container:2024-01-15_1430_v1.0 original-image:tag
-
-# 4. Restart container
-docker-compose up -d container-name
-```
-
-#### Cleanup old backups
-
-```bash
-# Remove backups older than 30 days
-./docker-update-check.sh --cleanup-backups 30
-```
-
-## Advanced Usage
-
-### Example Scenarios
-
-#### Scenario 1: Conservative Production Setup
-
-```bash
-# Monitor all containers, notify but don't auto-update
-UPDATE_NOTIFY_ONLY=true
-UPDATE_NOTIFY_ENABLED=true
-UPDATE_NOTIFY_CHANNELS="discord,email"
-UPDATE_BACKUP_DAYS=30
-UPDATE_EXCLUDE_CONTAINERS="critical-db"
-UPDATE_MIN_AGE="7d"
-```
-
-#### Scenario 2: Aggressive Development Setup
-
-```bash
-# Auto-update everything except critical services
-UPDATE_AUTO_UPDATE=true
-UPDATE_EXCLUDE_CONTAINERS="database,redis"
-UPDATE_BACKUP_DAYS=7
-UPDATE_AUTO_PRUNE=true
-UPDATE_NOTIFY_ENABLED=true
-UPDATE_NOTIFY_CHANNELS="gotify"
-```
-
-#### Scenario 3: Label-Based Selective Auto-Update
-
-```bash
-# Only auto-update containers with auto-update=true label
-UPDATE_LABEL_FILTER="auto-update=true"
-UPDATE_AUTO_UPDATE=true
-UPDATE_BACKUP_DAYS=14
-UPDATE_NOTIFY_ENABLED=true
-UPDATE_NOTIFY_CHANNELS="telegram"
-```
-
-### Testing Notifications
-
-Before relying on notifications, test your setup:
-
-```bash
-./docker-update-check.sh --test-notify
-```
+To use another port, change both the `ports` line in `compose.yml` (for example `127.0.0.1:9090:8080`) and `PABU_PUBLIC_ORIGIN` (for example `http://127.0.0.1:9090`).
 
 ## Troubleshooting
 
-### Update Detection Issues
+| Problem | What to do |
+| --- | --- |
+| I lost the dashboard password | Run `docker compose exec controller /pangolin-backup operator-token` again. |
+| Port 8088 is already in use | Pick another port, as shown in [Settings you can change](#settings-you-can-change). |
+| "Could not sign in" when checking a VPS | Check the IP, SSH port and username `pabu`, and that you chose the private key file, not the `.pub` one. Test it with `ssh -i ~/.ssh/pangolin-backup pabu@YOUR_VPS_IP`. |
+| The IP address is rejected | Enter the IP address, not a name or `localhost`. If Pangolin runs on the dashboard's machine, choose **This machine** when you add it. |
+| The fingerprint doesn't match | Get it again on the VPS with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. If it changed and you didn't rebuild the server, stop and find out why before you continue. |
+| The check says `docker-compose.yml` was not found | Pangolin isn't in the folder saved for that VPS. Choose **Use this folder** if the check found it, or set **Pangolin folder** on **Hosts & DNS** yourself. |
+| Something is missing on the VPS | Run the commands shown on **Overview** or **Hosts & DNS** on that VPS, then choose **Check again**. |
+| Settings won't save | Open the dashboard at exactly the address in `PABU_PUBLIC_ORIGIN`, including the port. |
+| A backup failed | **Activity** shows what happened. Check prerequisites again, then retry from **Backups**. |
 
-**Problem:** Can't detect updates for custom registry
+Still stuck? Ask in the [HHF community forum](https://forum.hhf.technology/) or [open an issue](https://github.com/hhftechnology/pangolin-backup-update/issues).
 
-```bash
-# Check if image digest is available
-docker manifest inspect your-image:tag
+## Good habits
 
-# Test registry connectivity
-curl -I https://your-registry.com/v2/
-```
+- Keep your recovery key away from both the VPS and the dashboard machine. Without it, nobody can open your backups, including you.
+- Restore a backup on a spare machine now and then, so you know it works.
+- Move to a new VPS on the same Pangolin version, then update separately.
+- Never let two servers run the same Pangolin at the same time.
+- Never open the dashboard port to the Internet. Use an SSH tunnel or a private network.
 
-**Problem:** Rate limiting from Docker Hub
+## Coming from the old backup script
 
-```bash
-# Login to Docker Hub for higher rate limits
-docker login
+This dashboard replaces the old shell script. Keep your existing schedule running until you have downloaded and restored your first dashboard backup, then remove the old one.
 
-# Or use regctl (recommended by dockcheck)
-# https://github.com/regclient/regclient
-```
+## Learn more
 
-### Notification Issues
-
-**Problem:** Notifications not sending
-
-```bash
-# Test individual notification service
-./docker-update-check.sh --test-notify
-
-# Check logs
-tail -f /tmp/docker-update-check.log
-
-# Verify service configuration
-grep UPDATE_ ~/.pangolin/update.conf
-```
-
-### Permission Issues
-
-**Problem:** Can't access Docker
-
-```bash
-# Add user to docker group
-sudo usermod -aG docker $USER
-newgrp docker
-
-# Or run with sudo
-sudo ./docker-update-check.sh
-```
-
-## Files Overview
-
-- `backup-update-master.sh` - Main entry point with interactive menu
-- `backup-ba-up-ma.sh` - Backup and restore functions
-- `update-ba-up-ma.sh` - Manual update functions
-- `docker-update-check.sh` - Automated update detection (NEW!)
-- `docker-update-utils.sh` - Update utility functions (NEW!)
-- `docker-update-config.sh` - Configuration management (NEW!)
-- `docker-update-notify.sh` - Notification system (NEW!)
-- `utils-ba-up-ma.sh` - Common utility functions
-- `config-ba-up-ma.sh` - Configuration management
-- `cron-ba-up-ma.sh` - Cron job setup
-- `update.conf.example` - Example configuration file (NEW!)
-
-## Requirements
-
-### Core Requirements
-
-- bash 4.0+
-- docker / docker-compose
-- tar, grep, awk, sed
-
-### Optional (for enhanced features)
-
-- curl (for update detection and notifications)
-- jq (for JSON parsing)
-- regctl (for better registry queries, respects rate limits)
-- apprise (for multi-service notifications)
-- sendmail/msmtp (for email notifications)
-
-## Security Considerations
-
-1. **Configuration Files** - Store sensitive data securely
-
-   ```bash
-   chmod 600 ~/.pangolin/update.conf
-   ```
-
-2. **Webhook URLs** - Keep webhook URLs private, rotate regularly
-
-3. **SMTP Passwords** - Consider using app-specific passwords
-
-4. **Auto-Updates** - Test thoroughly before enabling in production
-
-5. **Backup Verification** - Regularly test restore procedures
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit a Pull Request.
+- [Managed operations](docs/managed-operations.md): backups, updates and migration in detail
+- [Advanced configuration](docs/configuration.md)
+- [Hosts & DNS setup](docs/host-and-domain-setup.md)
+- [Reach the dashboard from your phone](docs/phone-recovery.md)
+- [Architecture](docs/architecture.md) and [security policy](SECURITY.md)
+- [Contributing](CONTRIBUTING.md)
 
 ## License
 
-This project is open source and available under the MIT License.
-
-
-## Support
-
-For issues, questions, or suggestions:
-
-- Open an issue on GitHub
-- Check existing documentation
-- Review example configurations
-
----
-
-**Note:** Always test in a non-production environment first. While image backups provide rollback capability, testing is the best way to ensure smooth updates.
+See [LICENSE](LICENSE).

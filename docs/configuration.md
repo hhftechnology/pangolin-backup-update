@@ -1,0 +1,73 @@
+# Advanced configuration
+
+The dashboard works with the defaults in `compose.yml`. This page lists the environment settings for people who want more control. Put them in a `.env` file next to `compose.yml`, or under `environment:` in `compose.yml`, then run `docker compose up -d` again.
+
+## Controller settings
+
+| Environment | Default | What it sets |
+| --- | --- | --- |
+| `PABU_LISTEN` | `127.0.0.1:8080` | Standalone listening address. Compose explicitly binds inside its private bridge and publishes only to host loopback. |
+| `PABU_ALLOW_PRIVATE_BIND` | off | Set to `1` only when a private bridge or trusted ingress isolates the listener, and set the exact public origin. This flag does not configure TLS. |
+| `PABU_PROJECT` | `pangolin` | Override and lock the Compose project shown in Settings |
+| `PABU_BACKUP_DIRECTORY` | `/data/backups` | Override and lock the backup path shown in Settings. Staged archive creation uses its separately configured vault. |
+| `PABU_STATE_PATH` | `/data/controller.sqlite` | Local SQLite state in the private persistent volume |
+| `PABU_PUBLIC_ORIGIN` | Loopback only unless configured | Exact trusted HTTPS origin (or loopback HTTP) for settings changes |
+| `PABU_CONTROLLER_RELEASE_CHECK` | on | Set to `off` to stop the dashboard from asking GitHub for newer releases of itself |
+| `PABU_GENERATE_OPERATOR_TOKEN` | off | Standalone Compose sets `1` with `/data/operator_token` and the default state path. Only a new installation can generate a password. |
+| `PABU_OPERATOR_TOKEN_FILE` | `/run/secrets/operator_token` | One line of 32–256 bytes, in a regular file readable only by the owner or trusted group |
+
+Project and directory preferences and the last 500 activity events are stored in SQLite. The private state volume also holds encrypted worker settings, receiver records and operation results. Activity includes redacted manual and scheduled backup outcomes: sealed or not confirmed. A process interrupted before recording the result leaves a reserved attempt in Backups; it does not generate a completion notice. A save is rejected if another tab has changed the saved values; reload before reapplying your edits. Environment overrides lock the project and directory controls. Managed worker selections take precedence over deployment defaults. The app uses one SQLite driver, `modernc.org/sqlite`, so both target architectures build without CGO. The database does not contain the operator credential. Keep the Docker volume private.
+
+
+See [runtime and recovery verification](runtime-status.md) for what runs and what was tested.
+
+## Optional automatic Pangolin release checks
+
+Use **Settings → Updates** to start or stop monitoring without restarting. The optional `PABU_AUTO_UPDATE_INSTALLED_VERSION` supplies an initial default. Release checks are independent of the explicitly confirmed VPS upgrade action. The controller reads only the public
+official Pangolin GitHub release endpoint, at most once per 24 hours on
+the same persistent state database, including after restart. Network failures and
+rate limits preserve the last successful comparison as stale, if one exists for
+this version. Refreshing Overview reads stored status; it does not contact GitHub.
+
+## Optional scheduled backups
+
+Scheduling is off by default and requires enrolled Pangolin SQLite capture or a
+prepared recovery bundle. Use one controller per persistent state database and vault.
+
+- Legacy daily UTC: set `PABU_BACKUP_DAILY_UTC=02:15`.
+- Daily in a named zone: set `PABU_BACKUP_TIME=02:15` and
+  `PABU_BACKUP_TIMEZONE=Asia/Kolkata`.
+- Weekly: set those two variables and add `PABU_BACKUP_WEEKDAY=Sunday`
+  (use a full English weekday name).
+- Selected days: set those two variables and add
+  `PABU_BACKUP_WEEKDAYS=Monday,Wednesday,Friday` instead of the single-day
+  variable. Use distinct full English weekday names.
+
+Restart the controller after configuring it. Do not combine the legacy variable
+with the named-zone variables. The schedule uses the configured zone, independent
+of the controller and browser time zones. A nonexistent local minute during a
+clock change is skipped. A repeated minute uses its first occurrence only.
+
+A controller starting within ten elapsed minutes of a slot can still run it.
+Missed windows are not backfilled. Archive names are
+`scheduled-pangolin-YYYYMMDD.age`, where the date is local to the configured
+schedule. That date is reserved in SQLite before capture and never run again
+after a reservation, including after a restart or an edit to a slot on the same
+local date. “Sealed” means the encrypted file was written, not restore-tested.
+Monitor vault space and keep the enrolled bundle staging files current.
+
+To allow the authenticated operator to pause and resume an existing schedule
+from **Backups**, set `PABU_BACKUP_ALLOW_OPERATOR_PAUSE=1` and restart the
+controller. The pause survives a restart and still applies if the button is
+disabled later. Re-enable the control to resume. It does not block manual
+backups, interrupt a reserved backup, or backfill skipped slots.
+
+To let the operator edit the time, IANA time zone and weekdays on an already
+enrolled schedule, set `PABU_BACKUP_ALLOW_OPERATOR_SCHEDULE=1`. With no days
+selected the backup runs daily. A saved override persists across restarts and
+remains in effect if editing is disabled later. Saving only affects future
+slots, does not resume a paused schedule, and does not replay a reserved date.
+The original environment settings supply the schedule until the first edit.
+Back up the controller SQLite state before updating; older versions cannot
+open newer schema versions.
+

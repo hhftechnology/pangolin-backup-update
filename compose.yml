@@ -1,0 +1,32 @@
+# Pangolin Backup & Move
+#   docker compose up -d
+#   docker compose exec controller /pangolin-backup operator-token
+# Then open http://127.0.0.1:8088 and sign in as "operator" with that password.
+services:
+  controller:
+    image: ${PABU_IMAGE:-hhftechnology/pangolin-backup-update:latest}
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 30s
+    tmpfs:
+      - /tmp:mode=1700,size=128m,noexec,nosuid,nodev
+    environment:
+      PABU_LISTEN: ":8080"
+      PABU_ALLOW_PRIVATE_BIND: "1"
+      PABU_PUBLIC_ORIGIN: "${PABU_PUBLIC_ORIGIN:-http://127.0.0.1:8088}"
+      PABU_OPERATOR_TOKEN_FILE: /data/operator_token
+      PABU_GENERATE_OPERATOR_TOKEN: "1"
+      PABU_MOVE_CHECKS: "${PABU_MOVE_CHECKS:-}"
+    volumes:
+      - controller_state:/data
+    ports:
+      - "127.0.0.1:8088:8080"
+    # Lets the dashboard reach Pangolin over SSH when both run on this machine.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+volumes:
+  controller_state:

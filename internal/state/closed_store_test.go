@@ -1,0 +1,150 @@
+package state
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hhftechnology/pangolin-backup-update/internal/rescueproof"
+)
+
+// Every store call reports an error, rather than panicking or claiming
+// success, once the database is gone. The controller relies on this to show
+// "could not read" instead of stale or empty data.
+func TestClosedStoreReportsErrors(t *testing.T) {
+	s := openTestStore(t, filepath.Join(privateTempDir(t), "closed.sqlite"))
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	now := time.Now()
+	hex := strings.Repeat("a", 64)
+	other := strings.Repeat("b", 64)
+	const receiver = "receiver-1"
+	challenge := rescueproof.Challenge{Nonce: hex, Scope: hex, ArchiveSHA256: other, IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Minute).Unix()}
+	receipt := rescueproof.Receipt{Challenge: challenge, Profile: challenge.RequiredProfile(), CompletedAt: now.Unix(), Signature: strings.Repeat("c", 128)}
+	job := RescueJobRecord{BackupID: "backup", CiphertextSHA256: hex, JobID: "job", DestinationID: "dest", Profile: "p", ReviewSHA256: other}
+	errs := map[string]error{}
+	check := func(name string, err error) { errs[name] = err }
+
+	check("AcknowledgeStageArchive", s.AcknowledgeStageArchive(ctx, "backup", now))
+	_, err := s.ActiveManualStageID(ctx, "manual")
+	check("ActiveManualStageID", err)
+	_, err = s.AllObservations(ctx, now, time.Hour)
+	check("AllObservations", err)
+	_, err = s.AllocateManualStageID(ctx, "manual", now)
+	check("AllocateManualStageID", err)
+	_, err = s.AutomaticUpdate(ctx)
+	check("AutomaticUpdate", err)
+	check("BindRehearsalRecovery", s.BindRehearsalRecovery(ctx, 1, hex, other, "backup", receipt, now))
+	check("CancelRecoveryChallenge", s.CancelRecoveryChallenge(ctx, "backup", hex))
+	_, err = s.ClampScheduleCutoff(ctx, now, time.Minute)
+	check("ClampScheduleCutoff", err)
+	check("ConfirmWebhookNotice", s.ConfirmWebhookNotice(ctx, receiver, 1))
+	check("ConfirmWebhookOutbox", s.ConfirmWebhookOutbox(ctx, receiver, 1))
+	check("ConsumeCutoverApproval", s.ConsumeCutoverApproval(ctx, "approval-1", 1, hex, other, now))
+	check("DeleteDomain", s.DeleteDomain(ctx, 1))
+	check("DeleteDomainAtRevision", s.DeleteDomainAtRevision(ctx, 1, 1))
+	check("DeleteHost", s.DeleteHost(ctx, 1))
+	check("DeleteHostAtRevision", s.DeleteHostAtRevision(ctx, 1, 1))
+	check("DeleteRescueJob", s.DeleteRescueJob(ctx, "backup", hex, "job"))
+	_, err = s.Domain(ctx, 1)
+	check("Domain", err)
+	_, err = s.Domains(ctx)
+	check("Domains", err)
+	check("EnrollWebhook", s.EnrollWebhook(ctx, receiver))
+	check("EnsureScheduleBootCutoff", s.EnsureScheduleBootCutoff(ctx, now))
+	check("FinishAutomaticUpdate", s.FinishAutomaticUpdate(ctx, "1.28.3", now, "failed", nil))
+	check("FinishStageArchive", s.FinishStageArchive(ctx, "backup", hex, now))
+	_, err = s.Get(ctx)
+	check("Get", err)
+	_, err = s.History(ctx, 10)
+	check("History", err)
+	_, _, err = s.HistoryPage(ctx, 0, "", 10)
+	check("HistoryPage", err)
+	_, err = s.Host(ctx, 1)
+	check("Host", err)
+	_, err = s.Hosts(ctx)
+	check("Hosts", err)
+	check("IssueCutoverApproval", s.IssueCutoverApproval(ctx, CutoverApproval{ApprovalID: "approval-1", DraftRevision: 1, PlanSHA256: hex, ArchiveSHA256: other, ApprovedAt: now, ExpiresAt: now.Add(time.Minute)}))
+	check("IssueRecoveryChallenge", s.IssueRecoveryChallenge(ctx, "backup", other, challenge, now))
+	_, _, err = s.LatestRecoveryReceipt(ctx, hex, other)
+	check("LatestRecoveryReceipt", err)
+	_, err = s.LatestScheduledArchive(ctx)
+	check("LatestScheduledArchive", err)
+	_, err = s.PendingRecoveryChallenge(ctx, "backup", other, challenge, now)
+	check("PendingRecoveryChallenge", err)
+	_, err = s.Put(ctx, Settings{})
+	check("Put", err)
+	_, err = s.PutDomain(ctx, Domain{Name: "app.example.org", Provider: "manual", HostID: 1, RecordType: "A", ExpectedIP: "8.8.8.8"})
+	check("PutDomain", err)
+	_, err = s.PutHost(ctx, Host{Name: "Origin", Role: "source", IP: "93.184.216.34", SSHPort: 22, SSHUser: "pabu", HostKeyFingerprint: "SHA256:" + strings.Repeat("A", 43)})
+	check("PutHost", err)
+	_, err = s.ReadObservation(ctx, "dns", 1, hex, now, time.Hour)
+	check("ReadObservation", err)
+	_, err = s.ReadRescueJob(ctx, "backup", hex)
+	check("ReadRescueJob", err)
+	_, err = s.ReadRetentionSnapshot(ctx, hex, other)
+	check("ReadRetentionSnapshot", err)
+	_, err = s.ReadWebhookAttempts(ctx, receiver)
+	check("ReadWebhookAttempts", err)
+	_, err = s.ReadWebhookStatus(ctx, receiver)
+	check("ReadWebhookStatus", err)
+	check("RecordAudit", s.RecordAudit(ctx, "backup_stale", "", now))
+	check("RecordRecoveryReceipt", s.RecordRecoveryReceipt(ctx, "backup", other, receipt, now))
+	check("RecordScheduledArchiveReplica", s.RecordScheduledArchiveReplica(ctx, "scheduled-pangolin-20261219", hex, other, hex, true, now))
+	_, err = s.Rehearsal(ctx)
+	check("Rehearsal", err)
+	check("ReplaceRecoveryChallenge", s.ReplaceRecoveryChallenge(ctx, "backup", other, challenge, now))
+	_, err = s.ReserveAutomaticUpdate(ctx, "1.28.3", now)
+	check("ReserveAutomaticUpdate", err)
+	_, err = s.ReserveScheduledArchive(ctx, "scheduled-pangolin-20261219", now, now, hex)
+	check("ReserveScheduledArchive", err)
+	_, _, err = s.ReserveScheduledDetailed(ctx, "scheduled-pangolin-20261219", now, now, hex, 0)
+	check("ReserveScheduledDetailed", err)
+	check("ReserveScopedStageArchive", s.ReserveScopedStageArchive(ctx, "backup", now, hex))
+	check("ReserveStageArchive", s.ReserveStageArchive(ctx, "backup", now))
+	check("RetireMissingArchive", s.RetireMissingArchive(ctx, "backup", hex, other, now))
+	check("RetryWebhookOutbox", s.RetryWebhookOutbox(ctx, receiver, 1, now.Unix(), 3))
+	check("SaveObservation", s.SaveObservation(ctx, "dns", 1, hex, "match", "ok", now))
+	_, err = s.SaveRehearsal(ctx, 0, RehearsalSelection{SourceID: 1, DestinationID: 2, DomainIDs: []int64{1}, DestinationIPv4: "9.9.9.9"})
+	check("SaveRehearsal", err)
+	check("SaveRescueJob", s.SaveRescueJob(ctx, job, now))
+	_, err = s.ScheduleControl(ctx)
+	check("ScheduleControl", err)
+	_, err = s.SchedulePause(ctx)
+	check("SchedulePause", err)
+	_, err = s.ScheduledArchiveReplica(ctx, "scheduled-pangolin-20261219", hex, other)
+	check("ScheduledArchiveReplica", err)
+	_, err = s.ScheduledSlotAttempts(ctx, "scheduled-pangolin-20261219")
+	check("ScheduledSlotAttempts", err)
+	_, err = s.ScopedSealedArchives(ctx, hex)
+	check("ScopedSealedArchives", err)
+	_, err = s.SetScheduleCadence(ctx, 0, ScheduleCadence{Time: "02:15", Timezone: "UTC"}, now)
+	check("SetScheduleCadence", err)
+	_, err = s.SetSchedulePause(ctx, 0, true, now)
+	check("SetSchedulePause", err)
+	check("SetStageArchiveProtection", s.SetStageArchiveProtection(ctx, "backup", hex, true))
+	_, err = s.StageArchive(ctx, "backup")
+	check("StageArchive", err)
+	_, err = s.StageArchiveEntryByID(ctx, "backup")
+	check("StageArchiveEntryByID", err)
+	_, err = s.StageArchiveHistory(ctx)
+	check("StageArchiveHistory", err)
+	_, err = s.SweepInterruptedArchives(ctx, now)
+	check("SweepInterruptedArchives", err)
+	_, err = s.TakeWebhookBatch(ctx, receiver, now.Unix(), 5)
+	check("TakeWebhookBatch", err)
+	_, err = s.TakeWebhookNotice(ctx, receiver)
+	check("TakeWebhookNotice", err)
+	check("WithQuarantineRelocation", s.WithQuarantineRelocation(ctx, hex, other, func(RetentionSnapshot) (*QuarantineRelocation, error) { return nil, nil }))
+	check("WithRetentionSnapshot", s.WithRetentionSnapshot(ctx, hex, other, func(RetentionSnapshot) error { return nil }))
+	check("CommitQuarantineRelocation", s.CommitQuarantineRelocation(ctx, hex, other, hex, func(RetentionSnapshot) (*QuarantineRelocation, error) { return nil, nil }))
+
+	for name, err := range errs {
+		if err == nil {
+			t.Errorf("%s reported success on a closed database", name)
+		}
+	}
+}
