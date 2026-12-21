@@ -121,8 +121,10 @@ func (e *inventoryEndpoints) applyManagedUpgrade(w http.ResponseWriter, r *http.
 			}
 		}
 		s.At = time.Now().UTC()
-		_ = e.jobs.reportUpgrade(s)
+		// Record the outcome before publishing it, so anyone who sees the
+		// final status also finds it in the activity log.
 		recordAudit(e.db, "pangolin_upgrade_finished", s.State+" "+s.Target)
+		_ = e.jobs.reportUpgrade(s)
 	}(s)
 	respondJSON(w, http.StatusAccepted, s)
 }
