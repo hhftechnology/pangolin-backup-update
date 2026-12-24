@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -128,8 +129,13 @@ type sessionAuth struct {
 	settings *settingsEndpoints
 	store    operatorSessionStore
 	expected [sha256.Size]byte
-	limiter  *authFailureLimiter
-	now      func() time.Time
+	// sessionKey is derived from the operator password. Session ids are
+	// stored as HMACs under it, so replacing the password and restarting
+	// ends every browser session, and a copy of the database cannot be used
+	// to test password guesses.
+	sessionKey []byte
+	limiter    *authFailureLimiter
+	now        func() time.Time
 }
 
 func newSessionAuth(settings *settingsEndpoints, token string, limiter *authFailureLimiter) *sessionAuth {
@@ -137,7 +143,20 @@ func newSessionAuth(settings *settingsEndpoints, token string, limiter *authFail
 	if !ok || store == nil {
 		store = newMemorySessions()
 	}
-	return &sessionAuth{settings: settings, store: store, expected: sha256.Sum256([]byte(token)), limiter: limiter, now: time.Now}
+	return &sessionAuth{settings: settings, store: store, expected: sha256.Sum256([]byte(token)), sessionKey: sessionKeyFor(token), limiter: limiter, now: time.Now}
+}
+
+func sessionKeyFor(token string) []byte {
+	mac := hmac.New(sha256.New, []byte(token))
+	mac.Write([]byte("pabu operator session v1"))
+	return mac.Sum(nil)
+}
+
+// idHash is how a session id is stored: an HMAC under the password's key.
+func (a *sessionAuth) idHash(raw []byte) string {
+	mac := hmac.New(sha256.New, a.sessionKey)
+	mac.Write(raw)
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func (a *sessionAuth) passwordMatches(password string) bool {
@@ -173,8 +192,7 @@ func (a *sessionAuth) sessionHash(r *http.Request) string {
 	if err != nil || len(raw) != sessionIDBytes {
 		return ""
 	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:])
+	return a.idHash(raw)
 }
 
 // authenticate accepts valid HTTP Basic credentials or a live session cookie.
@@ -297,9 +315,13 @@ func (a *sessionAuth) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Never keep a session id that existed before sign-in (session fixation).
+	// If the old one cannot be revoked, issue no new one either, so a copy of
+	// the old cookie cannot outlive this sign-in.
 	if old := a.sessionHash(r); old != "" {
 		if _, err := a.store.DeleteOperatorSession(r.Context(), old); err != nil {
-			slog.Warn("could not revoke the previous operator session", "error", err)
+			slog.Error("could not revoke the previous operator session", "error", err)
+			problem(w, http.StatusServiceUnavailable, "Could not start a session. Try again.")
+			return
 		}
 	}
 	raw := make([]byte, sessionIDBytes)
@@ -307,9 +329,8 @@ func (a *sessionAuth) login(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusServiceUnavailable, "Could not start a session. Try again.")
 		return
 	}
-	sum := sha256.Sum256(raw)
 	expires := sessionExpiry(now, now)
-	if err := a.store.CreateOperatorSession(r.Context(), hex.EncodeToString(sum[:]), now, expires); err != nil {
+	if err := a.store.CreateOperatorSession(r.Context(), a.idHash(raw), now, expires); err != nil {
 		slog.Error("could not save operator session", "error", err)
 		problem(w, http.StatusServiceUnavailable, "Could not start a session. Try again.")
 		return

@@ -55,7 +55,7 @@ docker compose exec controller /pangolin-backup operator-token
 <img src="docs/screenshots/readme/01-sign-in.png" alt="The dashboard's sign-in page with the operator password field" width="600">
 -->
 
-That's it. Keep the password somewhere safe, such as a password manager. A sign-in lasts until you choose **Sign out**, leave the dashboard unused for 4 hours, or 24 hours pass. Scripts can still call the API with HTTP Basic (`curl -u operator:PASSWORD`).
+That's it. Keep the password somewhere safe, such as a password manager. A sign-in lasts until you choose **Sign out**, close every dashboard tab for 4 hours, change the password, or 24 hours pass. An open dashboard tab keeps checking for updates, so it keeps the sign-in alive until the 24 hours are up. Scripts can still call the API with HTTP Basic (`curl -u operator:PASSWORD`).
 
 > **Running the dashboard on a remote server?** It only listens on that server's own address, so it is never open to the Internet. To reach it from your laptop, open an SSH tunnel, then browse to http://127.0.0.1:8088 on your laptop:
 >

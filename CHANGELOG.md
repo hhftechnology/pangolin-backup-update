@@ -17,7 +17,7 @@ Each successful main release publishes [its release notes](https://github.com/hh
 
 ### UI & Verification
 - Updates now says plainly that only Pangolin itself can be updated: the selective preview for Gerbil, Traefik, CrowdSec and other services shows a permanently disabled apply control, and a finished Pangolin update no longer claims sign-in and routes were checked (PABU-06).
-- Replaced the browser's Basic sign-in box with the dashboard's own sign-in page, backed by revocable server sessions stored by hash in SQLite (schema v20), with idle and absolute expiry, origin checks, a shared failed-attempt limit, and real sign-out. HTTP Basic still works for scripts (PABU-02).
+- Replaced the browser's Basic sign-in box with the dashboard's own sign-in page, backed by revocable server sessions stored by hash in SQLite (schema v20), with idle and absolute expiry, ids keyed from the operator password so a new password ends every browser session, origin checks, a shared failed-attempt limit, and real sign-out. HTTP Basic still works for scripts (PABU-02).
 - Sign out and an expired session now remove every private screen at once: in-flight requests are cancelled, late answers from the old session are discarded, tab storage is cleared, and other open tabs sign out too (PABU-01).
 - Added `ErrorBoundary` with `lazyWithRetry`, `RecoveryReadiness` Overview card, `#updates` and `#incident` routes, CSP-safe `/theme-init.js`, and shared `api.ts`/`format.ts`/`ConfirmDialog`/`CopyButton` components.
 - Added Vitest unit tests, ESLint (`eslint-plugin-jsx-a11y`, `eslint-plugin-react-hooks`), strict TypeScript compiler checks, and `@axe-core/puppeteer` accessibility checks.
