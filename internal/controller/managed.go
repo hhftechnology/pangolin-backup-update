@@ -97,6 +97,8 @@ type Managed struct {
 	config   workerConfig
 	revision uint64
 	build    func(InventoryOptions) (http.Handler, error)
+	// enrollments are the operator's SSH enrollments (PABU_SSH_ENROLLMENTS).
+	enrollments map[string]enrollment
 }
 
 func newRevision() uint64 {
@@ -107,6 +109,11 @@ func newRevision() uint64 {
 
 func NewManaged(ctx context.Context, web fs.FS, defaults Overview, token, origin string, db *state.Store, opts ManagedOptions) (*Managed, error) {
 	m := &Managed{ctx: ctx, db: db, opts: opts, revision: newRevision()}
+	enrollments, enrollErr := parseEnrollments(opts.Inventory.EnrollmentsJSON)
+	if enrollErr != nil {
+		return nil, enrollErr
+	}
+	m.enrollments = enrollments
 	jobs, openErr := openHistory(opts.StatePath + ".operations")
 	if openErr != nil {
 		return nil, openErr
@@ -140,6 +147,7 @@ func NewManaged(ctx context.Context, web fs.FS, defaults Overview, token, origin
 		}
 		if m.config.Backup != nil {
 			m.config.Backup.transport = opts.backupTransport
+			m.config.Backup.enrollments = m.enrollments
 		}
 		hook, revision, err = d.Restore(setup, db, opts.Receiver)
 	} else {

@@ -255,10 +255,10 @@ func TestBackupActivationChecks(t *testing.T) {
 		change func(*workerChange)
 		want   string
 	}{
-		"missing host":     {func(w *workerChange) { w.HostID = 999 }, "public source VPS"},
-		"stale revision":   {func(w *workerChange) { w.HostRevision++ }, "public source VPS"},
-		"private address":  {func(w *workerChange) { w.HostID, w.HostRevision = private.ID, private.Revision }, "public source VPS"},
-		"destination role": {func(w *workerChange) { w.HostID, w.HostRevision = destination.ID, destination.Revision }, "public source VPS"},
+		"missing host":     {func(w *workerChange) { w.HostID = 999 }, "current source VPS"},
+		"stale revision":   {func(w *workerChange) { w.HostRevision++ }, "current source VPS"},
+		"private address":  {func(w *workerChange) { w.HostID, w.HostRevision = private.ID, private.Revision }, "PABU_SSH_ENROLLMENTS"},
+		"destination role": {func(w *workerChange) { w.HostID, w.HostRevision = destination.ID, destination.Revision }, "current source VPS"},
 		"bad recipient":    {func(w *workerChange) { w.Recipient = "age1nope" }, "hybrid age recipient"},
 		"bad time":         {func(w *workerChange) { w.Time = "25:00" }, "valid daily time"},
 		"no key":           {func(w *workerChange) { w.PrivateKey = "" }, "SSH private key"},
