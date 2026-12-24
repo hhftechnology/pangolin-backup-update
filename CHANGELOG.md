@@ -16,6 +16,7 @@ Each successful main release publishes [its release notes](https://github.com/hh
 - Added `pangolin-backup check-config`, `pangolin-backup doctor`, `GET /healthz`, `GET /api/v1/health`, `POST /api/v1/logout`, `PABU_READ_ONLY`, `PABU_TRUSTED_PROXIES`, `PABU_ALLOW_QUARANTINE_DELETE`, and multi-recipient hybrid `age` encryption (`1..3` recipients).
 
 ### UI & Verification
+- Updates now says plainly that only Pangolin itself can be updated: the selective preview for Gerbil, Traefik, CrowdSec and other services shows a permanently disabled apply control, and a finished Pangolin update no longer claims sign-in and routes were checked (PABU-06).
 - Replaced the browser's Basic sign-in box with the dashboard's own sign-in page, backed by revocable server sessions stored by hash in SQLite (schema v20), with idle and absolute expiry, origin checks, a shared failed-attempt limit, and real sign-out. HTTP Basic still works for scripts (PABU-02).
 - Sign out and an expired session now remove every private screen at once: in-flight requests are cancelled, late answers from the old session are discarded, tab storage is cleared, and other open tabs sign out too (PABU-01).
 - Added `ErrorBoundary` with `lazyWithRetry`, `RecoveryReadiness` Overview card, `#updates` and `#incident` routes, CSP-safe `/theme-init.js`, and shared `api.ts`/`format.ts`/`ConfirmDialog`/`CopyButton` components.

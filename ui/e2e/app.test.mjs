@@ -1332,7 +1332,7 @@ test('automatic release status distinguishes off, enrolled, stale, rate-limited 
   await see('Could not read automatic release status.')
 }))
 
-test('selective update preview submits bounded local JSON only on click and never exposes apply', () => withPage(async page => {
+test('selective update preview submits bounded local JSON only on click and keeps apply disabled', () => withPage(async page => {
   await page.setViewport({ width: 390, height: 844 })
   const fixture = await mkdtemp(join(tmpdir(), 'pabu-preview-json-'))
   try {
@@ -1377,7 +1377,15 @@ test('selective update preview submits bounded local JSON only on click and neve
     for (const label of ['Dry run only', 'Unchanged', 'Review required', 'Held: incomplete observation',
       'Held: current image changed', 'Held: repository changed', 'A verified backup is required.']) await see(label)
     assert.deepEqual(selectivePreviewRequests[0], { body: { inventory: { services }, targets: { targets } }, origin })
-    assert.equal(await page.$eval(section, el => [...el.querySelectorAll('button')].some(button => /^(Apply|Install|Update now)/.test(button.textContent ?? ''))), false)
+    // The only apply control is shown, labelled and permanently disabled.
+    const applyButtons = await page.$eval(section, el => [...el.querySelectorAll('button')]
+      .filter(button => /^(Apply|Install|Update)/.test(button.textContent ?? ''))
+      .map(button => ({ text: button.textContent, disabled: button.disabled, help: document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent })))
+    assert.deepEqual(applyButtons, [{ text: 'Apply to these services', disabled: true, help: 'Not available yet. Nothing was changed on any server.' }])
+    await see('This dashboard cannot update Gerbil, Traefik, CrowdSec or other services yet.')
+    const before = selectivePreviewRequests.length
+    await page.$eval(section, el => [...el.querySelectorAll('button')].find(button => button.textContent === 'Apply to these services')?.click())
+    assert.equal(selectivePreviewRequests.length, before)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth), true)
     assert.equal(await page.$eval(section, el => el.textContent.includes('Plan fingerprint')), false)
     selectivePreviewMode = 'fingerprinted'
@@ -1621,7 +1629,8 @@ test('Pangolin upgrade requires an exact target and confirmation and shows the v
   assert.equal(hostRequest, undefined)
   await page.type('[name="updateConfirmation"]', 'UPDATE 1.1.1.1 TO 1.2.4')
   await page.locator('button::-p-text(Back up and update Pangolin)').click()
-  await mainText(page, 'Updated and verified')
+  await mainText(page, 'Pangolin runs the new image')
+  await mainText(page, 'Sign-in and public routes were not checked')
   assert.equal(hostRequest.target, '1.2.4')
   assert.equal(hostRequest.fingerprint, sampleVPS.hostKeyFingerprint)
   assert.equal(hostRequest.privateKey, 'fake-key')

@@ -277,6 +277,9 @@ export function SelectiveUpdatePreview() {
   return <section aria-labelledby="selective-update-preview-heading" className="flex min-w-0 flex-col gap-3">
     <Heading level={3} size="base" id="selective-update-preview-heading" tabIndex={-1} className="scroll-mt-4">Selective update dry run</Heading>
     <Text color="subtle">Use a service-inventory report to select services or import an existing target plan. Nothing is sent until you preview. A dry run cannot contact Docker, fetch images, or apply updates.</Text>
+    <Banner type="info" title="Preview only for services other than Pangolin">
+      This dashboard cannot update Gerbil, Traefik, CrowdSec or other services yet. A preview changes nothing and does not mean an update happened. To update Pangolin itself, use Update Pangolin on a VPS above.
+    </Banner>
     <form onSubmit={submit} className="flex min-w-0 flex-col gap-3">
       <div className="grid min-w-0 gap-3 sm:grid-cols-2">
         <Field label="Service inventory JSON" className="min-w-0" disabled={busy}
@@ -356,6 +359,11 @@ export function SelectiveUpdatePreview() {
             {preview.requiredBeforeApply.map((item, i) => <li key={i}><Text className="wrap-anywhere">{item}</Text></li>)}
           </ul>
         </>}
+        {preview.changes.length > 0 && <div className="flex min-w-0 flex-col items-start gap-1">
+          {/* Shown so nobody looks for a hidden way to apply. It never becomes active. */}
+          <Button type="button" disabled aria-describedby="selective-apply-unavailable">Apply to these services</Button>
+          <Text id="selective-apply-unavailable" color="subtle">Not available yet. Nothing was changed on any server.</Text>
+        </div>}
       </> : !problem ? <Text color="subtle">No preview yet.</Text> : null}
     </div>
   </section>

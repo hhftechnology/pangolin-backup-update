@@ -23,7 +23,7 @@ const messages = {
   prerequisites_missing: 'Nothing was changed. The VPS is missing software the update needs. Install it with the commands below, then try again.',
   preflight_failed: 'The stack, running version, SQLite checks or image pull failed before shutdown.',
   backup_failed: 'Preparation failed. The previous image is healthy. Check backup permissions and space.',
-  updated: 'Updated and verified the running image, container health and SQLite connection. Check public routes.',
+  updated: 'Pangolin runs the new image, its container is healthy and its SQLite database opens. Sign-in and public routes were not checked: sign in to Pangolin and open a route before you treat the update as done.',
   rolled_back: 'The new version failed to start, so the previous version and its pre-update files were put back automatically. Pangolin is running the previous version. The failed attempt is kept in the snapshot folder on the VPS.',
   recovery_required: 'The new version failed to start and the automatic rollback could not finish, so Pangolin is stopped. Keep it stopped. The pre-update snapshot and the failed attempt are on the VPS. Restore the snapshot under supervision. Verify the original login and routes before reopening traffic.',
   rollback_failed: 'Service state uncertain. Check the VPS immediately. Stop Pangolin before recovery. Never start the old image on changed data.',
@@ -146,7 +146,7 @@ export function ManagedUpgrade() {
           <HostPrerequisites host={host} features={['upgrades']} disabled={busy} report={checks.find(c => c.hostId === host.id)}
             onChecked={next => setChecks(list => [...list.filter(c => c.hostId !== next.hostId), next])} />
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Current Pangolin version"><Input required disabled={busy} name="currentVersion" value={installed} maxLength={63}
+            <Field label="Current Pangolin version" description="Type the version running now. The update stops before any change if the running container does not match."><Input required disabled={busy} name="currentVersion" value={installed} maxLength={63}
               onChange={e => { setInstalled(e.target.value); setConfirmation('') }} /></Field>
             <Field label="Latest stable target version"><Input required disabled={busy} name="targetVersion" value={target} maxLength={63}
               onChange={e => { setTarget(e.target.value); setConfirmation('') }} /></Field>
