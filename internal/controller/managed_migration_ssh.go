@@ -12,6 +12,7 @@ import (
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostops"
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 	"golang.org/x/crypto/ssh"
 )
@@ -31,29 +32,25 @@ var dialMove = connectMove
 
 func connectMove(ctx context.Context, h state.Host, signer ssh.Signer) (moveSSH, error) {
 	addr := net.JoinHostPort(h.IP, strconv.Itoa(int(h.SSHPort)))
-	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return moveSSH{}, err
+	dial := func() (net.Conn, error) {
+		conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)
+		if err != nil {
+			return nil, err
+		}
+		context.AfterFunc(ctx, func() { _ = conn.Close() })
+		_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+		return conn, nil
 	}
-	context.AfterFunc(ctx, func() { _ = conn.Close() })
-	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 	alg := ssh.SupportedAlgorithms()
-	c, ch, req, err := ssh.NewClientConn(conn, addr, &ssh.ClientConfig{
+	conn, client, err := hostssh.Handshake(dial, addr, ssh.ClientConfig{
 		Config: ssh.Config{KeyExchanges: alg.KeyExchanges, Ciphers: alg.Ciphers, MACs: alg.MACs},
-		User:   h.SSHUser, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyAlgorithms: alg.HostKeys,
-		HostKeyCallback: func(_ string, _ net.Addr, k ssh.PublicKey) error {
-			if ssh.FingerprintSHA256(k) != h.HostKeyFingerprint {
-				return errors.New("SSH identity changed")
-			}
-			return nil
-		},
-	})
+		User:   h.SSHUser, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+	}, h.HostKeyFingerprint)
 	if err != nil {
-		_ = conn.Close()
 		return moveSSH{}, err
 	}
 	_ = conn.SetDeadline(time.Time{})
-	return moveSSH{Client: ssh.NewClient(c, ch, req)}, nil
+	return moveSSH{Client: client}, nil
 }
 
 type moveHost interface {

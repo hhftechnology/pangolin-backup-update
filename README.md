@@ -132,7 +132,7 @@ First, get your VPS's fingerprint. It lets the dashboard confirm it is talking t
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
-Copy the part that starts with `SHA256:`.
+Copy the part that starts with `SHA256:`. The dashboard asks the VPS for its Ed25519 key first, so this pin works on a normal server that also has ECDSA and RSA keys. An ECDSA or RSA fingerprint works too, if that is the one you have verified.
 
 Then, in the dashboard, open **Hosts & DNS** and choose **Add VPS**. Under **Where does Pangolin run?**, choose **A remote VPS**, or **This machine** if Pangolin runs on the same computer as the dashboard. Then fill in:
 
@@ -285,7 +285,7 @@ To use another port, change both the `ports` line in `compose.yml` (for example 
 | Port 8088 is already in use | Pick another port, as shown in [Settings you can change](#settings-you-can-change). |
 | "Could not sign in" when checking a VPS | Check the IP, SSH port and username `pabu`, and that you chose the private key file, not the `.pub` one. Test it with `ssh -i ~/.ssh/pangolin-backup pabu@YOUR_VPS_IP`. |
 | The IP address is rejected | Enter the IP address, not a name or `localhost`. If Pangolin runs on the dashboard's machine, choose **This machine** when you add it. |
-| The fingerprint doesn't match | Get it again on the VPS with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. If it changed and you didn't rebuild the server, stop and find out why before you continue. |
+| The fingerprint doesn't match | Get it again on the VPS with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. If it changed and you didn't rebuild the server, stop and find out why before you continue. If you rotate the VPS's host keys, save the new fingerprint in **Hosts & DNS** and update its `PABU_SSH_ENROLLMENTS` entry, if it has one. |
 | The check says `docker-compose.yml` was not found | Pangolin isn't in the folder saved for that VPS. Choose **Use this folder** if the check found it, or set **Pangolin folder** on **Hosts & DNS** yourself. |
 | Something is missing on the VPS | Run the commands shown on **Overview** or **Hosts & DNS** on that VPS, then choose **Check again**. |
 | Settings won't save | Open the dashboard at exactly the address in `PABU_PUBLIC_ORIGIN`, including the port. |

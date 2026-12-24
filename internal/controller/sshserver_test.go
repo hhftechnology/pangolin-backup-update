@@ -34,6 +34,13 @@ func (f *fakeSSH) ran() []string {
 
 func newFakeSSH(t *testing.T, handler func(cmd string, in io.Reader, out io.Writer) uint32) *fakeSSH {
 	t.Helper()
+	return newFakeSSHKeys(t, handler)
+}
+
+// newFakeSSHKeys also serves extra host keys, as a stock OpenSSH server does.
+// fingerprint stays the Ed25519 key's.
+func newFakeSSHKeys(t *testing.T, handler func(cmd string, in io.Reader, out io.Writer) uint32, extra ...ssh.Signer) *fakeSSH {
+	t.Helper()
 	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -61,6 +68,9 @@ func newFakeSSH(t *testing.T, handler func(cmd string, in io.Reader, out io.Writ
 		}
 		return &ssh.Permissions{}, nil
 	}}
+	for _, k := range extra {
+		config.AddHostKey(k)
+	}
 	config.AddHostKey(hostSigner)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
