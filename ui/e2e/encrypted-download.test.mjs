@@ -14,6 +14,9 @@ before(async () => {
     server: { middlewareMode: true, ws: false },
   })
   const archiveAPI = await vite.ssrLoadModule('/src/stage-archive-api.ts')
+  // Private requests only run inside a signed-in session.
+  const auth = await vite.ssrLoadModule('/src/auth.ts')
+  auth.beginSession()
   downloadEncryptedBackup = archiveAPI.downloadEncryptedBackup
 })
 after(async () => { await vite?.close() })

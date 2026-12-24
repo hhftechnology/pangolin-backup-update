@@ -3,6 +3,7 @@ import { Badge } from './yads/components/Badge'
 import { Button } from './yads/components/Button'
 import { Link } from './yads/components/Link'
 import { Heading, Text } from './yads/components/Text'
+import { apiFetch } from './auth'
 
 const stableTag = /^v?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/
 const comparisonLabels = {
@@ -59,7 +60,7 @@ function Timestamp({ value }: { value: string }) {
 }
 
 export async function readReleaseStatus(signal: AbortSignal) {
-  const response = await fetch('/api/v1/pangolin-update-status', { signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) })
+  const response = await apiFetch('/api/v1/pangolin-update-status', { signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) })
   if (!response.ok) throw new Error('Could not read release status')
   return parseStatus(await response.json())
 }

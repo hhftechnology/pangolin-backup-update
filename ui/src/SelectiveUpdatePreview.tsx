@@ -9,6 +9,7 @@ import { Field } from './yads/components/Field/Field'
 import { FileInput } from './yads/components/FileInput'
 import { Input } from './yads/components/Input/Input'
 import { Heading, Text } from './yads/components/Text'
+import { apiFetch } from './auth'
 
 const inventoryLimit = 16 * 1024
 const targetLimit = 8 * 1024
@@ -250,7 +251,7 @@ export function SelectiveUpdatePreview() {
         return
       }
       if (controller.signal.aborted) return
-      const response = await fetch('/api/v1/update-plan', {
+      const response = await apiFetch('/api/v1/update-plan', {
         method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store',
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]),
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },

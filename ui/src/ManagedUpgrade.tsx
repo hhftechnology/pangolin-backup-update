@@ -12,6 +12,7 @@ import { Input } from './yads/components/Input/Input'
 import { Link } from './yads/components/Link'
 import { Select } from './yads/components/Select'
 import { Heading, Text } from './yads/components/Text'
+import { apiFetch } from './auth'
 
 const endpoint = '/api/v1/updates/apply'
 const messages = {
@@ -79,7 +80,7 @@ export function ManagedUpgrade() {
     let timer: number | undefined
     async function poll() {
       try {
-        const next = await readStatus(await fetch(endpoint, {
+        const next = await readStatus(await apiFetch(endpoint, {
           cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
         }))
         if (controller.signal.aborted) return
@@ -102,7 +103,7 @@ export function ManagedUpgrade() {
     setConfirmation('')
     setError('')
     try {
-      setStatus(await readStatus(await fetch(endpoint, {
+      setStatus(await readStatus(await apiFetch(endpoint, {
         method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ hostId: host.id, revision: host.revision, fingerprint: host.hostKeyFingerprint,
           installed, target, confirmation, privateKey: await file.text() }),

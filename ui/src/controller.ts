@@ -1,4 +1,5 @@
 import { ApiError, isRecord, requestJson } from './api'
+import { apiFetch } from './auth'
 
 export type ControllerOverview = {
   version: string
@@ -67,7 +68,7 @@ export async function readOverview(signal?: AbortSignal): Promise<ControllerOver
 export class SettingsSaveError extends ApiError {}
 
 export async function saveSettings(values: SettingsValues, expected: SettingsValues) {
-  const response = await fetch('/api/v1/settings', {
+  const response = await apiFetch('/api/v1/settings', {
     method: 'PUT',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
