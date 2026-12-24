@@ -5,6 +5,7 @@ Each successful main release publishes [its release notes](https://github.com/hh
 ## Unreleased (`dev`)
 
 ### Security & Reliability
+- Replaced the recommended `NOPASSWD:ALL` sudo rule with the `pabu-host` helper: sudo allows only `pabu-host root *`, and the helper runs the controller's own fixed scripts by name, only on Pangolin folders listed in a root-owned file. The prerequisite check detects the helper and shows its setup command; full sudo still works (PABU-03).
 - Decoupled archive actions, retention planning, quarantine closeout, protection, export, and Quick Rescue lookup from the 30-row recent-history UI slice (`StageArchiveEntryByID`, `ScopedSealedArchives`, `seq`-ordered history).
 - Switched encrypted archive export (`GET /api/v1/staged-archives/{id}/export`) to verified size-scaled streaming downloads (`openVerifiedVaultStream`), preventing 15s write-timeout cutoffs on large encrypted vaults.
 - Fixed scheduled backup future-clock clamping, bounded retry backoff slots (`-r2`..`-r9`), startup stale reservation recovery, and `SQLITE_BUSY` retry/integrity hardening.

@@ -77,14 +77,30 @@ Running Pangolin on the same machine as the dashboard? Follow the same steps on 
 
 ### Step 1: Create a login for the dashboard on your VPS
 
-Run these commands **on your Pangolin VPS**. They create a user called `pabu` for the dashboard to sign in as.
+Run this **on your Pangolin VPS**. It creates a user called `pabu` for the dashboard to sign in as. The user has no password, so only the dashboard's key can sign in.
 
 ```sh
 sudo adduser --disabled-password --gecos "" pabu
-echo 'pabu ALL=(ALL) NOPASSWD:ALL' | sudo EDITOR='tee' visudo -f /etc/sudoers.d/pangolin-backup
 ```
 
-The dashboard needs `sudo` without a password to read the Pangolin database, update Pangolin and move it. The second command saves that rule through `visudo`, which checks it before saving so a typo can't lock you out of `sudo`. The user has no password, so only the dashboard's key can sign in.
+The dashboard needs root to read the Pangolin database, update Pangolin and move it. Instead of giving `pabu` full `sudo`, install the small `pabu-host` helper. It is the only program `pabu` may run as root, it runs only this dashboard's own backup, update and move steps by name, and only on the Pangolin folder you list. It never runs a command sent over SSH.
+
+The easiest way is to finish step 3, then choose **Check prerequisites** on the VPS. The dashboard shows the exact command for your release and CPU, ready to copy. To do it by hand, replace `VERSION` with the dashboard version shown on **Overview** (for example `1.1.0`) and `ARCH` with `amd64` or `arm64` (`uname -m` shows `x86_64` or `aarch64`):
+
+```sh
+cd "$(mktemp -d)"
+curl -fsSLO https://github.com/hhftechnology/pangolin-backup-update/releases/download/vVERSION/pabu-host-linux-ARCH
+curl -fsSLO https://github.com/hhftechnology/pangolin-backup-update/releases/download/vVERSION/SHA256SUMS.txt
+grep ' ./pabu-host-linux-ARCH$' SHA256SUMS.txt | sha256sum -c -
+sudo install -D -o root -g root -m 0755 pabu-host-linux-ARCH /usr/local/libexec/pabu-host
+sudo install -d -o root -g root -m 0755 /etc/pabu-host
+echo '{"stacks":["/opt/pangolin"]}' | sudo tee /etc/pabu-host/root.json >/dev/null
+echo 'pabu ALL=(root) NOPASSWD: /usr/local/libexec/pabu-host root *' | sudo EDITOR='tee' visudo -f /etc/sudoers.d/pangolin-backup
+```
+
+If Pangolin lives somewhere else, put that folder in `root.json` instead of `/opt/pangolin`. The last command saves the sudo rule through `visudo`, which checks it before saving so a typo can't lock you out of `sudo`. It also replaces an older `NOPASSWD:ALL` rule in the same file. Install the helper again whenever you update the dashboard; **Check prerequisites** tells you when the one on the VPS comes from another release.
+
+> **What the helper does and doesn't protect.** If someone steals the dashboard's SSH key, they can no longer run any command as root, read other files, or touch folders outside the one you listed. They can still run the dashboard's own steps on that folder: stop and start Pangolin, read its database and settings files, update it to an official Pangolin release, and, during a move, unpack a stack copy into that folder and start it with Docker Compose. Starting a Compose stack can run containers with root-level access to the VPS, so treat the dashboard key as a powerful credential: keep it only on the controller, and limit where it can be used from (see the tip in step 2). Full `NOPASSWD:ALL` sudo still works, but it gives that key every root command.
 
 ### Step 2: Make an SSH key for the dashboard
 
@@ -105,6 +121,8 @@ sudo chmod 700 /home/pabu/.ssh && sudo chmod 600 /home/pabu/.ssh/authorized_keys
 ```
 
 Whenever the dashboard asks for an SSH key, choose the private key file `~/.ssh/pangolin-backup` (not the `.pub` file).
+
+> **Tip:** limit the key to the controller's address. On the VPS, put `from="CONTROLLER_IP",no-port-forwarding,no-agent-forwarding,no-X11-forwarding ` (with the trailing space) at the start of the key's line in `/home/pabu/.ssh/authorized_keys`, using the address the controller connects from.
 
 ### Step 3: Add your VPS
 
