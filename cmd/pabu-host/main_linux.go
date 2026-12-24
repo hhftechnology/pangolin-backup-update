@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostops"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostprobe"
 )
 
@@ -19,6 +20,10 @@ func main() {
 
 // run answers one enrolled SSH request and returns the process exit code.
 func run(args []string, request string, stdout, stderr io.Writer) int {
+	// sudo starts "pabu-host root ..." for the dashboard's fixed root steps.
+	if len(args) > 0 && args[0] == "root" {
+		return hostops.RunHelper(args[1:], stdout, stderr)
+	}
 	flags := flag.NewFlagSet("pabu-host", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	check := flags.Bool("check", false, "run a local read-only enrollment self-check")

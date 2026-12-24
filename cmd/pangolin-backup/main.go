@@ -20,6 +20,7 @@ import (
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
 	"github.com/hhftechnology/pangolin-backup-update/internal/controller"
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
 	"github.com/hhftechnology/pangolin-backup-update/internal/notices"
 	"github.com/hhftechnology/pangolin-backup-update/internal/rescuestage"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
@@ -544,6 +545,8 @@ func doctorCommand(ctx context.Context, out io.Writer) error {
 }
 
 func main() {
+	// The prerequisite check offers the pabu-host helper of this exact release.
+	hostcheck.HelperRelease = strings.TrimPrefix(version, "v")
 	os.Exit(start(os.Args[1:], os.Stdout))
 }
 

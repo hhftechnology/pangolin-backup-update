@@ -52,7 +52,7 @@ function parseCheck(value: unknown): PrerequisiteCheck | undefined {
   const id = text(value.id, 64)
   const label = text(value.label, 120)
   if (!id || !label) return undefined
-  return { id, label, ok: value.ok, detail: text(value.detail, 240), fix: text(value.fix, 400) }
+  return { id, label, ok: value.ok, detail: text(value.detail, 240), fix: text(value.fix, 1000) }
 }
 
 export function parseHostCheck(value: unknown): HostCheck {

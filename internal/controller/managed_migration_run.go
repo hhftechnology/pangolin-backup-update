@@ -47,7 +47,7 @@ func (e *inventoryEndpoints) runManagedMove(ctx context.Context, p movePlan, sou
 	// A reviewed VPS can lose a prerequisite before the operator confirms.
 	checkCtx, cancel := context.WithTimeout(ctx, 2*hostCheckTimeout)
 	defer cancel()
-	if gaps := e.checkMoveHosts(checkCtx, p, src.Client, dst.Client); gaps != "" {
+	if gaps := e.checkMovePair(checkCtx, p, &src, &dst); gaps != "" {
 		report(moveStatus{Stage: "VPS prerequisites changed. Review Hosts & DNS.", Outcome: "unchanged"})
 		return
 	}
