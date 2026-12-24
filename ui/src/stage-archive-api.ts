@@ -1,4 +1,5 @@
 import { ApiError, isRecord, isValidDateStamp, isValidSha256, isValidStageId, parseProblem, requestJson } from './api'
+import { apiFetch } from './auth'
 
 export type ArchiveAttempt = {
   status: 'reserved' | 'sealed' | 'unconfirmed'
@@ -301,7 +302,7 @@ export async function downloadEncryptedBackup(
   const headersTimer = setTimeout(() => headers.abort(new Error('Timed out waiting for the controller to verify the encrypted copy.')), 300_000)
   let response: Response
   try {
-    response = await fetch(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/export`, {
+    response = await apiFetch(`/api/v1/staged-archives/${encodeURIComponent(entry.stageId)}/export`, {
       method: 'POST',
       credentials: 'same-origin',
       cache: 'no-store',

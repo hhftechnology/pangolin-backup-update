@@ -10,6 +10,7 @@ import { Checkbox } from './yads/components/Checkbox'
 import { Field } from './yads/components/Field/Field'
 import { Skeleton } from './yads/components/Skeleton'
 import { Heading, Text } from './yads/components/Text'
+import { apiFetch } from './auth'
 
 type Attempt = { stageId: string; status: 'reserved' | 'unconfirmed' | 'sealed'; startedAt: string }
 type Pause = { revision: number; paused: boolean }
@@ -132,7 +133,7 @@ function EditSchedule({ current, onSaved, onStale }: {
     setPending(true)
     setMessage('')
     try {
-      const response = await fetch('/api/v1/backup-schedule/cadence', {
+      const response = await apiFetch('/api/v1/backup-schedule/cadence', {
         method: 'PUT', credentials: 'same-origin', cache: 'no-store',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
         body: JSON.stringify({ revision: current.pause.revision, atLocal: time, timezone: zone, weekdays: days }),
@@ -220,7 +221,7 @@ export function BackupSchedule({ readOnly = false }: { readOnly?: boolean }) {
   useEffect(() => {
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)])
-    fetch('/api/v1/backup-schedule', { signal }).then(async response => {
+    apiFetch('/api/v1/backup-schedule', { signal }).then(async response => {
       if (!response.ok) throw new Error('Cannot read backup schedule')
       const schedule = parseSchedule(await response.json())
       if (!controller.signal.aborted) setResult(schedule)

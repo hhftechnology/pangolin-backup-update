@@ -1,4 +1,5 @@
 import { ApiError, isRecord, parseProblem } from './api'
+import { apiFetch } from './auth'
 
 export type HostRole = 'source' | 'destination' | 'either'
 export type Provider = 'cloudflare' | 'porkbun' | 'manual'
@@ -99,7 +100,7 @@ async function api(
   query?: string,
 ): Promise<Response> {
   const timeout = AbortSignal.timeout(operation === 'preflight' || operation === 'recovery-reference' ? 16000 : 8000)
-  const response = await fetch('/api/v1/' + resource + (id === undefined ? '' : '/' + id) + (operation ? '/' + operation : '') + (query ?? ''), {
+  const response = await apiFetch('/api/v1/' + resource + (id === undefined ? '' : '/' + id) + (operation ? '/' + operation : '') + (query ?? ''), {
     method, credentials: 'same-origin', cache: 'no-store',
     headers: body === undefined ? { Accept: 'application/json' } : { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -165,7 +166,7 @@ export async function removeInventory(kind: 'hosts' | 'domains', id: number, rev
 
 export async function exportInventoryJson(signal?: AbortSignal): Promise<{ filename: string; text: string }> {
   const timeout = AbortSignal.timeout(8000)
-  const response = await fetch('/api/v1/export-inventory', {
+  const response = await apiFetch('/api/v1/export-inventory', {
     method: 'GET',
     credentials: 'same-origin',
     cache: 'no-store',
