@@ -1,8 +1,7 @@
 package controller
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -97,6 +96,18 @@ func (l *authFailureLimiter) allowAttempt(ip string, now time.Time) (allowed boo
 	return true, false
 }
 
+// exhausted reports, without spending a token, whether this address must wait.
+func (l *authFailureLimiter) exhausted(ip string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[ip]
+	if !ok {
+		return false
+	}
+	tokens := b.tokens + now.Sub(b.lastTick).Seconds()/3.0
+	return tokens < 1
+}
+
 func clientAddress(r *http.Request, trustedProxies []netip.Prefix) string {
 	remote := remoteAddrIP(r.RemoteAddr)
 	if len(trustedProxies) > 0 && remote.IsValid() && ipInPrefixes(remote, trustedProxies) {
@@ -189,27 +200,27 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 	if err != nil || !entry.Mode().IsRegular() {
 		return nil, errors.New("UI build missing index.html")
 	}
-	expected := sha256.Sum256([]byte(token))
 	limiter := newAuthFailureLimiter()
+	auth := newSessionAuth(settings, token, limiter)
 	mux := http.NewServeMux()
+	// Public routes: the static sign-in page and its assets hold no controller
+	// data, and sign in and sign out check their own origin.
+	public := http.NewServeMux()
+	public.HandleFunc("POST /api/v1/login", auth.login)
+	public.HandleFunc("POST /api/v1/logout", auth.logout)
 	if settings.managed != nil {
 		mux.HandleFunc("GET /api/v1/managed", settings.managed.status)
 		mux.HandleFunc("POST /api/v1/managed/{module}", settings.changeWorker)
 	}
 	mux.HandleFunc("GET /api/v1/session", func(w http.ResponseWriter, r *http.Request) {
+		current, _ := authFrom(r.Context())
 		respondJSON(w, http.StatusOK, struct {
-			Authenticated bool   `json:"authenticated"`
-			ReadOnly      bool   `json:"readOnly,omitempty"`
-			Origin        string `json:"origin,omitempty"`
-		}{Authenticated: true, ReadOnly: settings.readOnly, Origin: settings.origin})
-	})
-	mux.HandleFunc("POST /api/v1/logout", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("WWW-Authenticate", `Basic realm="Pangolin Backup", charset="UTF-8"`)
-		w.Header().Set("Clear-Site-Data", `"cache"`)
-		respondJSON(w, http.StatusUnauthorized, struct {
-			Error     string `json:"error"`
-			SignedOut bool   `json:"signedOut"`
-		}{Error: "Operator signed out", SignedOut: true})
+			Authenticated bool       `json:"authenticated"`
+			Method        authMethod `json:"method,omitempty"`
+			ExpiresAt     *time.Time `json:"expiresAt,omitempty"`
+			ReadOnly      bool       `json:"readOnly,omitempty"`
+			Origin        string     `json:"origin,omitempty"`
+		}{Authenticated: true, Method: current.method, ExpiresAt: optionalTime(current.expiresAt), ReadOnly: settings.readOnly, Origin: settings.origin})
 	})
 	mux.HandleFunc("GET /api/v1/overview", settings.overview)
 	mux.HandleFunc("GET /api/v1/controller-release", settings.controllerRelease)
@@ -266,7 +277,7 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 	if settings.inventory != nil {
 		settings.inventory.routes(mux)
 	}
-	mux.HandleFunc("GET /assets/{name}", func(w http.ResponseWriter, r *http.Request) {
+	public.HandleFunc("GET /assets/{name}", func(w http.ResponseWriter, r *http.Request) {
 		name := "assets/" + r.PathValue("name")
 		if !fs.ValidPath(name) {
 			http.NotFound(w, r)
@@ -284,12 +295,12 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 		}
 		http.ServeFileFS(w, r, web, name)
 	})
-	mux.HandleFunc("GET /theme-init.js", func(w http.ResponseWriter, _ *http.Request) {
+	public.HandleFunc("GET /theme-init.js", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte(themeInitJS))
 	})
-	mux.HandleFunc("GET /logo.svg", func(w http.ResponseWriter, r *http.Request) {
+	public.HandleFunc("GET /logo.svg", func(w http.ResponseWriter, r *http.Request) {
 		const name = "logo.svg"
 		f, err := fs.Stat(web, name)
 		if err != nil || !f.Mode().IsRegular() {
@@ -302,8 +313,8 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 	page := func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, web, "index.html")
 	}
-	mux.HandleFunc("GET /{$}", page)
-	mux.HandleFunc("GET /guide", page)
+	public.HandleFunc("GET /{$}", page)
+	public.HandleFunc("GET /guide", page)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -331,21 +342,40 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 			}{OK: true})
 			return
 		}
-		user, password, ok := r.BasicAuth()
-		received := sha256.Sum256([]byte(password))
-		match := subtle.ConstantTimeCompare(received[:], expected[:])
-		if !ok || user != "operator" || match != 1 {
-			allowed, warn := limiter.allowAttempt(clientAddress(r, settings.trustedProxies), time.Now())
-			if warn {
-				slog.Warn("operator authentication failed", "remote", clientAddress(r, settings.trustedProxies), "path", r.URL.Path)
-			}
-			w.Header().Set("WWW-Authenticate", `Basic realm="Pangolin Backup", charset="UTF-8"`)
-			if !allowed {
-				w.Header().Set("Retry-After", "3")
-				http.Error(w, "Too many authentication attempts", http.StatusTooManyRequests)
+		// Enforce Host/Origin consistency on requests with an explicit configured origin (C-9).
+		if settings.origin != "" && r.Host != "" && !loopbackHost(r.Host) && len(settings.trustedProxies) > 0 {
+			reqOrigin := effectiveRequestOrigin(r, settings.trustedProxies)
+			if reqOrigin != "" && reqOrigin != settings.origin && r.Header.Get("Origin") != "" {
+				problemWithHint(w, http.StatusForbidden, "Request host does not match configured controller origin", settings.origin)
 				return
 			}
-			http.Error(w, "Operator sign-in required", http.StatusUnauthorized)
+		}
+		if _, pattern := public.Handler(r); pattern != "" {
+			public.ServeHTTP(w, r) // ServeHTTP, not the returned handler, fills in path values.
+			return
+		}
+		current, ok, basicTried := auth.authenticate(r)
+		if !ok {
+			if basicTried || r.Header.Get("Authorization") != "" {
+				allowed, warn := limiter.allowAttempt(clientAddress(r, settings.trustedProxies), time.Now())
+				if warn {
+					slog.Warn("operator authentication failed", "remote", clientAddress(r, settings.trustedProxies), "path", r.URL.Path)
+				}
+				if !allowed {
+					w.Header().Set("Retry-After", "3")
+					problem(w, http.StatusTooManyRequests, "Too many authentication attempts")
+					return
+				}
+			}
+			if wantsChallenge(r) {
+				w.Header().Set("WWW-Authenticate", `Basic realm="Pangolin Backup", charset="UTF-8"`)
+			}
+			problem(w, http.StatusUnauthorized, "Operator sign-in required")
+			return
+		}
+		// A change made with a browser session must come from the controller's own page (CSRF).
+		if current.method == authSession && isMutationMethod(r.Method) && !auth.sameOrigin(r) {
+			problemWithHint(w, http.StatusForbidden, "Request origin is not allowed", settings.expectedOriginHint())
 			return
 		}
 		// Reject mutations cleanly during graceful shutdown drain (M-3) or read-only mode (§7.2).
@@ -360,16 +390,17 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 				return
 			}
 		}
-		// Enforce Host/Origin consistency on requests with an explicit configured origin (C-9).
-		if settings.origin != "" && r.Host != "" && !loopbackHost(r.Host) && len(settings.trustedProxies) > 0 {
-			reqOrigin := effectiveRequestOrigin(r, settings.trustedProxies)
-			if reqOrigin != "" && reqOrigin != settings.origin && r.Header.Get("Origin") != "" {
-				problemWithHint(w, http.StatusForbidden, "Request host does not match configured controller origin", settings.origin)
-				return
-			}
-		}
+		r = r.WithContext(context.WithValue(r.Context(), authContextKey{}, current))
 		mux.ServeHTTP(w, r)
 	}), nil
+}
+
+func optionalTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	utc := t.UTC()
+	return &utc
 }
 
 func isMutationMethod(method string) bool {
