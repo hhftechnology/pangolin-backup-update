@@ -99,6 +99,46 @@ type enrollment struct {
 	HostKeyFingerprint string `json:"hostKeyFingerprint"`
 }
 
+// parseEnrollments reads PABU_SSH_ENROLLMENTS: key reference IDs mapped to the
+// exact address, SSH user and host fingerprint the operator provisioned.
+func parseEnrollments(raw string) (map[string]enrollment, error) {
+	const badEnrollment = "PABU_SSH_ENROLLMENTS must map key reference IDs to an address, sshUser and hostKeyFingerprint"
+	enrollments := map[string]enrollment{}
+	if raw == "" {
+		return enrollments, nil
+	}
+	if len(raw) > maxInventoryBody || jsonv2.Unmarshal([]byte(raw), &enrollments, jsonv2.RejectUnknownMembers(true)) != nil || enrollments == nil || len(enrollments) > 64 {
+		return nil, errors.New(badEnrollment)
+	}
+	endpoints := make(map[string]bool, len(enrollments))
+	for ref, p := range enrollments {
+		target, err := netip.ParseAddrPort(p.Address)
+		if err != nil || target.Port() == 0 || !allowedSSHAddress(target.Addr()) || !referenceName.MatchString(ref) ||
+			!hostssh.ValidUser(p.SSHUser) || !hostssh.ValidFingerprint(p.HostKeyFingerprint) || endpoints[target.String()] {
+			return nil, errors.New(badEnrollment)
+		}
+		p.Address = target.String()
+		enrollments[ref] = p
+		endpoints[p.Address] = true
+	}
+	return enrollments, nil
+}
+
+// enrolledSource applies one address rule to every managed SSH step: a public
+// address needs no enrollment, while a private or tailnet address, or any host
+// that names a key reference, must match its operator enrollment exactly.
+func enrolledSource(h state.Host, enrollments map[string]enrollment) bool {
+	ip, err := netip.ParseAddr(h.IP)
+	if err != nil || !allowedSSHAddress(ip) || h.SSHPort == 0 || !hostssh.ValidUser(h.SSHUser) || !hostssh.ValidFingerprint(h.HostKeyFingerprint) {
+		return false
+	}
+	if h.CredentialRef == "" && publicAddress(ip) {
+		return true
+	}
+	p, found := enrollments[h.CredentialRef]
+	return found && p.matches(h, ip)
+}
+
 func (p enrollment) matches(h state.Host, ip netip.Addr) bool {
 	return p.Address == netip.AddrPortFrom(ip, h.SSHPort).String() &&
 		p.SSHUser == h.SSHUser && p.HostKeyFingerprint == h.HostKeyFingerprint
@@ -150,23 +190,11 @@ func makeInventory(settings *settingsEndpoints, db inventoryStore, opts Inventor
 		return nil, err
 	}
 	e.schedule = opts.BackupSchedule
-	const badEnrollment = "PABU_SSH_ENROLLMENTS must map key reference IDs to an address, sshUser and hostKeyFingerprint"
-	if raw := opts.EnrollmentsJSON; raw != "" {
-		if len(raw) > maxInventoryBody || jsonv2.Unmarshal([]byte(raw), &e.enrollments, jsonv2.RejectUnknownMembers(true)) != nil || e.enrollments == nil || len(e.enrollments) > 64 {
-			return nil, errors.New(badEnrollment)
-		}
-		endpoints := make(map[string]bool, len(e.enrollments))
-		for ref, p := range e.enrollments {
-			target, err := netip.ParseAddrPort(p.Address)
-			if err != nil || target.Port() == 0 || !allowedSSHAddress(target.Addr()) || !referenceName.MatchString(ref) ||
-				!hostssh.ValidUser(p.SSHUser) || !hostssh.ValidFingerprint(p.HostKeyFingerprint) || endpoints[target.String()] {
-				return nil, errors.New(badEnrollment)
-			}
-			p.Address = target.String()
-			e.enrollments[ref] = p
-			endpoints[p.Address] = true
-		}
+	enrollments, err := parseEnrollments(opts.EnrollmentsJSON)
+	if err != nil {
+		return nil, err
 	}
+	e.enrollments = enrollments
 	return e, nil
 }
 

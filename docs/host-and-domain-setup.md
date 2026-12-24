@@ -22,7 +22,7 @@ does not enroll hosts. Do not paste a private key or DNS API token into it.
    the key is not submitted in a form.
 5. In **Hosts & DNS → Add VPS**, enter the name, role, IP, port, SSH user and
    pinned fingerprint. Select the configured credential reference, or leave it
-   unset while drafting a public IP host. Private and tailnet SSH addresses require an exact enrollment first. Review and save. Saving does not connect to the VPS.
+   unset while drafting a public IP host. Private, VPC and tailnet SSH addresses require an exact enrollment first; once it matches, the host works for prerequisite checks, managed updates and managed backups, and each backup checks the enrollment again before it connects. Review and save. Saving does not connect to the VPS.
 6. Run **Run SSH preflight** explicitly after the fixed helper is installed. A
    successful preflight proves the SSH identity and the helper's read-only
    observations. It does not prove the destination can accept public traffic,

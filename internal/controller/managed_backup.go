@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -36,6 +35,9 @@ type remoteSource struct {
 	Sudo bool `json:",omitempty"`
 	// Helper runs every root step through the pabu-host helper instead.
 	Helper bool `json:",omitempty"`
+	// enrollments are the operator's SSH enrollments, checked again before
+	// every capture so a private source stays exactly the enrolled machine.
+	enrollments map[string]enrollment
 }
 
 func (b *remoteSource) zone() string {
@@ -83,9 +85,11 @@ func (b *remoteSource) scopeID() string {
 
 func (m *Managed) checkSource(parent context.Context, in workerChange) (*remoteSource, error) {
 	h, err := m.db.Host(parent, in.HostID)
-	addr, ipErr := netip.ParseAddr(h.IP)
-	if err != nil || ipErr != nil || !publicAddress(addr) || h.Revision != in.HostRevision || h.Role == "destination" {
-		return nil, errors.New("select a current public source VPS profile with a verified host fingerprint")
+	if err != nil || h.Revision != in.HostRevision || h.Role == "destination" {
+		return nil, errors.New("select a current source VPS profile with a verified host fingerprint")
+	}
+	if !enrolledSource(h, m.enrollments) {
+		return nil, errors.New("this VPS uses a private or tailnet address, or a key reference, that does not match an operator SSH enrollment. Add it to PABU_SSH_ENROLLMENTS with this exact address, SSH user and host fingerprint")
 	}
 	if backup.ValidateRecipient(in.Recipient) != nil {
 		return nil, errors.New("provide a public hybrid age recipient")
@@ -107,7 +111,7 @@ func (m *Managed) checkSource(parent context.Context, in workerChange) (*remoteS
 	}
 	var nonce [10]byte
 	rand.Read(nonce[:])
-	b := &remoteSource{transport: m.opts.backupTransport, Host: h, ID: "vps-" + hex.EncodeToString(nonce[:]), Recipient: in.Recipient, PrivateKey: in.PrivateKey, Time: in.Time}
+	b := &remoteSource{transport: m.opts.backupTransport, enrollments: m.enrollments, Host: h, ID: "vps-" + hex.EncodeToString(nonce[:]), Recipient: in.Recipient, PrivateKey: in.PrivateKey, Time: in.Time}
 	if in.Time != "" && zone != "UTC" {
 		b.Timezone = zone
 	}
@@ -235,7 +239,7 @@ func (b *remoteSource) capture(ctx context.Context, store inventoryStore, jobs *
 	}
 	defer release()
 	h, err := store.Host(ctx, b.Host.ID)
-	if err != nil || h != b.Host {
+	if err != nil || h != b.Host || !enrolledSource(h, b.enrollments) {
 		return errors.New("VPS enrollment changed")
 	}
 	probe, cancel := context.WithTimeout(ctx, hostCheckTimeout)
