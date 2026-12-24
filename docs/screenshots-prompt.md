@@ -17,7 +17,7 @@ For each file you add, open `README.md`, find the comment that starts with `<!--
 
 | # | File | Screen | What it should show |
 | --- | --- | --- | --- |
-| 01 | `01-sign-in.png` | Browser at `http://127.0.0.1:8088` on first visit | The browser's sign-in prompt with the username `operator` filled in and the password field masked. Include the address bar so readers can see the address. |
+| 01 | `01-sign-in.png` | Browser at `http://127.0.0.1:8088` on first visit | The dashboard's own sign-in page, with the **Operator password** field masked and the **Sign in** button. Include the address bar so readers can see the address. |
 | 02 | `02-overview-first-run.png` | **Overview** on a brand new install | The setup checklist with nothing done yet: no VPS saved, backups not set up. Show the whole first screen, including the navigation on the left. |
 | 03 | `03-add-vps.png` | **Hosts & DNS → Add VPS** | The form filled in as in the README: **Where does Pangolin run?** set to **A remote VPS**, label `Pangolin`, role **Source**, IP `203.0.113.10`, port `22`, user `pabu`, a fingerprint starting `SHA256:` (blurred or fake), **Pangolin folder** left empty. The **Review details** button visible. |
 | 04 | `04-prerequisites.png` | **Hosts & DNS**, after **Check prerequisites** on the saved VPS | A report with most items ready and one item missing (for example Python, or `sqlite3` support), showing the install command for Debian or Ubuntu and the **Check again** button. |
