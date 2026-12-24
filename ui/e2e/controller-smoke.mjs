@@ -10,18 +10,31 @@ const chrome = process.env.CHROME_EXECUTABLE
 assert.ok(chrome, 'set CHROME_EXECUTABLE')
 const args = process.env.CHROME_NO_SANDBOX === '1' ? ['--no-sandbox'] : []
 
-const anonymous = await fetch(origin)
+// The sign-in page is public; private data needs a session or Basic credentials.
+assert.equal((await fetch(origin)).status, 200)
+const anonymous = await fetch(new URL('/api/v1/overview', origin), { headers: { 'x-requested-with': 'pabu-ui', 'sec-fetch-mode': 'cors' } })
 assert.equal(anonymous.status, 401)
+assert.equal(anonymous.headers.get('www-authenticate'), null, 'the dashboard must never get a native sign-in box')
 const browser = await puppeteer.launch({ executablePath: chrome, pipe: true, args })
 try {
   const page = await browser.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.authenticate({ username: 'operator', password })
   const response = await page.goto(origin.href, { waitUntil: 'domcontentloaded' })
   assert.equal(response.status(), 200)
   assert.equal(response.headers()['x-frame-options'], 'DENY')
+  await page.waitForSelector('input[name="password"]', { visible: true })
+  assert.equal(await page.evaluate(() => document.body.innerText.includes('/data/backups')), false)
+  await page.type('input[name="password"]', 'not-the-operator-password')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.body.innerText.includes('That password is not correct.'))
+  await page.type('input[name="password"]', password)
+  await page.keyboard.press('Enter')
   await page.waitForFunction(() => document.querySelector('main')?.textContent?.includes('/data/backups'))
+  const [cookie] = (await page.cookies()).filter(item => item.name === 'pabu_session')
+  assert.ok(cookie, 'sign-in sets the session cookie')
+  assert.equal(cookie.httpOnly, true)
+  assert.equal(cookie.sameSite, 'Strict')
   await page.click('[aria-label="Main navigation"] a[href="#settings"]')
   const field = 'input[name="project"]'
   await page.waitForSelector(field + ':enabled', { visible: true })
@@ -62,8 +75,20 @@ try {
   await see('screen-ci.example.net')
   const checkDisabled = await button('Run SSH preflight for Browser CI VPS').waitHandle()
   assert.equal(await checkDisabled.evaluate(element => element.disabled), true)
+  // Sign out revokes the session on the controller, not just in this tab.
+  const ui = { 'x-requested-with': 'pabu-ui', cookie: 'pabu_session=' + cookie.value }
+  assert.equal((await fetch(new URL('/api/v1/session', origin), { headers: ui })).status, 200)
+  await page.$eval('[aria-label="Main navigation"]', nav => {
+    [...nav.querySelectorAll('button')].find(button => button.textContent?.includes('Sign out'))?.click()
+  })
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'You’re signed out')
+  assert.equal(await page.evaluate(() => document.body.innerText.includes('screen-ci.example.net')), false)
+  await page.waitForFunction(() => !document.body.innerText.includes('Sign-out not confirmed'))
+  assert.equal((await fetch(new URL('/api/v1/session', origin), { headers: ui })).status, 401)
+  assert.equal((await page.reload({ waitUntil: 'domcontentloaded' })).status(), 200)
+  await page.waitForSelector('input[name="password"]', { visible: true })
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()
 }
-console.log('PASS: Chromium authentication, settings, SQLite activity, VPS and domain setup')
+console.log('PASS: Chromium sign-in card, server session, settings, SQLite activity, VPS and domain setup, revoked sign out')

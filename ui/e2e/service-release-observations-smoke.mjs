@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { chmod, readFile, rename, writeFile } from 'node:fs/promises'
 import puppeteer from 'puppeteer-core'
+import { signIn } from './sign-in.mjs'
 
 const origin = new URL(process.env.PABU_TEST_ORIGIN ?? '')
 assert.equal(origin.protocol, 'http:')
@@ -17,7 +18,7 @@ const browser = await puppeteer.launch({
 try {
   assert.equal((await fetch(route)).status, 401)
   const page = await browser.newPage()
-  await page.authenticate({ username: 'operator', password: token })
+  await signIn(page, origin, token)
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
   await page.goto(new URL('/#updates', origin).href)
   await page.waitForFunction(() => document.body.innerText.includes('Waiting for the first host observation'))

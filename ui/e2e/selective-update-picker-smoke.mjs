@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import puppeteer from 'puppeteer-core'
+import { signIn } from './sign-in.mjs'
 
 const origin = new URL(process.env.PABU_TEST_ORIGIN ?? '')
 assert.equal(origin.protocol, 'http:')
@@ -22,7 +23,7 @@ const browser = await puppeteer.launch({
 })
 try {
   const page = await browser.newPage()
-  await page.authenticate({ username: 'operator', password: token })
+  await signIn(page, origin, token)
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
   const requests = []
   page.on('request', r => { if (r.url().endsWith('/api/v1/update-plan')) requests.push(r) })
