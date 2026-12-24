@@ -56,7 +56,10 @@ export function SignedOut({ reason = 'signed-out', remoteLogout, children }: {
             This page is cleared, but the controller did not confirm that the old sign-in stopped working. Close the browser if it may still remember the password.
           </Banner>
         )}
-        {children ?? <LoginCard focusOnOpen={reason === 'initial'} />}
+        {children ?? (remoteLogout === 'pending'
+          // A new sign-in waits for the old sign-out, whose answer expires the cookie.
+          ? <Text role="status">Finishing sign-out on the controller…</Text>
+          : <LoginCard focusOnOpen={reason === 'initial'} />)}
       </Card>
     </SignedOutShell>
   )

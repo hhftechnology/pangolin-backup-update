@@ -278,7 +278,7 @@ export function SelectiveUpdatePreview() {
     <Heading level={3} size="base" id="selective-update-preview-heading" tabIndex={-1} className="scroll-mt-4">Selective update dry run</Heading>
     <Text color="subtle">Use a service-inventory report to select services or import an existing target plan. Nothing is sent until you preview. A dry run cannot contact Docker, fetch images, or apply updates.</Text>
     <Banner type="info" title="Preview only for services other than Pangolin">
-      This dashboard cannot update Gerbil, Traefik, CrowdSec or other services yet. A preview changes nothing and does not mean an update happened. To update Pangolin itself, use Update Pangolin on a VPS above.
+      This dashboard cannot update Gerbil, Traefik, CrowdSec or other services yet. A preview changes nothing and does not mean an update happened. To update Pangolin itself, use Update Pangolin on a VPS further down this page.
     </Banner>
     <form onSubmit={submit} className="flex min-w-0 flex-col gap-3">
       <div className="grid min-w-0 gap-3 sm:grid-cols-2">

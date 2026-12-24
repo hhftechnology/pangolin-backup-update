@@ -240,14 +240,15 @@ function Guide() {
   )
 }
 
-const firstTheme = initialTheme()
-applyTheme(firstTheme)
+// Kept outside App, which remounts on every sign-in.
+let currentTheme = initialTheme()
+applyTheme(currentTheme)
 
 function App() {
   const hash = useSyncExternalStore(subscribeRoute, () => location.hash)
   const route = getRoute()
   const controller = useController()
-  const [theme, setTheme] = useState(firstTheme)
+  const [theme, setTheme] = useState(() => currentTheme)
   const pageHeading = useRef<HTMLHeadingElement>(null)
   const firstRender = useRef(true)
 
@@ -283,6 +284,7 @@ function App() {
   function toggleTheme() {
     const next = theme === 'dark' ? 'light' : 'dark'
     applyTheme(next)
+    currentTheme = next
     setTheme(next)
     try {
       localStorage.setItem(themeKey, next)
@@ -409,16 +411,21 @@ async function checkSession(): Promise<boolean | undefined> {
     })
     if (response.status === 401) return false
     if (!response.ok) return undefined
-    const raw: unknown = await response.json().catch(() => null)
-    return typeof raw === 'object' && raw !== null && (raw as { authenticated?: unknown }).authenticated === true
+    // An unreadable body is a connection problem, not a sign-out.
+    const raw: unknown = await response.json()
+    const authenticated = typeof raw === 'object' && raw !== null ? (raw as { authenticated?: unknown }).authenticated : undefined
+    return typeof authenticated === 'boolean' ? authenticated : undefined
   } catch {
     return undefined
   }
 }
 
 function recheckSession() {
+  // An answer about an older session must not end one that started since.
+  const started = getSession().generation
   void checkSession().then(signedIn => {
-    if (signedIn === false && getSession().status === 'signed-in') endSession('expired')
+    const now = getSession()
+    if (signedIn === false && now.status === 'signed-in' && now.generation === started) endSession('expired')
   })
 }
 

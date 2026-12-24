@@ -71,6 +71,8 @@ export function showSignedOut(reason: SignedOutReason = 'initial') {
     endSession(reason)
     return
   }
+  // A page reloaded after its session ended may still hold saved jobs from it.
+  clearTabStorage()
   update({ status: 'signed-out', generation: snapshot.generation, reason })
 }
 
