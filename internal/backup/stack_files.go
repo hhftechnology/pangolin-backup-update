@@ -15,6 +15,10 @@ import (
 // ErrStackFiles reports a stack file stream that a recovery bundle cannot use.
 var ErrStackFiles = errors.New("the Pangolin stack files could not be copied into the backup")
 
+// ErrStackTooLarge reports stack files beyond the archive size or file limit.
+// It is returned together with ErrStackFiles.
+var ErrStackTooLarge = errors.New("the Pangolin stack files exceed the archive size limit")
+
 // stackFile reports whether a member of the remote stack stream belongs in a
 // recovery bundle. Pangolin's live database is captured separately.
 func stackFile(name string) bool {
@@ -66,7 +70,7 @@ func ExtractStackFiles(ctx context.Context, r io.Reader, stage string, maxBytes 
 		seen[name] = true
 		files++
 		if files > maxFiles {
-			return ErrStackFiles
+			return errors.Join(ErrStackFiles, ErrStackTooLarge)
 		}
 		local := filepath.FromSlash(name)
 		switch hdr.Typeflag {
@@ -79,8 +83,11 @@ func ExtractStackFiles(ctx context.Context, r io.Reader, stage string, maxBytes 
 			}
 		case tar.TypeReg:
 			total += hdr.Size
-			if hdr.Size < 0 || total > maxBytes {
+			if hdr.Size < 0 {
 				return ErrStackFiles
+			}
+			if total > maxBytes {
+				return errors.Join(ErrStackFiles, ErrStackTooLarge)
 			}
 			f, err := root.OpenFile(local, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 			if err != nil {

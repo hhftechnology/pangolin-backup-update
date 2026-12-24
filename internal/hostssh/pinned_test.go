@@ -162,3 +162,27 @@ func TestHostKeyAlgorithmsAreModern(t *testing.T) {
 		}
 	}
 }
+
+func TestHandshakeAsksForEachECDSACurve(t *testing.T) {
+	keys := newHostKeys(t)
+	p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ec384, err := ssh.NewSignerFromSigner(p384)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, conns, _ := multiKeyServer(t, keys.rsa, keys.ec, ec384)
+	// No Ed25519 key: the first try shows P-256, the second P-384.
+	if err := handshakeTo(t, addr, ssh.FingerprintSHA256(ec384.PublicKey())); err != nil || conns.Load() != 2 {
+		t.Fatalf("P-384 pin: %v after %d connections", err, conns.Load())
+	}
+	addr, conns, _ = multiKeyServer(t, keys.rsa, keys.ec, ec384)
+	if err := handshakeTo(t, addr, ssh.FingerprintSHA256(keys.rsa.PublicKey())); err != nil || conns.Load() != 3 {
+		t.Fatalf("RSA pin: %v after %d connections", err, conns.Load())
+	}
+	if familyOf(ssh.KeyAlgoRSA) != len(hostKeyFamilies)-1 || familyOf("unknown") != len(hostKeyFamilies) {
+		t.Fatal("key type families")
+	}
+}

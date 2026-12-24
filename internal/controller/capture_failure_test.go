@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
@@ -26,10 +27,12 @@ func TestClassifyCaptureNamesEveryStep(t *testing.T) {
 		"database":           wrap(errCaptureDatabase, vps),
 		"stack_files":        errors.Join(backup.ErrStackFiles, vps),
 		"size_limit":         wrap(errCaptureDatabase, errCaptureSize),
+		"size_limit ":        errors.Join(backup.ErrStackFiles, backup.ErrStackTooLarge),
 		"timeout":            wrap(errCaptureDatabase, context.DeadlineExceeded),
 		"seal":               wrap(errCaptureSeal, vps),
 		"unknown":            vps,
 	} {
+		want = strings.TrimSpace(want)
 		f := classifyCapture(err)
 		if f.Reason != want || f.Message == "" || f.Next == "" || !state.ValidCaptureFailure(f.Reason) {
 			t.Errorf("%s: got %+v", want, f)
@@ -115,5 +118,23 @@ func TestRemoteCaptureFailuresCarryTheirStep(t *testing.T) {
 	}
 	if got := capture(1 << 20); got != "prerequisites" {
 		t.Fatalf("missing prerequisite: %s", got)
+	}
+}
+
+func TestRunKeepsTheDeadline(t *testing.T) {
+	closed := errors.New("use of closed network connection")
+	b := &remoteSource{transport: func(ctx context.Context, _ *remoteSource, _ string, _ io.Writer) error {
+		<-ctx.Done()
+		return closed
+	}}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	err := b.run(ctx, "true", io.Discard)
+	if !errors.Is(err, closed) || !errors.Is(err, context.DeadlineExceeded) || classifyCapture(fmt.Errorf("%w: %w", errCaptureProbe, err)).Reason != "timeout" {
+		t.Fatalf("deadline lost: %v", err)
+	}
+	b.transport = func(context.Context, *remoteSource, string, io.Writer) error { return closed }
+	if err := b.run(context.Background(), "true", io.Discard); errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("added a deadline that did not happen")
 	}
 }

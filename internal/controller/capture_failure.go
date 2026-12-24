@@ -59,7 +59,7 @@ func classifyCapture(err error) captureFailure {
 		reason = "busy"
 	case errors.Is(err, errCaptureEnrollment):
 		reason = "enrollment_changed"
-	case errors.Is(err, errCaptureSize):
+	case errors.Is(err, errCaptureSize), errors.Is(err, backup.ErrStackTooLarge):
 		reason = "size_limit"
 	case errors.Is(err, errCapturePrereq):
 		reason = "prerequisites"
@@ -88,5 +88,5 @@ func logCaptureFailure(id string, err error) captureFailure {
 }
 
 func (f captureFailure) problem() string {
-	return fmt.Sprintf("The backup was not saved. %s %s", f.Message, f.Next)
+	return fmt.Sprintf("The backup did not finish, so it is not confirmed. %s %s", f.Message, f.Next)
 }

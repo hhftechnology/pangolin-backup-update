@@ -32,6 +32,9 @@ const maxReportPaths = 20
 // CheckStackOwner walks a restored Pangolin folder without following links.
 // It changes nothing; the fix stays with the operator, as one narrow chown.
 func CheckStackOwner(root string, uid uint32) (StackOwnerReport, error) {
+	// Clean drops a trailing slash or "/.", which would make Lstat and
+	// WalkDir follow a link given as the folder.
+	root = filepath.Clean(root)
 	info, err := os.Lstat(root)
 	if err != nil {
 		return StackOwnerReport{}, fmt.Errorf("open restored folder: %w", err)
