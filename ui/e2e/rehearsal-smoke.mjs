@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import puppeteer from 'puppeteer-core'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { signIn } from './sign-in.mjs'
 
 const origin = new URL(process.env.PABU_TEST_ORIGIN ?? '')
 assert.equal(origin.protocol, 'http:')
@@ -60,7 +61,7 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
     const errors = []
     page.on('request', req => { if (new URL(req.url()).origin !== origin.origin && !req.url().startsWith('data:')) external.push(req.url()) })
     page.on('pageerror', err => errors.push(err.message))
-    await page.authenticate({ username: 'operator', password: token })
+    await signIn(page, origin, token)
     // Stub only this resolver response, so the smoke never sends fixture
     // names to DNS. Inventory, draft revision and persistence remain real.
     await page.evaluateOnNewDocument((id, address) => {

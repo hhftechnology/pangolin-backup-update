@@ -62,7 +62,9 @@ func TestV17OperationalEndpointsAndGuards(t *testing.T) {
 	if w := req(http.MethodPost, "/api/v1/notification-test", ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"outcome":"delivered"`) {
 		t.Fatalf("unexpected /api/v1/notification-test response: %d %s", w.Code, w.Body.String())
 	}
-	if w := req(http.MethodPost, "/api/v1/logout", ""); w.Code != http.StatusUnauthorized || w.Header().Get("Clear-Site-Data") != `"cache"` {
+	// A Basic password cannot be revoked, and sign out says so instead of claiming it.
+	if w := req(http.MethodPost, "/api/v1/logout", ""); w.Code != http.StatusOK || w.Header().Get("Clear-Site-Data") != `"cache"` ||
+		!strings.Contains(w.Body.String(), `"revoked":false`) || w.Header().Get("WWW-Authenticate") != "" {
 		t.Fatalf("unexpected /api/v1/logout response: %d %q", w.Code, w.Header().Get("Clear-Site-Data"))
 	}
 

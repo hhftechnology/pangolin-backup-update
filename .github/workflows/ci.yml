@@ -163,7 +163,7 @@ jobs:
               -e PABU_LISTEN=:8080 -e PABU_ALLOW_PRIVATE_BIND=1 -e "PABU_PUBLIC_ORIGIN=$origin" \
               -p "127.0.0.1:$port:8080" "$image"
             for _ in $(seq 1 40); do
-              anonymous=$(curl -q -s -o /dev/null -w '%{http_code}' --max-time 2 "$origin/" || true)
+              anonymous=$(curl -q -s -o /dev/null -w '%{http_code}' --max-time 2 "$origin/api/v1/overview" || true)
               if [ "$anonymous" = 401 ]; then return 0; fi
               if [ "$(docker inspect --format '{{.State.Running}}' "$name")" != true ]; then break; fi
               sleep .25

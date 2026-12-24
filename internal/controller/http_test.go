@@ -44,12 +44,13 @@ func TestHandler(t *testing.T) {
 		name, method, path, user, password, accept string
 		status                                     int
 	}{
-		{"private UI", "GET", "/", "", "", "", 401},
-		{"private API", "GET", "/api/v1/overview", "", "", "", 401},
-		{"private logo", "GET", "/logo.svg", "", "", "", 401},
-		{"private JS", "GET", "/assets/main.js", "", "", "", 401},
-		{"invalid password", "GET", "/", "operator", "wrong", "", 401},
-		{"invalid user", "GET", "/", "root", secret, "", 401},
+		{"public sign-in page", "GET", "/", "", "", "text/html", 200},
+		{"private API", "GET", "/api/v1/overview", "", "", "application/json", 401},
+		{"private session", "GET", "/api/v1/session", "", "", "application/json", 401},
+		{"public logo", "GET", "/logo.svg", "", "", "image/svg+xml", 200},
+		{"public JS", "GET", "/assets/main.js", "", "", "", 200},
+		{"invalid password", "GET", "/api/v1/overview", "operator", "wrong", "application/json", 401},
+		{"invalid user", "GET", "/api/v1/activity", "root", secret, "application/json", 401},
 		{"overview", "GET", "/api/v1/overview", "operator", secret, "application/json", 200},
 		{"document", "GET", "/", "operator", secret, "text/html", 200},
 		{"guide deep link", "GET", "/guide", "operator", secret, "text/html", 200},

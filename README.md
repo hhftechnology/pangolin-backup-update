@@ -49,13 +49,13 @@ docker compose up -d
 docker compose exec controller /pangolin-backup operator-token
 ```
 
-**4. Open the dashboard.** Go to **http://127.0.0.1:8088** in your browser. Sign in with the username `operator` and the password from step 3.
+**4. Open the dashboard.** Go to **http://127.0.0.1:8088** in your browser. Enter the password from step 3 on the sign-in page and choose **Sign in**.
 
 <!-- SCREENSHOT: docs/screenshots/readme/01-sign-in.png (see docs/screenshots-prompt.md)
-<img src="docs/screenshots/readme/01-sign-in.png" alt="Browser sign-in prompt for the dashboard" width="600">
+<img src="docs/screenshots/readme/01-sign-in.png" alt="The dashboard's sign-in page with the operator password field" width="600">
 -->
 
-That's it. Keep the password somewhere safe, such as a password manager.
+That's it. Keep the password somewhere safe, such as a password manager. A sign-in lasts until you choose **Sign out**, leave the dashboard unused for 4 hours, or 24 hours pass. Scripts can still call the API with HTTP Basic (`curl -u operator:PASSWORD`).
 
 > **Running the dashboard on a remote server?** It only listens on that server's own address, so it is never open to the Internet. To reach it from your laptop, open an SSH tunnel, then browse to http://127.0.0.1:8088 on your laptop:
 >

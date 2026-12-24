@@ -21,7 +21,7 @@ import (
 const (
 	maxHistory      = 500
 	maxRetentionCap = 10000
-	schemaVersion   = 19
+	schemaVersion   = 20
 	applicationID   = 0x50414255 // PABU
 	openTimeout     = 5 * time.Second
 )
@@ -380,6 +380,19 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		if err := upgradeToV19(ctx, tx); err != nil {
 			return err
 		}
+		version = 19
+	}
+	if version == 19 {
+		if err := upgradeToV20(ctx, tx); err != nil {
+			return err
+		}
+	}
+	var sessionTable int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM pragma_table_info('operator_sessions') WHERE name IN ('id_hash', 'created_at_ms', 'last_seen_at_ms', 'expires_at_ms')").Scan(&sessionTable); err != nil {
+		return fmt.Errorf("verify operator session schema: %w", err)
+	}
+	if sessionTable != 4 {
+		return ErrIncompatibleSchema
 	}
 
 	var inventoryTables int

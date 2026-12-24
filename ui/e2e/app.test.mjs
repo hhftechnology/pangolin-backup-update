@@ -63,6 +63,9 @@ let healthMode = 'ok'
 let prerequisiteChecks = []
 let unblock
 let authMode = 'ok'
+let sessionMode = 'signed-in'
+let loginRequests = []
+const operatorPassword = 'operator-fixture-password-0123456789'
 let logoutMode = 'revoked'
 let logoutRequests = 0
 let activityHold
@@ -92,8 +95,21 @@ before(async () => {
     ])
   }
   server = createServer(async (req, res) => {
+    if (req.url === '/api/v1/login' && req.method === 'POST') {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      loginRequests.push({ body, origin: req.headers.origin, type: req.headers['content-type'], client: req.headers['x-requested-with'] })
+      if (authMode === 'limited') return res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '3' }).end(JSON.stringify({ error: 'Too many sign-in attempts.' }))
+      if (body.password !== operatorPassword) return res.writeHead(401, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'That password is not correct.' }))
+      sessionMode = 'signed-in'
+      authMode = 'ok'
+      return res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': 'pabu_session=fixture; HttpOnly; SameSite=Strict; Path=/' })
+        .end(JSON.stringify({ authenticated: true, expiresAt: '2026-12-24T14:00:00Z' }))
+    }
     if (req.url === '/api/v1/logout' && req.method === 'POST') {
       logoutRequests++
+      sessionMode = 'signed-out'
       if (logoutMode === 'unconfirmed') { req.socket.destroy(); return }
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ signedOut: true, revoked: true }))
       return
@@ -102,7 +118,7 @@ before(async () => {
       res.writeHead(403, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Request origin is not allowed' }))
       return
     }
-    if (authMode === 'expired' && req.url?.startsWith('/api/')) {
+    if ((authMode === 'expired' || sessionMode === 'signed-out') && req.url?.startsWith('/api/')) {
       res.writeHead(401, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Operator sign-in required' }))
       return
     }
@@ -452,6 +468,8 @@ async function withPage(run) {
     unblock?.()
     unblock = undefined
     authMode = 'ok'
+    sessionMode = 'signed-in'
+    loginRequests = []
     logoutMode = 'revoked'
     logoutRequests = 0
     activityHold?.release()
@@ -712,7 +730,7 @@ const privateActivity = [
 ]
 
 async function signedOutText(page) {
-  await page.waitForFunction(() => document.querySelector('h1')?.textContent?.includes('signed out') || document.querySelector('h1')?.textContent?.includes('session ended'))
+  await page.waitForFunction(() => /signed out|session ended|Sign in to/.test(document.querySelector('h1')?.textContent ?? ''))
   return page.evaluate(() => ({ text: document.body.innerText, a11y: document.body.textContent ?? '' }))
 }
 
@@ -725,8 +743,9 @@ async function assertNoPrivateView(page) {
   assert.equal(await page.$('[aria-label="Main navigation"]'), null)
   assert.equal(await page.$('[role="dialog"]'), null)
   const focusable = await page.$$eval('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])',
-    elements => elements.map(element => element.textContent?.trim() ?? ''))
-  assert.ok(focusable.every(label => /sign in|try again/i.test(label)), 'only sign-in controls remain: ' + focusable.join(', '))
+    elements => elements.filter(element => !element.hidden && element.getAttribute('type') !== 'hidden')
+      .map(element => element.getAttribute('name') === 'password' ? 'password' : element.textContent?.trim() ?? ''))
+  assert.ok(focusable.every(label => label === 'password' || /sign in|try again/i.test(label)), 'only sign-in controls remain: ' + focusable.join(', '))
 }
 
 test('Sign out removes Activity and every other private view before the controller answers', () => withPage(async page => {
@@ -816,6 +835,80 @@ test('signing out in one tab closes the other, and Back does not show the old sc
   await page.goBack()
   await assertNoPrivateView(page)
   await other.close()
+}))
+
+test('a first visit shows the React sign-in card, and only the right password opens the dashboard', () => withPage(async page => {
+  sessionMode = 'signed-out'
+  entries = privateActivity
+  await page.setViewport({ width: 1100, height: 800 })
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
+  await page.goto(origin + '/#activity', { waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Sign in to Pangolin Backup & Move')
+  await page.waitForFunction(() => document.activeElement?.getAttribute('name') === 'password')
+  assert.equal(await page.evaluate(() => document.title), 'Sign in | Pangolin Backup & Move')
+  await assertNoPrivateView(page)
+  assert.equal(await page.$eval('input[name="password"]', input => input.type), 'password')
+  assert.equal(await page.$eval('input[name="password"]', input => input.autocomplete), 'current-password')
+  await capture(page, 'sign-in-light')
+
+  const button = () => page.locator('::-p-aria([name="Sign in"][role="button"])')
+  await button().click()
+  await page.waitForFunction(() => document.body.innerText.includes('Enter the operator password.'))
+  assert.equal(loginRequests.length, 0)
+
+  await page.type('input[name="password"]', 'wrong-password')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.body.innerText.includes('That password is not correct.'))
+  assert.equal(await page.$eval('input[name="password"]', input => input.value), '')
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('name')), 'password')
+  assert.deepEqual(loginRequests.at(-1), { body: { password: 'wrong-password' }, origin, type: 'application/json', client: 'pabu-ui' })
+  await assertNoPrivateView(page)
+
+  authMode = 'limited'
+  await page.type('input[name="password"]', operatorPassword)
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent?.includes('Too many attempts'))
+  await assertNoPrivateView(page)
+
+  authMode = 'ok'
+  await page.type('input[name="password"]', operatorPassword)
+  await button().click()
+  await mainText(page, 'Settings updated')
+  assert.equal(await page.$('input[name="password"]'), null)
+  assert.equal(await page.evaluate(op => document.body.innerHTML.includes(op), operatorPassword), false)
+  assert.equal(await page.evaluate(op => JSON.stringify({ ...sessionStorage }).includes(op) || JSON.stringify({ ...localStorage }).includes(op), operatorPassword), false)
+}))
+
+test('signing in again after sign out starts a clean dashboard', () => withPage(async page => {
+  entries = privateActivity
+  await page.setViewport({ width: 1100, height: 800 })
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }])
+  await page.goto(origin + '/#activity', { waitUntil: 'domcontentloaded' })
+  await mainText(page, 'Settings updated')
+  await page.$eval('[aria-label="Main navigation"]', nav => {
+    [...nav.querySelectorAll('button')].find(button => button.textContent?.includes('Sign out'))?.click()
+  })
+  await assertNoPrivateView(page)
+  await capture(page, 'sign-in-dark')
+  entries = []
+  await page.type('input[name="password"]', operatorPassword)
+  await page.keyboard.press('Enter')
+  await mainText(page, 'No activity yet')
+  assert.equal(await page.evaluate(() => document.body.innerText.includes('Settings updated')), false)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await mainText(page, 'No activity yet')
+}))
+
+test('the sign-in card fits a 375 px phone in dark mode', () => withPage(async page => {
+  sessionMode = 'signed-out'
+  await page.setViewport({ width: 375, height: 760 })
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }])
+  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('input[name="password"]', { visible: true })
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+  const results = await new AxePuppeteer(page).withTags(['wcag2a', 'wcag2aa']).analyze()
+  assert.deepEqual(results.violations.map(violation => violation.id), [])
+  await capture(page, 'sign-in-mobile-dark')
 }))
 
 test('Activity distinguishes private notification outcomes without showing receiver details', () => withPage(async page => {
