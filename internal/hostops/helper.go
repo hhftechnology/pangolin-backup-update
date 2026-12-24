@@ -77,6 +77,8 @@ func (e helperEnv) run(args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintln(stdout, "stale")
 		case !slices.Contains(config.Stacks, stack):
 			_, _ = fmt.Fprintln(stdout, "stack")
+		case e.stackOwned(stack) != nil:
+			_, _ = fmt.Fprintln(stdout, "owner")
 		default:
 			_, _ = fmt.Fprintln(stdout, "ok")
 		}
@@ -88,6 +90,10 @@ func (e helperEnv) run(args []string, stdout, stderr io.Writer) int {
 	}
 	if !slices.Contains(config.Stacks, stack) {
 		_, _ = fmt.Fprintln(stderr, "pabu-host refused to run: this Pangolin folder is not listed in", e.config)
+		return 2
+	}
+	if err := e.stackOwned(stack); err != nil {
+		_, _ = fmt.Fprintln(stderr, "pabu-host refused to run:", err)
 		return 2
 	}
 	argv, err := Command(name, stack, extra...)
@@ -150,6 +156,29 @@ func (e helperEnv) rootOwned(path string, regular bool) error {
 			return nil
 		}
 	}
+}
+
+// stackOwned refuses a Pangolin folder that the SSH user could swap under
+// root. Root reads and writes the folder, and the .pabu-source and .pabu-stage
+// folders beside it, by name, so the parent and every folder above it must be
+// owned by root and writable only by root, with no symbolic links. The
+// Pangolin folder itself is held to the same rule when it exists; a move's
+// destination does not exist yet.
+func (e helperEnv) stackOwned(stack string) error {
+	if err := e.rootOwned(filepath.Dir(stack), false); err != nil {
+		return err
+	}
+	info, err := os.Lstat(stack)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a folder", stack)
+	}
+	return e.rootOwned(stack, false)
 }
 
 func (e helperEnv) checkSelf() error {
