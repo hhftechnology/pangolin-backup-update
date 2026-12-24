@@ -15,6 +15,7 @@ Each successful main release publishes [its release notes](https://github.com/hh
 - Added `pangolin-backup check-config`, `pangolin-backup doctor`, `GET /healthz`, `GET /api/v1/health`, `POST /api/v1/logout`, `PABU_READ_ONLY`, `PABU_TRUSTED_PROXIES`, `PABU_ALLOW_QUARANTINE_DELETE`, and multi-recipient hybrid `age` encryption (`1..3` recipients).
 
 ### UI & Verification
+- Sign out and an expired session now remove every private screen at once: in-flight requests are cancelled, late answers from the old session are discarded, tab storage is cleared, and other open tabs sign out too (PABU-01).
 - Added `ErrorBoundary` with `lazyWithRetry`, `RecoveryReadiness` Overview card, `#updates` and `#incident` routes, CSP-safe `/theme-init.js`, and shared `api.ts`/`format.ts`/`ConfirmDialog`/`CopyButton` components.
 - Added Vitest unit tests, ESLint (`eslint-plugin-jsx-a11y`, `eslint-plugin-react-hooks`), strict TypeScript compiler checks, and `@axe-core/puppeteer` accessibility checks.
 - Wired all controller/UI smoke suites into `.github/workflows/ci.yml` alongside an orphan smoke script check.

@@ -62,6 +62,10 @@ let overviewMode = 'ok'
 let healthMode = 'ok'
 let prerequisiteChecks = []
 let unblock
+let authMode = 'ok'
+let logoutMode = 'revoked'
+let logoutRequests = 0
+let activityHold
 
 async function capture(page, name) {
   const dir = process.env.PABU_SCREENSHOTS_DIR
@@ -88,6 +92,20 @@ before(async () => {
     ])
   }
   server = createServer(async (req, res) => {
+    if (req.url === '/api/v1/logout' && req.method === 'POST') {
+      logoutRequests++
+      if (logoutMode === 'unconfirmed') { req.socket.destroy(); return }
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ signedOut: true, revoked: true }))
+      return
+    }
+    if (authMode === 'forbidden' && req.method === 'PUT' && req.url?.startsWith('/api/')) {
+      res.writeHead(403, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Request origin is not allowed' }))
+      return
+    }
+    if (authMode === 'expired' && req.url?.startsWith('/api/')) {
+      res.writeHead(401, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Operator sign-in required' }))
+      return
+    }
     if (req.url === '/api/v1/managed' || req.url.startsWith('/api/v1/managed/')) {
       if (req.method === 'POST') {
         const parts = []
@@ -308,6 +326,7 @@ before(async () => {
       return
     }
     if (req.url?.startsWith('/api/v1/activity') && req.method === 'GET') {
+      if (activityHold) await activityHold.promise
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ entries }))
       return
@@ -432,6 +451,11 @@ async function withPage(run) {
     observationRequests = []
     unblock?.()
     unblock = undefined
+    authMode = 'ok'
+    logoutMode = 'revoked'
+    logoutRequests = 0
+    activityHold?.release()
+    activityHold = undefined
   }
 }
 
@@ -674,6 +698,120 @@ test('Activity shows redacted backup outcomes and links to Backups', () => withP
     assert.equal(notices[i].href, '#backups')
     assert.ok(notices[i].detail.includes(i % 2 === 0 ? 'Check the vault before trying again.' : 'Restore not tested.'))
   }
+}))
+
+function hold() {
+  let release
+  const promise = new Promise(resolve => { release = resolve })
+  return { promise, release }
+}
+
+const privateActivity = [
+  { id: 2, at: '2026-12-17T02:15:00Z', action: 'settings_updated' },
+  { id: 1, at: '2026-12-17T02:10:00Z', action: 'backup_sealed' },
+]
+
+async function signedOutText(page) {
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent?.includes('signed out') || document.querySelector('h1')?.textContent?.includes('session ended'))
+  return page.evaluate(() => ({ text: document.body.innerText, a11y: document.body.textContent ?? '' }))
+}
+
+async function assertNoPrivateView(page) {
+  const { text, a11y } = await signedOutText(page)
+  for (const value of ['Settings updated', 'Backup sealed', 'pangolin-lab', '/data/backups']) {
+    assert.equal(text.includes(value), false, value + ' is still visible')
+    assert.equal(a11y.includes(value), false, value + ' is still in the document')
+  }
+  assert.equal(await page.$('[aria-label="Main navigation"]'), null)
+  assert.equal(await page.$('[role="dialog"]'), null)
+  const focusable = await page.$$eval('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    elements => elements.map(element => element.textContent?.trim() ?? ''))
+  assert.ok(focusable.every(label => /sign in|try again/i.test(label)), 'only sign-in controls remain: ' + focusable.join(', '))
+}
+
+test('Sign out removes Activity and every other private view before the controller answers', () => withPage(async page => {
+  entries = privateActivity
+  await page.goto(origin + '/#activity', { waitUntil: 'domcontentloaded' })
+  await mainText(page, 'Settings updated')
+  activityHold = hold()
+  await page.$eval('[aria-label="Main navigation"]', nav => {
+    [...nav.querySelectorAll('button')].find(button => button.textContent?.includes('Sign out'))?.click()
+  })
+  await assertNoPrivateView(page)
+  assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'H1')
+  await page.waitForFunction(() => document.title.startsWith('Signed out'))
+  assert.equal(logoutRequests, 1)
+  activityHold.release()
+  await new Promise(resolve => setTimeout(resolve, 200))
+  await assertNoPrivateView(page)
+  await capture(page, 'signed-out')
+}))
+
+test('Sign out from the phone menu and with an unreachable controller still clears the page honestly', () => withPage(async page => {
+  entries = privateActivity
+  logoutMode = 'unconfirmed'
+  await page.setViewport({ width: 375, height: 760 })
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }])
+  await page.goto(origin + '/#settings', { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('input[name="project"]', { visible: true })
+  await page.locator('[aria-label="Mobile navigation"] ::-p-aria([name="Sign out"][role="button"])').click()
+  await assertNoPrivateView(page)
+  await page.waitForFunction(() => document.body.innerText.includes('Sign-out not confirmed by the controller'))
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+}))
+
+test('a real 401 closes private screens, and late answers from the old session cannot bring them back', () => withPage(async page => {
+  entries = privateActivity
+  await page.goto(origin + '/#overview', { waitUntil: 'domcontentloaded' })
+  await mainText(page, 'pangolin-lab')
+  activityHold = hold()
+  await page.click('[aria-label="Main navigation"] a[href="#activity"]')
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Activity')
+  authMode = 'expired'
+  await page.click('[aria-label="Main navigation"] a[href="#overview"]').catch(() => undefined)
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Your session ended')
+  activityHold.release()
+  await new Promise(resolve => setTimeout(resolve, 200))
+  await assertNoPrivateView(page)
+  assert.equal(logoutRequests, 0)
+}))
+
+test('a 403 or a network failure does not sign the operator out', () => withPage(async page => {
+  await page.setViewport({ width: 1100, height: 800 })
+  await page.goto(origin + '/#settings', { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('input[name="project"]:enabled', { visible: true })
+  await page.locator('input[name="project"]:enabled').fill('pangolin-kept')
+  const submit = () => page.$eval('form button[type="submit"]', button => button.click())
+  settingsMode = 'unavailable'
+  await submit()
+  await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes('Could not save settings'))
+  assert.notEqual(await page.$('[aria-label="Main navigation"]'), null)
+  settingsMode = 'ok'
+  authMode = 'forbidden'
+  await submit()
+  await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes('Request origin is not allowed'))
+  assert.notEqual(await page.$('[aria-label="Main navigation"]'), null)
+  assert.ok((await page.$eval('input[name="project"]', input => input.value)).endsWith('pangolin-kept'))
+}))
+
+test('signing out in one tab closes the other, and Back does not show the old screens', () => withPage(async page => {
+  entries = privateActivity
+  const other = await page.browserContext().newPage()
+  await other.goto(origin + '/#activity', { waitUntil: 'domcontentloaded' })
+  await mainText(other, 'Settings updated')
+  await page.goto(origin + '/#activity', { waitUntil: 'domcontentloaded' })
+  await mainText(page, 'Settings updated')
+  await page.click('[aria-label="Main navigation"] a[href="#overview"]')
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Overview')
+  await page.$eval('[aria-label="Main navigation"]', nav => {
+    [...nav.querySelectorAll('button')].find(button => button.textContent?.includes('Sign out'))?.click()
+  })
+  await assertNoPrivateView(page)
+  await other.waitForFunction(() => document.querySelector('h1')?.textContent === 'You signed out in another tab')
+  await assertNoPrivateView(other)
+  await page.goBack()
+  await assertNoPrivateView(page)
+  await other.close()
 }))
 
 test('Activity distinguishes private notification outcomes without showing receiver details', () => withPage(async page => {
