@@ -1,8 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { LogIn } from 'lucide-react'
 import type { RemoteLogout, SignedOutReason } from './auth'
 import { Banner } from './yads/components/Banner'
-import { Button } from './yads/components/Button'
+import { LoginCard } from './LoginCard'
 import { Card } from './yads/components/Card'
 import { Heading, Text } from './yads/components/Text'
 
@@ -14,8 +13,8 @@ const titles: Record<SignedOutReason, string> = {
 }
 
 const explanations: Record<SignedOutReason, string> = {
-  'initial': 'Sign in with the operator password to see backups, hosts and settings.',
-  'signed-out': 'Nothing from your session is shown on this page any more.',
+  'initial': 'Enter the operator password to see backups, hosts and settings.',
+  'signed-out': 'Nothing from your session is shown on this page any more. Sign in again to continue.',
   'expired': 'The controller no longer accepts this session, so private screens were closed. Sign in again to continue.',
   'other-tab': 'Private screens were closed in this tab too. Sign in again to continue.',
 }
@@ -32,16 +31,16 @@ export function SignedOutShell({ children }: { children: ReactNode }) {
   )
 }
 
-export function SignedOut({ reason = 'signed-out', remoteLogout, onSignIn, children }: {
+export function SignedOut({ reason = 'signed-out', remoteLogout, children }: {
   reason?: SignedOutReason
   remoteLogout?: RemoteLogout
-  onSignIn?: () => void
   children?: ReactNode
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
-    document.title = 'Signed out | Pangolin Backup & Move'
-    heading.current?.focus()
+    document.title = (reason === 'initial' ? 'Sign in' : 'Signed out') + ' | Pangolin Backup & Move'
+    // After a sign out, focus moves to the heading so screen readers announce what happened.
+    if (reason !== 'initial') heading.current?.focus()
   }, [reason])
 
   return (
@@ -54,12 +53,10 @@ export function SignedOut({ reason = 'signed-out', remoteLogout, onSignIn, child
         <span className="sr-only" role="status">{titles[reason]}</span>
         {reason === 'signed-out' && remoteLogout === 'unconfirmed' && (
           <Banner type="warning" title="Sign-out not confirmed by the controller">
-            This page is cleared, but the controller did not confirm that the old sign-in stopped working. Close the browser to make sure a saved password is forgotten.
+            This page is cleared, but the controller did not confirm that the old sign-in stopped working. Close the browser if it may still remember the password.
           </Banner>
         )}
-        {children ?? (onSignIn && (
-          <div><Button type="button" startIcon={LogIn} onClick={onSignIn}>Sign in again</Button></div>
-        ))}
+        {children ?? <LoginCard focusOnOpen={reason === 'initial'} />}
       </Card>
     </SignedOutShell>
   )

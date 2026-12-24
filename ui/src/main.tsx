@@ -32,7 +32,7 @@ import { ControllerReleaseNote, useControllerRelease } from './ControllerRelease
 import { OperationBanner } from './OperationBanner'
 import { SessionOrigin } from './SessionOrigin'
 import { logoutSession } from './api'
-import { beginSession, endSession, getSession, showSignedOut, subscribeSession, watchSessionAcrossTabs } from './auth'
+import { beginSession, clientHeaders, endSession, getSession, showSignedOut, subscribeSession, watchSessionAcrossTabs } from './auth'
 import { SignedOut } from './SignedOut'
 import { readOverview, type ControllerOverview } from './controller'
 
@@ -405,7 +405,7 @@ function App() {
 async function checkSession(): Promise<boolean | undefined> {
   try {
     const response = await fetch('/api/v1/session', {
-      credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000),
+      credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', ...clientHeaders }, signal: AbortSignal.timeout(8000),
     })
     if (response.status === 401) return false
     if (!response.ok) return undefined
@@ -447,13 +447,13 @@ function AuthBoundary() {
   if (session.status === 'signed-in') return <App key={session.generation} />
   if (session.status === 'checking') {
     return checkFailed ? (
-      <SignedOut reason="initial" onSignIn={() => setCheckFailed(false)}>
+      <SignedOut reason="initial">
         <Text role="alert">The controller could not be reached. Check that it is running, then try again.</Text>
         <div><Button type="button" onClick={() => setCheckFailed(false)}>Try again</Button></div>
       </SignedOut>
     ) : <span className="sr-only" role="status">Checking your sign-in</span>
   }
-  return <SignedOut reason={session.reason} remoteLogout={session.remoteLogout} onSignIn={() => location.reload()} />
+  return <SignedOut reason={session.reason} remoteLogout={session.remoteLogout} />
 }
 
 const root = document.getElementById('root')

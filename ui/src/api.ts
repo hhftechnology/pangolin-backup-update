@@ -1,4 +1,4 @@
-import { apiFetch, endSession, settleRemoteLogout } from './auth'
+import { apiFetch, beginSession, clientHeaders, endSession, settleRemoteLogout } from './auth'
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -77,7 +77,7 @@ export async function logoutSession(): Promise<void> {
   endSession('signed-out', 'pending')
   try {
     const response = await fetch('/api/v1/logout', {
-      method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' },
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', ...clientHeaders },
       signal: AbortSignal.timeout(8000),
     })
     const raw: unknown = await response.json().catch(() => null)
@@ -87,6 +87,38 @@ export async function logoutSession(): Promise<void> {
   } catch {
     settleRemoteLogout('unconfirmed')
   }
+}
+
+export type SignInResult =
+  | { ok: true }
+  | { ok: false; kind: 'password' | 'limited' | 'origin' | 'unavailable' | 'network'; message: string; expectedOrigin?: string }
+
+/** Signs in with the operator password and starts a fresh session. The password is never stored. */
+export async function signIn(password: string, signal?: AbortSignal): Promise<SignInResult> {
+  let response: Response
+  try {
+    response = await fetch('/api/v1/login', {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...clientHeaders },
+      body: JSON.stringify({ password }),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
+    })
+  } catch {
+    return { ok: false, kind: 'network', message: 'The controller could not be reached. Check that it is running, then try again.' }
+  }
+  if (response.ok) {
+    beginSession()
+    return { ok: true }
+  }
+  const problem = await parseProblem(response, 'The controller could not sign you in. Try again.')
+  if (response.status === 401) return { ok: false, kind: 'password', message: 'That password is not correct. Check the operator password and try again.' }
+  if (response.status === 429) return { ok: false, kind: 'limited', message: 'Too many attempts. Wait a few seconds before you try again.' }
+  if (response.status === 403) {
+    return { ok: false, kind: 'origin', message: problem.expectedOrigin
+      ? 'Sign in from ' + problem.expectedOrigin + '. The controller only accepts sign-in from its own address.'
+      : 'The controller only accepts sign-in from its own address.', expectedOrigin: problem.expectedOrigin }
+  }
+  return { ok: false, kind: 'unavailable', message: problem.message }
 }
 
 export type HealthArchiveSummary = {

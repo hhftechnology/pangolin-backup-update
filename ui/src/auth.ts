@@ -24,6 +24,8 @@ export type SessionSnapshot = {
 type Listener = () => void
 
 const channelName = 'pabu-session'
+/** Marks dashboard requests so the controller never answers with the browser's native sign-in box. */
+export const clientHeaders = { 'X-Requested-With': 'pabu-ui' } as const
 const storagePrefix = 'pabu-'
 // Keys that hold no controller data and may outlive a session.
 const keptStorageKeys = new Set(['pangolin-backup-move-theme'])
@@ -138,7 +140,9 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
   const current = controller.signal
   if (snapshot.status !== 'signed-in' || current.aborted) throw new SessionEndedError()
   const signal = init.signal ? AbortSignal.any([init.signal, current]) : current
-  const response = await fetch(input, { credentials: 'same-origin', cache: 'no-store', ...init, signal })
+  const headers = new Headers(init.headers)
+  headers.set('X-Requested-With', clientHeaders['X-Requested-With'])
+  const response = await fetch(input, { credentials: 'same-origin', cache: 'no-store', ...init, headers, signal })
   if (generation !== snapshot.generation || current.aborted) {
     void response.body?.cancel().catch(() => undefined)
     throw new SessionEndedError()

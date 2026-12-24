@@ -72,6 +72,15 @@ describe('operator session boundary', () => {
     expect(signal.aborted).toBe(true)
   })
 
+  it('marks dashboard requests so the controller never answers with a native sign-in box', async () => {
+    beginSession()
+    let headers: Headers | undefined
+    vi.stubGlobal('fetch', vi.fn(async (_: string, init: RequestInit) => { headers = new Headers(init.headers); return new Response('{}') }))
+    await apiFetch('/api/v1/overview', { headers: { Accept: 'application/json' } })
+    expect(headers?.get('X-Requested-With')).toBe('pabu-ui')
+    expect(headers?.get('Accept')).toBe('application/json')
+  })
+
   it('clears tab storage but keeps the theme', () => {
     const session = new MemoryStorage()
     const local = new MemoryStorage()
