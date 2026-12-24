@@ -115,7 +115,7 @@ export function ManagedMigration({ draft, digest, dashboard }: { draft: Rehearsa
   return <div className="flex min-w-0 flex-col gap-3 wrap-anywhere">
     <Heading level={4} size="base">Move the live stack</Heading>
     <Text>This operation stops the source, verifies an offline copy and starts the destination. DNS changes require current recovery proof, trusted dashboard HTTPS, matching resource markers, recent Newt handshakes and CrowdSec enforcement when enabled.</Text>
-    <Text color="subtle">Use a separate controller over HTTPS or localhost. Both hosts need Docker Compose, non-root SSH with passwordless sudo, GNU tools and free disk space. Both hosts need Python 3.8 or newer. The source needs a trusted /opt/pangolin project named pangolin with local bind mounts, no symlinks or external data. The destination must be empty. Mounted rehearsal credentials are optional.</Text>
+    <Text color="subtle">Use a separate controller over HTTPS or localhost. Both hosts need Docker Compose, non-root SSH with root access through the pabu-host helper (Hosts & DNS shows how to set it up), GNU tools and free disk space. Both hosts need Python 3.8 or newer. The source needs a trusted /opt/pangolin project named pangolin with local bind mounts, no symlinks or external data. The destination must be empty. Mounted rehearsal credentials are optional.</Text>
     <Text color="subtle">Select every source record. Use individual Cloudflare DNS-only A names, one address per name, matching the public SSH IPv4 addresses. Include the dashboard. Freeze other changes and keep an independent backup.</Text>
     {problem && <Banner type="warning" title={problem} />}
     {checks && <div className="flex flex-col gap-3">
@@ -141,11 +141,11 @@ export function ManagedMigration({ draft, digest, dashboard }: { draft: Rehearsa
         <Field label={'Source key · ' + draft.source.ip}><FileInput name="source" required disabled={busy} /></Field>
         <Field label={'Destination key · ' + draft.destination.ip}><FileInput name="destination" required disabled={busy} /></Field>
         {!access ? <>
-          <Text>Check both SSH logins and sudo access, the unused /opt/pangolin folder and matching owner and group IDs. This check makes no changes.</Text>
+          <Text>Check both SSH logins and root access, the unused /opt/pangolin folder and matching owner and group IDs. This check makes no changes.</Text>
           <div><Button type="submit" disabled={busy}>{busy ? 'Checking access…' : 'Check destination access'}</Button></div>
         </> : <>
         <Heading level={5} size="base">Confirm destination access</Heading>
-        <Text>{draft.destination.ip} · {access.path} · SSH user {access.sshUser} with sudo</Text>
+        <Text>{draft.destination.ip} · {access.path} · SSH user {access.sshUser} with root access</Text>
         <Text>Owner {access.owner} (UID {access.uid}) · Group {access.group} (GID {access.gid}) · Mode {access.mode}</Text>
         <Checkbox checked={accepted} disabled={busy} onCheckedChange={v => { setAccepted(v === true); setConfirmation('') }}
           label="I confirm this destination folder, SSH user, owner, group and permissions" />
