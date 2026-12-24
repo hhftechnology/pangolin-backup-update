@@ -51,11 +51,11 @@ func (s failingArchive) ReserveScopedStageArchive(ctx context.Context, id string
 	return s.Store.ReserveScopedStageArchive(ctx, id, at, scope)
 }
 
-func (s failingArchive) FinishStageArchiveWithCleanup(ctx context.Context, id, digest string, warn bool, at time.Time) error {
+func (s failingArchive) FinishStageArchiveResult(ctx context.Context, id, digest string, warn bool, failure string, at time.Time) error {
 	if s.fail == "finish" {
 		return io.ErrUnexpectedEOF
 	}
-	return s.Store.FinishStageArchiveWithCleanup(ctx, id, digest, warn, at)
+	return s.Store.FinishStageArchiveResult(ctx, id, digest, warn, failure, at)
 }
 
 func (s failingArchive) RetireMissingArchive(ctx context.Context, id, scope, digest string, at time.Time) error {
@@ -156,7 +156,7 @@ func TestBasicArchiveStoreSupportsOnlyItsEnrolledOperations(t *testing.T) {
 	if err := a.db.ReserveScopedStageArchive(ctx, "another", time.Now(), a.scope); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.finishStageArchive(ctx, "another", "", "", time.Now()); err != nil {
+	if err := a.finishStageArchive(ctx, "another", "", "", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	const path = "/staged-archives/keeper/"

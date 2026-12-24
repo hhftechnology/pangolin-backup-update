@@ -46,6 +46,9 @@ type StageArchive struct {
 	FinishedAt       *time.Time `json:"finishedAt,omitempty"`
 	ReviewedAt       *time.Time `json:"reviewedAt,omitempty"`
 	CiphertextSHA256 string     `json:"ciphertextSHA256,omitempty"`
+	// Failure is the CaptureFailures reason of an unconfirmed attempt that
+	// ended with a known error. It is empty for an interrupted attempt.
+	Failure string `json:"failure,omitempty"`
 }
 
 type StageArchiveEntry struct {
@@ -59,7 +62,8 @@ type StageArchiveEntry struct {
 const archiveEntrySelect = `
  SELECT a.stage_id, a.status, a.substatus, a.started_at, a.finished_at, a.reviewed_at, a.ciphertext_sha256,
    EXISTS(SELECT 1 FROM stage_archive_protection p WHERE p.stage_id = a.stage_id AND p.ciphertext_sha256 = a.ciphertext_sha256), a.retention_scope,
-   (SELECT q.moved_at FROM archive_quarantine_ledger q WHERE q.stage_id=a.stage_id AND q.scope=a.retention_scope AND q.digest=a.ciphertext_sha256)
+   (SELECT q.moved_at FROM archive_quarantine_ledger q WHERE q.stage_id=a.stage_id AND q.scope=a.retention_scope AND q.digest=a.ciphertext_sha256),
+   a.failure
  FROM stage_archive a`
 
 func (s *Store) StageArchive(ctx context.Context, id string) (*StageArchive, error) {
@@ -130,10 +134,12 @@ func scanArchiveEntry(row archiveScanner) (StageArchiveEntry, error) {
 	var protected bool
 	var scope sql.NullString
 	var moved sql.NullInt64
-	entry, err := readArchiveRow(row, &protected, &scope, &moved)
+	var failure string
+	entry, err := readArchiveRow(row, &protected, &scope, &moved, &failure)
 	if err != nil {
 		return StageArchiveEntry{}, err
 	}
+	entry.Failure = failure
 	entry.Protected = protected
 	entry.RetentionScope = scope.String
 	if moved.Valid {
@@ -234,8 +240,15 @@ func (s *Store) FinishStageArchive(ctx context.Context, id string, ciphertextSHA
 
 // FinishStageArchiveWithCleanup records a sealed digest even when post-publish
 // temporary file cleanup raised a warning, setting substatus='cleanup_warning' (B-7).
-func (s *Store) FinishStageArchiveWithCleanup(ctx context.Context, id string, ciphertextSHA256 string, cleanupWarning bool, now time.Time) (resultErr error) {
-	if !ValidStageID(id) || now.IsZero() {
+func (s *Store) FinishStageArchiveWithCleanup(ctx context.Context, id string, ciphertextSHA256 string, cleanupWarning bool, now time.Time) error {
+	return s.FinishStageArchiveResult(ctx, id, ciphertextSHA256, cleanupWarning, "", now)
+}
+
+// FinishStageArchiveResult records an attempt's result. A failed attempt
+// (no digest) may carry one of CaptureFailures, which is stored on the
+// attempt and as the subject of its backup_unconfirmed audit event.
+func (s *Store) FinishStageArchiveResult(ctx context.Context, id string, ciphertextSHA256 string, cleanupWarning bool, failure string, now time.Time) (resultErr error) {
+	if !ValidStageID(id) || now.IsZero() || (failure != "" && (ciphertextSHA256 != "" || !ValidCaptureFailure(failure))) {
 		return errors.New("invalid stage archive completion")
 	}
 	status, substatus := "unconfirmed", ""
@@ -255,8 +268,8 @@ func (s *Store) FinishStageArchiveWithCleanup(ctx context.Context, id string, ci
 	}
 	defer finishTx(tx, &resultErr)
 	result, err := tx.ExecContext(ctx, `
-	 UPDATE stage_archive SET status = ?, substatus = ?, finished_at = ?, ciphertext_sha256 = ? WHERE stage_id = ? AND status = 'reserved'
-	`, status, substatus, now.UTC().Format(time.RFC3339Nano), digest, id)
+	 UPDATE stage_archive SET status = ?, substatus = ?, finished_at = ?, ciphertext_sha256 = ?, failure = ? WHERE stage_id = ? AND status = 'reserved'
+	`, status, substatus, now.UTC().Format(time.RFC3339Nano), digest, failure, id)
 	if err != nil {
 		return fmt.Errorf("record archive result: %w", err)
 	}
@@ -271,7 +284,7 @@ func (s *Store) FinishStageArchiveWithCleanup(ctx context.Context, id string, ci
 	if IsScheduledArchiveID(id) {
 		action = "scheduled_" + action
 	}
-	if err := s.writeAuditSubjectAt(ctx, tx, action, "", now); err != nil {
+	if err := s.writeAuditSubjectAt(ctx, tx, action, failure, now); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

@@ -8,6 +8,7 @@ export type ArchiveAttempt = {
   finishedAt?: string
   reviewedAt?: string
   ciphertextSHA256?: string
+  failure?: string
 }
 
 export type RetentionHold =
@@ -90,6 +91,7 @@ function attempt(value: unknown): value is ArchiveAttempt {
   return isRecord(value) && (value.status === 'reserved' || value.status === 'sealed' || value.status === 'unconfirmed') &&
     isValidDateStamp(value.startedAt) &&
     (value.substatus === undefined || typeof value.substatus === 'string') &&
+    (value.failure === undefined || (typeof value.failure === 'string' && value.status === 'unconfirmed')) &&
     (value.reviewedAt === undefined || isValidDateStamp(value.reviewedAt)) &&
     (value.status === 'reserved' ? value.finishedAt === undefined : isValidDateStamp(value.finishedAt)) &&
     (value.ciphertextSHA256 === undefined || (value.status === 'sealed' && isValidSha256(value.ciphertextSHA256)))

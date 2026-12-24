@@ -495,12 +495,14 @@ func (s *BackupSchedule) captureAt(ctx context.Context, id string, now time.Time
 	capture, cancel := context.WithTimeout(ctx, s.archive.effectiveCaptureTimeout())
 	digest, substatus, err := s.captureArchiveDetailed(capture, id)
 	cancel()
+	var failed captureFailure
 	if err != nil {
 		digest = ""
+		failed = logCaptureFailure(id, err)
 	}
 	cleanup, done := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer done()
-	finishErr := s.archive.finishStageArchive(cleanup, id, digest, substatus, time.Now())
+	finishErr := s.archive.finishStageArchive(cleanup, id, digest, substatus, failed.Reason, time.Now())
 	sealed := err == nil && finishErr == nil && digest != ""
 	if sealed {
 		s.archive.exportLedgerSnapshot(context.WithoutCancel(ctx))
