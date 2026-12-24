@@ -3,7 +3,7 @@
 !go.sum
 !cmd/**/*.go
 !internal/**/*.go
-!internal/controller/managed_upgrade.py
+!internal/hostops/upgrade.py
 **/*_test.go
 !ui/package.json
 !ui/pnpm-lock.yaml
