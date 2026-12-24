@@ -104,7 +104,7 @@ func Digest() string {
 	h := sha256.New()
 	for _, name := range Names() {
 		op := operations[name]
-		fmt.Fprintf(h, "%s\x00%d\x00%d\x00%s\x00", name, op.kind, len(op.script), op.script)
+		_, _ = fmt.Fprintf(h, "%s\x00%d\x00%d\x00%s\x00", name, op.kind, len(op.script), op.script)
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }

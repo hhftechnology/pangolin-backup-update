@@ -18,7 +18,8 @@ func TestCatalogIsFixedAndValidated(t *testing.T) {
 	if len(Names()) != len(operations) || !slices.IsSorted(Names()) {
 		t.Fatal("names are not the sorted catalogue")
 	}
-	if len(Digest()) != 16 || Digest() != Digest() || hostcheck.HelperDigest != Digest() {
+	first := Digest()
+	if len(first) != 16 || first != Digest() || hostcheck.HelperDigest != first {
 		t.Fatal("digest is not stable or not shared with the probe")
 	}
 	if name, ok := MoveOperation(InstallBackup); !ok || name != "move-install-backup" {

@@ -227,12 +227,10 @@ var HelperRelease = ""
 
 var releasePattern = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$`)
 
-// sudoers is the administrator command that installs the pabu-host helper,
-// lists the Pangolin folder it may act on, and lets the SSH user run only the
-// helper through sudo. visudo checks the rule before replacing the drop-in,
-// so it also replaces an older rule that allowed every command.
-func sudoers(user string) string { return helperSetup(Facts{}, user, DefaultStack) }
-
+// helperSetup is the administrator command that installs the pabu-host
+// helper, lists the Pangolin folder it may act on, and lets the SSH user run
+// only the helper through sudo. visudo checks the rule before replacing the
+// drop-in, so it also replaces an older rule that allowed every command.
 func helperSetup(f Facts, user, dir string) string {
 	if !userPattern.MatchString(user) || user == "root" {
 		user = "<ssh-user>"
