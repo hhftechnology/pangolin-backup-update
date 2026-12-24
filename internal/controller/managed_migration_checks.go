@@ -7,6 +7,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"net/netip"
 
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostops"
 	"github.com/hhftechnology/pangolin-backup-update/internal/migration"
 	"github.com/hhftechnology/pangolin-backup-update/internal/rescueproof"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
@@ -80,39 +81,11 @@ func parseMoveChecks(raw string, d *state.RehearsalDraft) (moveChecks, bool) {
 
 // A healthy dashboard cannot substitute for a connected, enrolled WireGuard
 // peer. Check against each host's own clock and the actual Compose services.
-const checkPeers = `cd "$S"
-python3 -I -c '
-import hashlib,json,subprocess,sys,time
-def compose(*args):
-    return subprocess.check_output(["docker","compose",*args], text=True, timeout=12)
-checks=json.load(sys.stdin)
-services=json.loads(compose("config","--format","json"))["services"]
-running=set(compose("ps","--status","running","--services").splitlines())
-if set(services)!=running: sys.exit(1)
-guards=[k for k,v in services.items() if k=="crowdsec" or "crowdsecurity/crowdsec" in v.get("image","")]
-if guards != (["crowdsec"] if checks.get("crowdSecDenySHA256") else []): sys.exit(1)
-rows=compose("exec","-T","gerbil","wg","show","wg0","latest-handshakes")
-now=int(time.time())
-peers={hashlib.sha256(k.encode()).hexdigest() for k,t in (line.split() for line in rows.splitlines()) if 0 <= now-int(t) <= 180}
-for r in checks["routes"]:
-    if r.get("newtPeerSHA256") and r["newtPeerSHA256"] not in peers: sys.exit(1)
-'`
+const checkPeers = hostops.CheckPeers
 
 // The old VPS is a separately provisioned denied client. Pin the destination
 // address while retaining the original Host and SNI. Do not follow redirects.
-const checkDenial = `python3 -I -c '
-import hashlib,http.client,json,socket,ssl,sys
-ip,source,checks=json.load(sys.stdin)
-for r in checks["routes"]:
-    host=r["hostname"]
-    with socket.create_connection((ip,443),timeout=6,source_address=(source,0)) as sock:
-        with ssl.create_default_context().wrap_socket(sock,server_hostname=host) as tls:
-            tls.sendall(("GET "+r["path"]+" HTTP/1.1\r\nHost: "+host+"\r\nConnection: close\r\n\r\n").encode("ascii"))
-            res=http.client.HTTPResponse(tls)
-            res.begin()
-            body=res.read(262145)
-            if res.status!=403 or not 0<len(body)<=262144 or hashlib.sha256(body).hexdigest()!=checks["crowdSecDenySHA256"]: sys.exit(1)
-'`
+const checkDenial = hostops.CheckDenial
 
 func (p movePlan) verify(ctx context.Context, ip string, host moveHost) bool {
 	c := p.checks

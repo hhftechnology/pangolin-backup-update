@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostops"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
@@ -136,8 +137,8 @@ func approvedUpgrade(report upstream.Report, installed, target string) bool {
 	return report.Status == upstream.UpdateAvailable && report.SameMajor && report.Installed == installed && report.Latest == target && upstream.ValidInstalled(target)
 }
 
-//go:embed managed_upgrade.py
-var upgradeScript string
+// upgradeScript is the fixed upgrade, shared with the pabu-host helper.
+var upgradeScript = hostops.UpgradeScript
 
 // upgradeDial opens the TCP connection for an upgrade. Tests replace it.
 var upgradeDial = func(ctx context.Context, address string) (net.Conn, error) {
@@ -187,6 +188,7 @@ func runUpgrade(ctx context.Context, host state.Host, peer enrollment, signer ss
 	if hostcheck.NeedsSudo(facts) {
 		command = "sudo -n python3 -I -"
 	}
+	helper := hostcheck.UsesHelper(facts)
 	session, err := client.NewSession()
 	if err != nil {
 		return "connection_failed", &rec
@@ -199,6 +201,14 @@ func runUpgrade(ctx context.Context, host state.Host, peer enrollment, signer ss
 		return "preflight_failed", &rec
 	}
 	session.Stdin = strings.NewReader("old, target, job, stack = '" + installed + "', '" + target + "', '" + id + "', '" + stack + "'\n" + upgradeScript)
+	if helper {
+		// The helper carries the script. Only the validated values travel.
+		if command, err = hostops.Invocation("upgrade", stack, installed, target, id); err != nil {
+			_ = session.Close()
+			return "preflight_failed", &rec
+		}
+		session.Stdin = nil
+	}
 	// Only the fixed script's exit status is accepted. Discard diagnostics.
 	var receipt bytes.Buffer
 	session.Stdout = &upgradeReceipt{buf: &receipt}

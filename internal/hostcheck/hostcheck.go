@@ -22,17 +22,35 @@ osr() { sed -n "s/^$1=//p" /etc/os-release 2>/dev/null | head -n 1 | tr -d '"' |
 v os_id "$(osr ID)"
 v os_like "$(osr ID_LIKE)"
 v os_version "$(osr VERSION_ID)"
+v arch "$(uname -m)"
+d=/opt/pangolin
+p=${d%/*}
 uid=$(id -u)
-v uid "$uid"
+H=/usr/local/libexec/pabu-host
+if [ "$uid" != 0 ] && [ -z "$PABU_VIA_HELPER" ] && [ -x "$H" ] && command -v sudo >/dev/null 2>&1; then
+  hs=$(sudo -n "$H" root check "$d" @HELPER_DIGEST@ 2>/dev/null) || hs=denied
+  case "$hs" in
+    ok) exec sudo -n "$H" root probe "$d";;
+    stale|stack|config|denied) v helper "$hs";;
+    *) v helper unknown;;
+  esac
+elif [ -z "$PABU_VIA_HELPER" ]; then
+  v helper missing
+fi
 R=""
-if [ "$uid" = 0 ]; then
+if [ -n "$PABU_VIA_HELPER" ] && [ "$uid" = 0 ]; then
+  v uid "${SUDO_UID:-unknown}"
+  v helper ok
+  v sudo helper
+elif [ "$uid" = 0 ]; then
+  v uid 0
   v sudo root
 elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-  v sudo ok; R="sudo -n"
+  v uid "$uid"; v sudo ok; R="sudo -n"
 elif command -v sudo >/dev/null 2>&1; then
-  v sudo password
+  v uid "$uid"; v sudo password
 else
-  v sudo missing
+  v uid "$uid"; v sudo missing
 fi
 if command -v python3 >/dev/null 2>&1; then
   v python "$(python3 -I -c 'import sys;print("%d.%d"%sys.version_info[:2])' 2>/dev/null || echo broken)"
@@ -59,8 +77,6 @@ if ports=$($R ss -Hlnut 'sport = :80 or sport = :443 or sport = :51820 or sport 
   v ss ok
   if [ -z "$ports" ]; then v ports free; else v ports busy; fi
 else v ss missing; fi
-d=/opt/pangolin
-p=${d%/*}
 v stack_dir "$d"
 if $R test -e "$p/.pabu-stage" || $R test -L "$p/.pabu-stage"; then v stage busy; else v stage free; fi
 if $R test -e "$p/.pabu-source" || $R test -L "$p/.pabu-source"; then v source busy; else v source free; fi
@@ -205,19 +221,59 @@ func install(family, what string) string {
 	return "Install " + names[what] + " with your distribution's package manager."
 }
 
-// sudoers is the one-line administrator command that lets the SSH user run
-// the controller's scripts without a password. The scripts start Bash and
-// Python as root, so a narrower command list would not limit what they can
-// do. visudo checks the entry before installing it with mode 0440.
-func sudoers(user string) string {
+// HelperRelease is the controller's release version, used to download the
+// matching pabu-host helper. It stays empty for a development build.
+var HelperRelease = ""
+
+var releasePattern = regexp.MustCompile(`^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$`)
+
+// sudoers is the administrator command that installs the pabu-host helper,
+// lists the Pangolin folder it may act on, and lets the SSH user run only the
+// helper through sudo. visudo checks the rule before replacing the drop-in,
+// so it also replaces an older rule that allowed every command.
+func sudoers(user string) string { return helperSetup(Facts{}, user, DefaultStack) }
+
+func helperSetup(f Facts, user, dir string) string {
 	if !userPattern.MatchString(user) || user == "root" {
 		user = "<ssh-user>"
 	}
-	return fmt.Sprintf("echo '%s ALL=(ALL) NOPASSWD:ALL' | sudo EDITOR='tee' visudo -f /etc/sudoers.d/pangolin-backup", user)
+	if !ValidStackPath(dir) {
+		dir = DefaultStack
+	}
+	arch := "amd64"
+	if f["arch"] == "aarch64" || f["arch"] == "arm64" {
+		arch = "arm64"
+	}
+	file := "pabu-host"
+	get := ""
+	if releasePattern.MatchString(HelperRelease) {
+		file = "pabu-host-linux-" + arch
+		base := "https://github.com/hhftechnology/pangolin-backup-update/releases/download/v" + HelperRelease + "/"
+		get = "cd \"$(mktemp -d)\" && curl -fsSLO " + base + file + " -fsSLO " + base + "SHA256SUMS.txt && grep ' ./" + file + "$' SHA256SUMS.txt | sha256sum -c - && "
+	}
+	return get + "sudo install -D -o root -g root -m 0755 " + file + " /usr/local/libexec/pabu-host" +
+		" && sudo install -d -o root -g root -m 0755 /etc/pabu-host" +
+		" && echo '{\"stacks\":[\"" + dir + "\"]}' | sudo tee /etc/pabu-host/root.json >/dev/null" +
+		" && echo '" + user + " ALL=(root) NOPASSWD: /usr/local/libexec/pabu-host root *' | sudo EDITOR='tee' visudo -f /etc/sudoers.d/pangolin-backup"
 }
 
-// SudoNote explains what the sudoers command grants, beside the command.
-const SudoNote = "Run this once as an administrator. It lets the SSH user run commands as root without a password, which backups, updates and moves need."
+// SudoNote explains what the helper setup grants, beside the command.
+const SudoNote = "Run this once as an administrator. It installs the pabu-host helper and lets the SSH user run only that helper as root, for the backup, update and move steps this dashboard knows. It does not allow other commands."
+
+// helperDetail explains why an installed helper could not be used.
+func helperDetail(f Facts, dir string) string {
+	switch f["helper"] {
+	case "stale":
+		return "The pabu-host helper on this VPS comes from another release. Install the one that matches this dashboard."
+	case "stack":
+		return "The pabu-host helper does not list " + dir + " in /etc/pabu-host/root.json."
+	case "config":
+		return "/etc/pabu-host/root.json is missing, not valid, or can be changed by someone other than root."
+	case "denied":
+		return "The pabu-host helper is installed, but sudo does not let the SSH user run it without a password."
+	}
+	return ""
+}
 
 func addUser(family string) string {
 	if family == "debian" {
@@ -275,21 +331,27 @@ func Evaluate(f Facts, user string) Result {
 	if !sqlite.OK {
 		sqlite.Fix = install(family, "python")
 	}
-	sudoCheck := Check{ID: "sudo", Label: "Passwordless sudo for the SSH user", OK: f["sudo"] == "ok"}
+	fix := helperSetup(f, user, dir)
+	sudoCheck := Check{ID: "sudo", Label: "Root access for the SSH user through the pabu-host helper", OK: f["sudo"] == "ok" || f["sudo"] == "helper"}
 	switch f["sudo"] {
+	case "helper":
+		sudoCheck.Detail = "Through the pabu-host helper, limited to this dashboard's steps"
+	case "ok":
+		sudoCheck.Detail = "Full passwordless sudo works. The pabu-host helper allows only this dashboard's steps."
+		if d := helperDetail(f, dir); d != "" {
+			sudoCheck.Detail += " " + d
+		}
 	case "root":
 		sudoCheck.Detail = "Signed in as root"
-	case "password":
-		sudoCheck.Detail = "sudo asks for a password. " + SudoNote
-		sudoCheck.Fix = sudoers(user)
 	case "missing":
 		sudoCheck.Detail = "sudo is not installed"
 		sudoCheck.Fix = install(family, "sudo")
 	default:
-		if !sudoCheck.OK {
-			sudoCheck.Detail = SudoNote
-			sudoCheck.Fix = sudoers(user)
+		sudoCheck.Detail = SudoNote
+		if d := helperDetail(f, dir); d != "" {
+			sudoCheck.Detail = d + " " + SudoNote
 		}
+		sudoCheck.Fix = fix
 	}
 	uid, validUID := number(f, "uid")
 	nonRoot := Check{ID: "non_root", Label: "A non-root SSH user", OK: !root && validUID && uid > 0}
@@ -306,7 +368,7 @@ func Evaluate(f Facts, user string) Result {
 		docker.OK, docker.Detail = true, "Usable through sudo"
 	case "denied":
 		docker.Detail = "Installed, but the SSH user cannot use it"
-		docker.Fix = sudoers(user)
+		docker.Fix = fix
 	case "down":
 		docker.Detail = "Installed, but the Docker service is not running"
 		docker.Fix = "sudo systemctl enable --now docker"
@@ -392,14 +454,14 @@ func Evaluate(f Facts, user string) Result {
 		db.OK, db.Detail = true, "Readable through sudo"
 	case "unreadable":
 		db.Detail = "The SSH user cannot read " + dir + "/config/db/db.sqlite"
-		db.Fix = sudoers(user)
+		db.Fix = fix
 	default:
 		db.Detail = dir + "/config/db/db.sqlite was not found"
 		db.Fix = "Use the SQLite edition of Pangolin, installed in " + dir + "."
 	}
 	write := Check{ID: "stack_write", Label: "Stack folder is writable", OK: f["stack_write"] == "ok" || f["stack_write"] == "sudo"}
 	if !write.OK {
-		write.Fix = sudoers(user)
+		write.Fix = fix
 	}
 	links := Check{ID: "config_links", Label: "No symbolic links in " + dir + "/config", OK: f["config_links"] == "no"}
 	if f["config_links"] == "yes" {
@@ -407,7 +469,7 @@ func Evaluate(f Facts, user string) Result {
 		links.Fix = "List them with: sudo find " + dir + "/config -type l   then replace each with the real file or folder."
 	} else if !links.OK {
 		links.Detail = "Could not inspect " + dir + "/config"
-		links.Fix = sudoers(user)
+		links.Fix = fix
 	}
 	// Backups copy the config folder too. Only a confirmed link blocks them,
 	// since a backup that cannot inspect the folder still tries and reports.
@@ -422,7 +484,7 @@ func Evaluate(f Facts, user string) Result {
 		size, ok := number(f, key)
 		if !ok || !freeOK || size > 1<<60 {
 			c.Detail = "Could not measure the stack size and free space"
-			c.Fix = sudoers(user)
+			c.Fix = fix
 			return c
 		}
 		need := size*factor + 1<<30
@@ -443,7 +505,7 @@ func Evaluate(f Facts, user string) Result {
 
 	// The administrator's Python can differ from the SSH user's interpreter.
 	sqliteFor := func(sudo bool) Check {
-		if sudo && sqlite.OK && (f["sudo"] != "ok" || f["sudo_sqlite"] != "ok") {
+		if sudo && sqlite.OK && !UsesHelper(f) && (f["sudo"] != "ok" || f["sudo_sqlite"] != "ok") {
 			return Check{ID: "sudo_sqlite", Label: "Python 3.8+ with sqlite3 under sudo", Fix: install(family, "python")}
 		}
 		return sqlite
@@ -499,6 +561,15 @@ func NeedsSudo(f Facts) bool {
 // DatabaseNeedsSudo reports whether the backup snapshot must use sudo.
 func DatabaseNeedsSudo(f Facts) bool { return f["uid"] != "0" && f["db"] == "sudo" }
 
+// HelperDigest identifies the controller's scripts. The probe hands over to
+// the pabu-host helper only when the helper carries the same scripts. The
+// hostops package sets it.
+var HelperDigest = "none"
+
+// UsesHelper reports that the probe ran through the pabu-host helper, so
+// every root operation must go through the helper too.
+func UsesHelper(f Facts) bool { return f["sudo"] == "helper" }
+
 // DefaultStack is where Pangolin's official installer puts the stack.
 const DefaultStack = "/opt/pangolin"
 
@@ -541,6 +612,7 @@ func CommandFor(dir string) string {
 		dir = DefaultStack
 	}
 	script := strings.Replace(Script, "d=/opt/pangolin\n", "d="+dir+"\n", 1)
+	script = strings.Replace(script, "@HELPER_DIGEST@", HelperDigest, 1)
 	return "sh -c '" + strings.ReplaceAll(script, "'", `'"'"'`) + "'"
 }
 
