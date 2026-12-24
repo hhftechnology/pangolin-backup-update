@@ -149,29 +149,26 @@ var upgradeDial = func(ctx context.Context, address string) (net.Conn, error) {
 // runs the fixed upgrade script. A missing prerequisite stops it before any
 // change, and the report goes to the dashboard.
 func runUpgrade(ctx context.Context, host state.Host, peer enrollment, signer ssh.Signer, installed, target, id string) (string, *hostCheckRecord) {
-	raw, err := upgradeDial(ctx, peer.Address)
+	dial := func() (net.Conn, error) {
+		raw, err := upgradeDial(ctx, peer.Address)
+		if err != nil {
+			return nil, err
+		}
+		if err := raw.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+			_ = raw.Close()
+			return nil, err
+		}
+		return raw, nil
+	}
+	alg := ssh.SupportedAlgorithms()
+	raw, client, err := hostssh.Handshake(dial, peer.Address, ssh.ClientConfig{
+		Config: ssh.Config{KeyExchanges: alg.KeyExchanges, Ciphers: alg.Ciphers, MACs: alg.MACs},
+		User:   peer.SSHUser, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+	}, peer.HostKeyFingerprint)
 	if err != nil {
 		return "connection_failed", nil
 	}
 	defer func() { _ = raw.Close() }()
-	if raw.SetDeadline(time.Now().Add(20*time.Second)) != nil {
-		return "connection_failed", nil
-	}
-	alg := ssh.SupportedAlgorithms()
-	conn, channels, requests, err := ssh.NewClientConn(raw, peer.Address, &ssh.ClientConfig{
-		Config:            ssh.Config{KeyExchanges: alg.KeyExchanges, Ciphers: alg.Ciphers, MACs: alg.MACs},
-		HostKeyAlgorithms: alg.HostKeys, User: peer.SSHUser, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
-		HostKeyCallback: func(_ string, _ net.Addr, k ssh.PublicKey) error {
-			if ssh.FingerprintSHA256(k) != peer.HostKeyFingerprint {
-				return hostssh.ErrHostKey
-			}
-			return nil
-		},
-	})
-	if err != nil {
-		return "connection_failed", nil
-	}
-	client := ssh.NewClient(conn, channels, requests)
 	defer func() { _ = client.Close() }()
 	deadline, _ := ctx.Deadline()
 	if raw.SetDeadline(deadline) != nil {

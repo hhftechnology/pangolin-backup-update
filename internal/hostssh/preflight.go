@@ -5,7 +5,6 @@ package hostssh
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/base64"
 	json "encoding/json/v2"
 	"errors"
@@ -87,40 +86,38 @@ func Preflight(ctx context.Context, cfg Config) (Report, error) {
 		return Report{}, ErrConfig
 	}
 	var dialer net.Dialer
-	raw, err := dialer.DialContext(ctx, "tcp", address.String())
-	if err != nil {
-		return Report{}, resultError(ctx, err, ErrConnection)
-	}
-	defer func() { _ = raw.Close() }() // Best-effort cleanup; result already determined.
-	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
-	defer stop()
 	deadline, _ := ctx.Deadline() // WithTimeout always establishes a deadline.
-	if err := raw.SetDeadline(deadline); err != nil {
-		return Report{}, resultError(ctx, err, ErrConnection)
+	var stops []func() bool
+	defer func() {
+		for _, stop := range stops {
+			stop()
+		}
+	}()
+	dial := func() (net.Conn, error) {
+		raw, err := dialer.DialContext(ctx, "tcp", address.String())
+		if err != nil {
+			return nil, err
+		}
+		stops = append(stops, context.AfterFunc(ctx, func() { _ = raw.Close() }))
+		if err := raw.SetDeadline(deadline); err != nil {
+			_ = raw.Close()
+			return nil, err
+		}
+		return raw, nil
 	}
-
 	secure := ssh.SupportedAlgorithms()
 	clientConfig := ssh.ClientConfig{
-		Config:            ssh.Config{KeyExchanges: secure.KeyExchanges, Ciphers: secure.Ciphers, MACs: secure.MACs},
-		User:              cfg.User,
-		Auth:              []ssh.AuthMethod{ssh.PublicKeys(signer)},
-		HostKeyAlgorithms: secure.HostKeys,
-		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			actual := ssh.FingerprintSHA256(key)
-			if subtle.ConstantTimeCompare([]byte(actual), []byte(cfg.HostKeyFingerprint)) != 1 {
-				return ErrHostKey
-			}
-			return nil
-		},
+		Config: ssh.Config{KeyExchanges: secure.KeyExchanges, Ciphers: secure.Ciphers, MACs: secure.MACs},
+		User:   cfg.User,
+		Auth:   []ssh.AuthMethod{ssh.PublicKeys(signer)},
 	}
-	conn, incoming, requests, err := ssh.NewClientConn(raw, address.String(), &clientConfig)
+	raw, client, err := Handshake(dial, address.String(), clientConfig, cfg.HostKeyFingerprint)
 	if err != nil {
 		if errors.Is(err, ErrHostKey) {
 			return Report{}, ErrHostKey
 		}
 		return Report{}, resultError(ctx, err, ErrConnection)
 	}
-	client := ssh.NewClient(conn, incoming, requests)
 	defer func() { _ = client.Close() }()
 	session, err := client.NewSession()
 	if err != nil {

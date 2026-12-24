@@ -18,6 +18,7 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostops"
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 	"golang.org/x/crypto/ssh"
 )
@@ -180,27 +181,29 @@ func (b *remoteSource) run(ctx context.Context, command string, out io.Writer) e
 		return err
 	}
 	target := net.JoinHostPort(b.Host.IP, strconv.Itoa(int(b.Host.SSHPort)))
-	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", target)
+	var stops []func() bool
+	defer func() {
+		for _, stop := range stops {
+			stop()
+		}
+	}()
+	dial := func() (net.Conn, error) {
+		raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", target)
+		if err != nil {
+			return nil, err
+		}
+		stops = append(stops, context.AfterFunc(ctx, func() { _ = raw.Close() }))
+		return raw, nil
+	}
+	alg := ssh.SupportedAlgorithms()
+	raw, c, err := hostssh.Handshake(dial, target, ssh.ClientConfig{
+		Config: ssh.Config{KeyExchanges: alg.KeyExchanges, Ciphers: alg.Ciphers, MACs: alg.MACs},
+		User:   b.Host.SSHUser, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+	}, b.Host.HostKeyFingerprint)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = raw.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
-	defer stop()
-	alg := ssh.SupportedAlgorithms()
-	conn, ch, req, err := ssh.NewClientConn(raw, target, &ssh.ClientConfig{
-		Config: ssh.Config{KeyExchanges: alg.KeyExchanges, Ciphers: alg.Ciphers, MACs: alg.MACs},
-		User:   b.Host.SSHUser, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyAlgorithms: alg.HostKeys,
-		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			if ssh.FingerprintSHA256(key) != b.Host.HostKeyFingerprint {
-				return errors.New("unexpected host identity")
-			}
-			return nil
-		}})
-	if err != nil {
-		return err
-	}
-	c := ssh.NewClient(conn, ch, req)
 	defer func() { _ = c.Close() }()
 	s, err := c.NewSession()
 	if err != nil {

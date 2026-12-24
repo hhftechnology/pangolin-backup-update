@@ -233,18 +233,29 @@ func fixtureServer(t *testing.T, stdout, stderr string, status uint32, stall boo
 	})
 	go func() {
 		defer close(done)
-		raw, err := l.Accept()
-		if err != nil {
-			return
+		// A client that rejects the host key may connect again to ask for
+		// another kind of key, so keep accepting until one handshake works.
+		var (
+			raw      net.Conn
+			conn     *ssh.ServerConn
+			channels <-chan ssh.NewChannel
+			global   <-chan *ssh.Request
+		)
+		for {
+			var err error
+			if raw, err = l.Accept(); err != nil {
+				return
+			}
+			if err := raw.SetDeadline(time.Now().Add(8 * time.Second)); err != nil {
+				_ = raw.Close()
+				return
+			}
+			if conn, channels, global, err = ssh.NewServerConn(raw, server); err == nil {
+				break
+			}
+			_ = raw.Close()
 		}
 		defer func() { _ = raw.Close() }()
-		if err := raw.SetDeadline(time.Now().Add(8 * time.Second)); err != nil {
-			return
-		}
-		conn, channels, global, err := ssh.NewServerConn(raw, server)
-		if err != nil {
-			return
-		}
 		defer func() { _ = conn.Close() }()
 		go ssh.DiscardRequests(global)
 		for pending := range channels {
