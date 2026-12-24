@@ -160,8 +160,11 @@ func testControllerCapture(t *testing.T, bundle bool) {
 		}
 		rejected, _ := inventoryFixture(t, InventoryOptions{StageArchive: opts})
 		r := inventoryRequest(t, rejected, http.MethodPost, stageArchivePath, nil, inventoryOrigin, true)
-		got := assertDecoded[stageArchiveResponse](t, r, http.StatusOK)
-		if got.Attempt == nil || got.Attempt.Status != "unconfirmed" {
+		if r.Code != http.StatusBadGateway || !strings.Contains(r.Body.String(), `"reason":"unknown"`) {
+			t.Fatalf("a rejected bundle did not report its failure: %d %s", r.Code, r.Body.String())
+		}
+		got := assertDecoded[stageArchiveResponse](t, inventoryRequest(t, rejected, http.MethodGet, stageArchivePath, nil, "", true), http.StatusOK)
+		if got.Attempt == nil || got.Attempt.Status != "unconfirmed" || got.Attempt.Failure != "unknown" {
 			t.Fatalf("unsafe staged files were accepted: %+v", got)
 		}
 		if _, err := os.Lstat(filepath.Join(vault, "rejected-bundle.age")); !errors.Is(err, os.ErrNotExist) {

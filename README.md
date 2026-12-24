@@ -289,7 +289,7 @@ To use another port, change both the `ports` line in `compose.yml` (for example 
 | The check says `docker-compose.yml` was not found | Pangolin isn't in the folder saved for that VPS. Choose **Use this folder** if the check found it, or set **Pangolin folder** on **Hosts & DNS** yourself. |
 | Something is missing on the VPS | Run the commands shown on **Overview** or **Hosts & DNS** on that VPS, then choose **Check again**. |
 | Settings won't save | Open the dashboard at exactly the address in `PABU_PUBLIC_ORIGIN`, including the port. |
-| A backup failed | **Activity** shows what happened. Check prerequisites again, then retry from **Backups**. |
+| A backup failed | **Backups** and **Activity** say why (for example the VPS's host key changed, the database snapshot failed, or the Pangolin folder files could not be copied) and what to do next. Alerts for a failed backup carry the same reason code. Fix that, then prepare another manual backup from **Backups**. |
 
 Still stuck? Ask in the [HHF community forum](https://forum.hhf.technology/) or [open an issue](https://github.com/hhftechnology/pangolin-backup-update/issues).
 

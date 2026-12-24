@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -62,7 +63,7 @@ type stageArchiveStore interface {
 // minimal test doubles continue to satisfy stageArchiveStore cleanly.
 type stageArchiveExtendedStore interface {
 	StageArchiveEntryByID(context.Context, string) (*state.StageArchiveEntry, error)
-	FinishStageArchiveWithCleanup(context.Context, string, string, bool, time.Time) error
+	FinishStageArchiveResult(context.Context, string, string, bool, string, time.Time) error
 	ActiveManualStageID(context.Context, string) (string, error)
 	AllocateManualStageID(context.Context, string, time.Time) (string, error)
 	AcknowledgeStageArchive(context.Context, string, time.Time) error
@@ -437,27 +438,36 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), e.effectiveCaptureTimeout())
 	digest, substatus, err := e.publishDetailed(ctx, stageID)
 	cancel()
+	var failed captureFailure
 	if err != nil {
 		digest = ""
+		failed = logCaptureFailure(stageID, err)
 	}
 	// Preserve the result of an accepted attempt even if the browser closed.
 	// A crash leaves reserved (unconfirmed); we never infer the file's state
 	// or retry with the same ID after an interrupted publish.
 	cleanup, done := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
 	defer done()
-	if finishErr := e.finishStageArchive(cleanup, stageID, digest, substatus, time.Now()); finishErr != nil {
+	if finishErr := e.finishStageArchive(cleanup, stageID, digest, substatus, failed.Reason, time.Now()); finishErr != nil {
 		problem(w, http.StatusServiceUnavailable, "Archive completion could not be recorded. Check the vault before retrying")
 		return
 	}
 	if digest != "" {
 		e.exportLedgerSnapshot(context.WithoutCancel(r.Context()))
 	}
+	if failed.Reason != "" {
+		// The attempt is recorded as unconfirmed with its reason. Say so with
+		// a failure status, so neither the dashboard nor a script reads it as
+		// a saved backup.
+		problemWithReason(w, http.StatusBadGateway, failed.problem(), failed.Reason)
+		return
+	}
 	e.respond(w, cleanup)
 }
 
-func (e *stagedArchiveEndpoints) finishStageArchive(ctx context.Context, id, digest, substatus string, now time.Time) error {
+func (e *stagedArchiveEndpoints) finishStageArchive(ctx context.Context, id, digest, substatus, failure string, now time.Time) error {
 	if ext := e.extDB(); ext != nil {
-		return ext.FinishStageArchiveWithCleanup(ctx, id, digest, substatus == "cleanup_warning", now)
+		return ext.FinishStageArchiveResult(ctx, id, digest, substatus == "cleanup_warning", failure, now)
 	}
 	return e.db.FinishStageArchive(ctx, id, digest, now)
 }
@@ -487,7 +497,7 @@ func (e *stagedArchiveEndpoints) publishDetailed(ctx context.Context, id string)
 	res, err := backup.PublishEncryptedDetailed(ctx, stage, filepath.Join(e.config.VaultDirectory, id+".age"),
 		limits, e.config.Recipient)
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("%w: %w", errCaptureSeal, err)
 	}
 	substatus := ""
 	if res.CleanupErr != nil {

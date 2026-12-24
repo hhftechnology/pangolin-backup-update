@@ -128,12 +128,16 @@ func TestStageArchiveLeavesExistingArtifactUntouched(t *testing.T) {
 	h, _ := inventoryFixture(t, InventoryOptions{StageArchive: StageArchiveOptions{
 		ID: "collision", StageDirectory: source, VaultDirectory: vault, Recipient: key.Recipient().String(),
 	}})
-	made := assertDecoded[stageArchiveResponse](t, inventoryRequest(t, h, http.MethodPost, stageArchivePath, nil, inventoryOrigin, true), http.StatusOK)
-	if made.Attempt == nil || made.Attempt.Status != "unconfirmed" {
+	failed := inventoryRequest(t, h, http.MethodPost, stageArchivePath, nil, inventoryOrigin, true)
+	if failed.Code != http.StatusBadGateway || !strings.Contains(failed.Body.String(), `"reason":"seal"`) || strings.Contains(failed.Body.String(), vault) {
+		t.Fatalf("a failed capture did not report its reason: %d %s", failed.Code, failed.Body.String())
+	}
+	made := assertDecoded[stageArchiveResponse](t, inventoryRequest(t, h, http.MethodGet, stageArchivePath, nil, "", true), http.StatusOK)
+	if made.Attempt == nil || made.Attempt.Status != "unconfirmed" || made.Attempt.Failure != "seal" {
 		t.Fatalf("an occupied destination was marked sealed: %+v", made)
 	}
 	activity := inventoryRequest(t, h, http.MethodGet, "/activity", nil, "", true)
-	if activity.Code != http.StatusOK || strings.Count(activity.Body.String(), "backup_unconfirmed") != 1 ||
+	if activity.Code != http.StatusOK || strings.Count(activity.Body.String(), "backup_unconfirmed") != 1 || !strings.Contains(activity.Body.String(), `"subject":"seal"`) ||
 		strings.Contains(activity.Body.String(), "collision") || strings.Contains(activity.Body.String(), vault) {
 		t.Fatalf("unexpected redacted unconfirmed notice: %s", activity.Body.String())
 	}

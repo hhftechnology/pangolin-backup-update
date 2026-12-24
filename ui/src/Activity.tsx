@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { Banner } from './yads/components/Banner'
+import { captureFailure } from './capture-failure'
 import { Link } from './yads/components/Link'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
@@ -57,7 +58,9 @@ const labels: Record<string, string> = {
   vault_verified: 'Vault integrity checked',
 }
 
-function eventDetail(action: string) {
+function eventDetail(action: string, subject?: string) {
+  const failure = (action === 'backup_unconfirmed' || action === 'scheduled_backup_unconfirmed') ? captureFailure(subject) : undefined
+  if (failure) return `${failure.message} ${failure.next}`
   switch (action) {
     case 'scheduled_backup_sealed':
     case 'backup_sealed':
@@ -107,13 +110,14 @@ export function ActivityEvents({ entries, compact = false }: { entries: Activity
         const known = Object.hasOwn(labels, entry.action)
         const label = known ? labels[entry.action] : compact ? 'Controller event' : entry.action
         const target = known && eventTarget(entry.action)
-        const detail = eventDetail(entry.action)
+        const detail = eventDetail(entry.action, entry.subject)
+        const reason = captureFailure(entry.subject) && entry.action.endsWith('backup_unconfirmed')
         return (
           <li key={entry.id} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               {compact && target ? <Link href={target.href}>{label}</Link> : (
                 <Text className="wrap-anywhere" weight="semibold">
-                  {label}{!compact && entry.subject ? ` — ${entry.subject}` : ''}
+                  {label}{!compact && entry.subject && !reason ? ` — ${entry.subject}` : ''}
                 </Text>
               )}
               <Text color="subtle" size="sm"><time dateTime={entry.at}>{formatDateTime(entry.at)}</time></Text>

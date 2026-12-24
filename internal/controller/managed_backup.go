@@ -165,7 +165,7 @@ type boundedSnapshot struct {
 
 func (b *boundedSnapshot) Write(p []byte) (int, error) {
 	if int64(len(p)) > b.left {
-		return 0, errors.New("snapshot exceeded size limit")
+		return 0, errCaptureSize
 	}
 	n, err := b.dst.Write(p)
 	b.left -= int64(n)
@@ -235,21 +235,21 @@ func (b *remoteSource) checkBackupHost(ctx context.Context, jobs *operationHisto
 func (b *remoteSource) capture(ctx context.Context, store inventoryStore, jobs *operationHistory, stage string, limit int64) error {
 	release, ok := beginHostOperation()
 	if !ok {
-		return errors.New("host operation busy")
+		return errCaptureBusy
 	}
 	defer release()
 	h, err := store.Host(ctx, b.Host.ID)
 	if err != nil || h != b.Host || !enrolledSource(h, b.enrollments) {
-		return errors.New("VPS enrollment changed")
+		return errCaptureEnrollment
 	}
 	probe, cancel := context.WithTimeout(ctx, hostCheckTimeout)
 	rec, err := b.checkBackupHost(probe, jobs, store)
 	cancel()
 	if err != nil {
-		return errors.New("backup prerequisite check did not finish")
+		return fmt.Errorf("%w: %w", errCaptureProbe, err)
 	}
 	if summary := missingSummary(rec.Result, hostcheck.Backups); summary != "" {
-		return errors.New(summary)
+		return fmt.Errorf("%w: %s", errCapturePrereq, summary)
 	}
 	dir := filepath.Join(stage, "config", "db")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -262,10 +262,10 @@ func (b *remoteSource) capture(ctx context.Context, store inventoryStore, jobs *
 	}
 	err = b.run(ctx, b.python(snapshotSQLite), &boundedSnapshot{dst: f, left: limit})
 	if err = errors.Join(err, f.Close()); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errCaptureDatabase, err)
 	}
 	if err := backup.VerifyManagedSQLite(ctx, path); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errCaptureDatabase, err)
 	}
 	// The rest of the stack makes the archive a full recovery bundle that an
 	// enrolled recovery worker can restore and sign a receipt for.
@@ -278,7 +278,7 @@ func (b *remoteSource) capture(ctx context.Context, store inventoryStore, jobs *
 
 func (b *remoteSource) captureStackFiles(ctx context.Context, stage string, budget int64) error {
 	if budget <= 0 {
-		return errors.New("the database leaves no room for the stack files")
+		return fmt.Errorf("%w: the database leaves no room for the stack files", errCaptureSize)
 	}
 	r, w := io.Pipe()
 	done := make(chan error, 1)
