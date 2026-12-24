@@ -70,6 +70,16 @@ func TestCheckStackOwnerFindsWhatStopsGerbil(t *testing.T) {
 	if _, err := CheckStackOwner(filepath.Join(root, "missing"), me); err == nil {
 		t.Fatal("a missing folder passed")
 	}
+	// A link given as the folder, even with a trailing slash, is refused.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(restoredStack(t), link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{link, link + "/", link + "/."} {
+		if _, err := CheckStackOwner(path, me); err == nil {
+			t.Fatalf("followed the link %s", path)
+		}
+	}
 }
 
 func contains(list []string, want string) bool {

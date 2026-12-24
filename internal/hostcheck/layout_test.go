@@ -31,7 +31,7 @@ info) exit 0;;
 "compose version --short") echo v2.40.3;;
 "compose version") echo "Docker Compose version v2.40.3";;
 "compose start --help") echo "Usage: docker compose start [SERVICE...]";;
-*" config --format json") cat ./compose-config.json;;
+*" config --format json") echo "$*" > ./compose-args; cat ./compose-config.json;;
 *) exit 1;;
 esac`
 	for name, body := range map[string]string{"id": "echo 1000", "docker": docker} {
@@ -68,6 +68,9 @@ esac`
 	if err != nil {
 		t.Fatal(err)
 	}
+	if args, err := os.ReadFile(filepath.Join(dir, "compose-args")); err == nil {
+		facts["test_compose_args"] = strings.TrimSpace(string(args))
+	}
 	return facts
 }
 
@@ -96,10 +99,21 @@ func TestProbeReportsDataOutsideTheFolder(t *testing.T) {
 	if facts["named_volumes"] != "no" || facts["outside_mounts"] != "0" {
 		t.Fatalf("inside facts %v", facts)
 	}
+	// The Docker socket is not stack data, as the move step also allows it.
+	socket := `{"services":{"traefik":{"volumes":[{"type":"bind","source":"/var/run/docker.sock"},{"type":"bind","source":"/run/docker.sock"}]}}}`
+	facts = probeLayout(t, []string{"docker-compose.yml"}, socket)
+	if facts["outside_mounts"] != "0" {
+		t.Fatalf("socket facts %v", facts)
+	}
 	outside := `{"services":{"crowdsec":{"volumes":[{"type":"volume","source":"crowdsec-db"},{"type":"bind","source":"/var/log"},{"type":"bind","source":"STACK/../elsewhere"}]}},"volumes":{"crowdsec-db":{"external":true}}}`
 	facts = probeLayout(t, []string{"docker-compose.yml"}, outside)
 	if facts["named_volumes"] != "yes" || facts["outside_mounts"] != "2" {
 		t.Fatalf("outside facts %v", facts)
+	}
+	// The override managed operations use is read too.
+	facts = probeLayout(t, []string{"docker-compose.yml", "docker-compose.override.yml"}, inside)
+	if !strings.Contains(facts["test_compose_args"], "docker-compose.yml -f ") || !strings.HasSuffix(facts["test_compose_args"], "docker-compose.override.yml config --format json") {
+		t.Fatalf("override not read: %q", facts["test_compose_args"])
 	}
 }
 

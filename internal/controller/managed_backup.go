@@ -173,6 +173,16 @@ func (b *boundedSnapshot) Write(p []byte) (int, error) {
 	return n, err
 }
 func (b *remoteSource) run(ctx context.Context, command string, out io.Writer) error {
+	err := b.runCommand(ctx, command, out)
+	if err != nil && ctx.Err() != nil {
+		// A deadline closes the connection, so the SSH error alone reads as
+		// a lost connection. Keep the deadline in the chain.
+		err = errors.Join(err, ctx.Err())
+	}
+	return err
+}
+
+func (b *remoteSource) runCommand(ctx context.Context, command string, out io.Writer) error {
 	if b.transport != nil {
 		return b.transport(ctx, b, command, out)
 	}

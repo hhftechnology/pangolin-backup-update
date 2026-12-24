@@ -353,7 +353,7 @@ export function StagedBackup({ readOnly = false }: { readOnly?: boolean }) {
           <Text color="subtle">The encrypted archive was written. Verify and restore it separately with the off-host recovery identity before relying on it.</Text> :
           attempt.status === 'reserved' ?
             <Text color="subtle" role="status">Capture in progress (started {formatElapsedSince(attempt.startedAt, nowMs)}). Automatically checking every 3 seconds.</Text> :
-            failure ? <Banner type="danger" title="The backup failed and nothing was sealed">{failure.message} {failure.next}</Banner> :
+            failure ? <Banner type="danger" title="The backup did not finish, so it is not confirmed">{failure.message} {failure.next} Check the private vault before preparing another manual backup.</Banner> :
             <Banner type="warning" title="Do not retry this stage automatically">The operation may still be running, or the result may not have been recorded. Check the private vault before preparing another manual backup.</Banner>}
         <div className="flex flex-wrap gap-2">
           <Button type="button" appearance="secondary" onClick={refresh} disabled={inProgress}>Refresh status</Button>

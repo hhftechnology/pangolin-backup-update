@@ -3,7 +3,7 @@ import { CheckCircle2, CircleAlert } from 'lucide-react'
 import { CopyButton } from './CopyButton'
 import { formatDateTime } from './format'
 import {
-  featureLabels, featuresForRole, missingChecks, runHostCheck,
+  featureLabels, featuresForRole, missingChecks, noteChecks, runHostCheck,
   type FeatureName, type HostCheck, type PrerequisiteCheck,
 } from './host-checks'
 import type { Host } from './hosts-dns-api'
@@ -60,6 +60,7 @@ export function HostPrerequisites({ host, report, savedKey = false, onChecked, o
   const current = report?.current && host.revision === report.revision && !error
   const shown = features ?? featuresForRole(host.role, report)
   const missing = report && current ? missingChecks(report, shown) : []
+  const notes = report && current ? noteChecks(report, shown) : []
 
   async function check() {
     if (busy || disabled || !host.revision) return
@@ -92,6 +93,7 @@ export function HostPrerequisites({ host, report, savedKey = false, onChecked, o
     </Banner>}
     {report && current && <FeatureBadges check={report} features={shown} />}
     {report && current && shown.every(name => report.features[name]?.ready) && missing.length === 0 && <Text>Everything these features need is installed.</Text>}
+    {report && current && notes.map(c => <Banner key={c.id + c.detail} type="info" title={c.label}>{c.detail}</Banner>)}
     {missing.length > 0 && <>
       <Text>Run these on the VPS as an administrator, then check again.</Text>
       <ul className="flex flex-col gap-3">{missing.map(c => <FixCommand key={c.id + c.label} check={c} />)}</ul>

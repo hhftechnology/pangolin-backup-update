@@ -383,8 +383,9 @@ func restoreOwnerNote(out io.Writer, manifest backup.Manifest, destination strin
 	}
 	_, err := fmt.Fprintf(out, "The restored files belong to user %d and only that user can read them. "+
 		"Pangolin's containers run as root, and Gerbil can't read a key another user owns. Before you start this folder as a stack, make root its owner:\n"+
-		"  sudo chown -R 0:0 %s\n"+
-		"Then, as root, check it with: archive check-stack --stack %s\n", euid, shellQuote(destination), shellQuote(destination))
+		"  sudo chown -R 0:0 -- %s\n"+
+		"Then check it as root with: sudo pangolin-backup archive check-stack --stack %s\n"+
+		"(or run archive check-stack through Docker with --user 0:0, as the README shows)\n", euid, shellQuote(destination), shellQuote(destination))
 	return err
 }
 
@@ -428,10 +429,10 @@ func checkStack(args []string, out io.Writer) error {
 			fmt.Fprintf(&b, "  and %d more\n", report.More)
 		}
 		if len(report.WrongOwner) > 0 || report.More > 0 {
-			fmt.Fprintf(&b, "Fix the owner with: sudo chown -R %d:%d %s\n", *owner, *owner, shellQuote(*stack))
+			fmt.Fprintf(&b, "Fix the owner with: sudo chown -R %d:%d -- %s\n", *owner, *owner, shellQuote(*stack))
 		}
 		if len(report.Writable) > 0 {
-			fmt.Fprintf(&b, "Remove write access for others with: sudo chmod -R go-w %s\n", shellQuote(*stack))
+			fmt.Fprintf(&b, "Remove write access for others with: sudo chmod -R go-w -- %s\n", shellQuote(*stack))
 		}
 		if len(report.Unsafe) > 0 {
 			fmt.Fprintln(&b, "Remove the links or special files, which a backup never contains.")

@@ -92,7 +92,9 @@ else
   done
 fi
 if $R test -f "$d/docker-compose.yml" && command -v python3 >/dev/null 2>&1 && $R docker compose version >/dev/null 2>&1; then
-  $R docker compose --project-directory "$d" -f "$d/docker-compose.yml" config --format json 2>/dev/null | python3 -I -c '
+  set -- -f "$d/docker-compose.yml"
+  if $R test -f "$d/docker-compose.override.yml"; then set -- "$@" -f "$d/docker-compose.override.yml"; fi
+  $R docker compose --project-directory "$d" "$@" config --format json 2>/dev/null | python3 -I -c '
 import json,os,sys
 d=os.path.realpath(sys.argv[1]);p=json.load(sys.stdin)
 named=any(p.get(k) for k in ("volumes","secrets","configs"))
@@ -102,6 +104,7 @@ for s in (p.get("services") or {}).values():
     if not isinstance(m,dict): continue
     if m.get("type")=="volume": named=True
     elif m.get("type")=="bind":
+      if m.get("source") in ("/var/run/docker.sock","/run/docker.sock"): continue
       src=os.path.realpath(m.get("source") or "/")
       if src!=d and not src.startswith(d+"/"): out+=1
 print("named_volumes="+("yes" if named else "no"))
@@ -446,9 +449,9 @@ func Evaluate(f Facts, user string) Result {
 		if version := f["compose_version"]; version != "" {
 			moveCompose.Detail = "Docker Compose " + version + " has no start --wait-timeout, which moves use to confirm each service started. Some distribution packages, such as Ubuntu's docker-compose-v2, lag behind Docker's own plugin."
 			if family == "debian" {
-				moveCompose.Fix = "With Docker's apt repository enabled, install its Compose plugin: sudo apt-get install docker-compose-plugin (to go back: sudo apt-get install docker-compose-v2). Then check again."
+				moveCompose.Fix = "With Docker's apt repository enabled, install its Compose plugin: sudo apt-get install docker-compose-plugin (to go back: sudo apt-get install docker-compose-v2). Then check again; the check passes once docker compose start --help lists --wait-timeout."
 			} else {
-				moveCompose.Fix = "Install Docker's own Compose plugin, version 2.30 or newer: " + install(family, "compose")
+				moveCompose.Fix = "Install Docker's own Compose plugin: " + install(family, "compose") + " Then check again; the check passes once docker compose start --help lists --wait-timeout."
 			}
 		}
 	}

@@ -125,3 +125,18 @@ func TestExtractStackFilesRefusesBadEndings(t *testing.T) {
 type errReader struct{ err error }
 
 func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+
+func TestExtractStackFilesNamesTheSizeLimit(t *testing.T) {
+	err := ExtractStackFiles(context.Background(), bytes.NewReader(stackTar(t, goodStack()...)), stackStage(t), 4, 20)
+	if !errors.Is(err, ErrStackFiles) || !errors.Is(err, ErrStackTooLarge) {
+		t.Fatalf("over the byte limit: %v", err)
+	}
+	err = ExtractStackFiles(context.Background(), bytes.NewReader(stackTar(t, goodStack()...)), stackStage(t), 1<<20, 2)
+	if !errors.Is(err, ErrStackTooLarge) {
+		t.Fatalf("over the file limit: %v", err)
+	}
+	err = ExtractStackFiles(context.Background(), bytes.NewReader(stackTar(t, tarEntry{"../x", tar.TypeReg, "x"})), stackStage(t), 1<<20, 20)
+	if !errors.Is(err, ErrStackFiles) || errors.Is(err, ErrStackTooLarge) {
+		t.Fatalf("unsafe name read as a size problem: %v", err)
+	}
+}
