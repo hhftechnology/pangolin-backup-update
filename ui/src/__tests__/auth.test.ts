@@ -122,6 +122,21 @@ describe('operator session boundary', () => {
     expect(getSession()).toMatchObject({ status: 'signed-out', remoteLogout: 'unconfirmed' })
   })
 
+  it('clears saved jobs when a reloaded page finds its session gone', () => {
+    const session = new MemoryStorage()
+    const local = new MemoryStorage()
+    session.setItem('pabu-rescue-job', '{"id":"old"}')
+    local.setItem('pabu-saved-plan', 'x')
+    local.setItem('pangolin-backup-move-theme', 'dark')
+    vi.stubGlobal('sessionStorage', session)
+    vi.stubGlobal('localStorage', local)
+    showSignedOut('initial')
+    expect(session.getItem('pabu-rescue-job')).toBeNull()
+    expect(local.getItem('pabu-saved-plan')).toBeNull()
+    expect(local.getItem('pangolin-backup-move-theme')).toBe('dark')
+    expect(getSession()).toMatchObject({ status: 'signed-out', reason: 'initial' })
+  })
+
   it('starts each sign-in as a new generation and ignores remote results once signed in', () => {
     showSignedOut('initial')
     expect(getSession()).toMatchObject({ status: 'signed-out', reason: 'initial' })

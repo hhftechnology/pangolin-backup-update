@@ -265,6 +265,8 @@ func helperDetail(f Facts, dir string) string {
 		return "The pabu-host helper on this VPS comes from another release. Install the one that matches this dashboard."
 	case "stack":
 		return "The pabu-host helper does not list " + dir + " in /etc/pabu-host/root.json."
+	case "owner":
+		return "The pabu-host helper refuses " + dir + " because it, or a folder above it, can be changed by someone other than root. Keep Pangolin in a folder like /opt/pangolin that only root can change."
 	case "config":
 		return "/etc/pabu-host/root.json is missing, not valid, or can be changed by someone other than root."
 	case "denied":

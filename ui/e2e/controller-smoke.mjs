@@ -78,9 +78,13 @@ try {
   // Sign out revokes the session on the controller, not just in this tab.
   const ui = { 'x-requested-with': 'pabu-ui', cookie: 'pabu_session=' + cookie.value }
   assert.equal((await fetch(new URL('/api/v1/session', origin), { headers: ui })).status, 200)
+  const loggedOut = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/logout')
   await page.$eval('[aria-label="Main navigation"]', nav => {
     [...nav.querySelectorAll('button')].find(button => button.textContent?.includes('Sign out'))?.click()
   })
+  const logout = await loggedOut
+  assert.equal(logout.status(), 200)
+  assert.equal((await logout.json()).revoked, true)
   await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'You’re signed out')
   assert.equal(await page.evaluate(() => document.body.innerText.includes('screen-ci.example.net')), false)
   await page.waitForFunction(() => !document.body.innerText.includes('Sign-out not confirmed'))

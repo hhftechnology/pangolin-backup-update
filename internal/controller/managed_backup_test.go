@@ -193,6 +193,18 @@ func TestCaptureRechecksAccessBeforeWriting(t *testing.T) {
 			t.Fatal("prerequisite failure missing on dashboard")
 		}
 	}
+	// A source enrolled through the helper stops when the helper is gone,
+	// instead of calling it during the capture.
+	b := &remoteSource{Host: host, Helper: true, transport: func(_ context.Context, _ *remoteSource, cmd string, w io.Writer) error {
+		if cmd != hostcheck.Command() {
+			t.Fatal("called the helper after it was removed")
+		}
+		_, err := io.WriteString(w, readyHostFacts)
+		return err
+	}}
+	if err := b.capture(t.Context(), f.db, f.m.jobs, filepath.Join(t.TempDir(), "helper"), 1<<20); err == nil || !strings.Contains(err.Error(), "Database access changed") {
+		t.Fatalf("removed helper: %v", err)
+	}
 }
 
 func TestBackupActivationChecks(t *testing.T) {

@@ -55,7 +55,7 @@ docker compose exec controller /pangolin-backup operator-token
 <img src="docs/screenshots/readme/01-sign-in.png" alt="The dashboard's sign-in page with the operator password field" width="600">
 -->
 
-That's it. Keep the password somewhere safe, such as a password manager. A sign-in lasts until you choose **Sign out**, leave the dashboard unused for 4 hours, or 24 hours pass. Scripts can still call the API with HTTP Basic (`curl -u operator:PASSWORD`).
+That's it. Keep the password somewhere safe, such as a password manager. A sign-in lasts until you choose **Sign out**, close every dashboard tab for 4 hours, change the password, or 24 hours pass. An open dashboard tab keeps checking for updates, so it keeps the sign-in alive until the 24 hours are up. Scripts can still call the API with HTTP Basic (`curl -u operator:PASSWORD`).
 
 > **Running the dashboard on a remote server?** It only listens on that server's own address, so it is never open to the Internet. To reach it from your laptop, open an SSH tunnel, then browse to http://127.0.0.1:8088 on your laptop:
 >
@@ -88,17 +88,17 @@ The dashboard needs root to read the Pangolin database, update Pangolin and move
 The easiest way is to finish step 3, then choose **Check prerequisites** on the VPS. The dashboard shows the exact command for your release and CPU, ready to copy. To do it by hand, replace `VERSION` with the dashboard version shown on **Overview** (for example `1.1.0`) and `ARCH` with `amd64` or `arm64` (`uname -m` shows `x86_64` or `aarch64`):
 
 ```sh
-cd "$(mktemp -d)"
-curl -fsSLO https://github.com/hhftechnology/pangolin-backup-update/releases/download/vVERSION/pabu-host-linux-ARCH
-curl -fsSLO https://github.com/hhftechnology/pangolin-backup-update/releases/download/vVERSION/SHA256SUMS.txt
-grep ' ./pabu-host-linux-ARCH$' SHA256SUMS.txt | sha256sum -c -
-sudo install -D -o root -g root -m 0755 pabu-host-linux-ARCH /usr/local/libexec/pabu-host
-sudo install -d -o root -g root -m 0755 /etc/pabu-host
-echo '{"stacks":["/opt/pangolin"]}' | sudo tee /etc/pabu-host/root.json >/dev/null
+cd "$(mktemp -d)" &&
+curl -fsSLO https://github.com/hhftechnology/pangolin-backup-update/releases/download/vVERSION/pabu-host-linux-ARCH &&
+curl -fsSLO https://github.com/hhftechnology/pangolin-backup-update/releases/download/vVERSION/SHA256SUMS.txt &&
+grep ' ./pabu-host-linux-ARCH$' SHA256SUMS.txt | sha256sum -c - &&
+sudo install -D -o root -g root -m 0755 pabu-host-linux-ARCH /usr/local/libexec/pabu-host &&
+sudo install -d -o root -g root -m 0755 /etc/pabu-host &&
+echo '{"stacks":["/opt/pangolin"]}' | sudo tee /etc/pabu-host/root.json >/dev/null &&
 echo 'pabu ALL=(root) NOPASSWD: /usr/local/libexec/pabu-host root *' | sudo EDITOR='tee' visudo -f /etc/sudoers.d/pangolin-backup
 ```
 
-If Pangolin lives somewhere else, put that folder in `root.json` instead of `/opt/pangolin`. The last command saves the sudo rule through `visudo`, which checks it before saving so a typo can't lock you out of `sudo`. It also replaces an older `NOPASSWD:ALL` rule in the same file. Install the helper again whenever you update the dashboard; **Check prerequisites** tells you when the one on the VPS comes from another release.
+The commands are joined with `&&`, so nothing is installed if the download or the checksum check fails. If Pangolin lives somewhere else, put that folder in `root.json` instead of `/opt/pangolin`. The helper only works on a folder that root owns and only root can change, and the same goes for every folder above it, so a folder in a user's home directory is refused. The last command saves the sudo rule through `visudo`, which checks it before saving so a typo can't lock you out of `sudo`. It also replaces an older `NOPASSWD:ALL` rule in the same file. Install the helper again whenever you update the dashboard; **Check prerequisites** tells you when the one on the VPS comes from another release.
 
 > **What the helper does and doesn't protect.** If someone steals the dashboard's SSH key, they can no longer run any command as root, read other files, or touch folders outside the one you listed. They can still run the dashboard's own steps on that folder: stop and start Pangolin, read its database and settings files, update it to an official Pangolin release, and, during a move, unpack a stack copy into that folder and start it with Docker Compose. Starting a Compose stack can run containers with root-level access to the VPS, so treat the dashboard key as a powerful credential: keep it only on the controller, and limit where it can be used from (see the tip in step 2). Full `NOPASSWD:ALL` sudo still works, but it gives that key every root command.
 

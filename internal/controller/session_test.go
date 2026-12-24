@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -355,7 +356,8 @@ func TestSessionStoreFailuresFailClosed(t *testing.T) {
 	now := time.Now()
 	settings := &settingsEndpoints{}
 	a := &sessionAuth{settings: settings, store: failingSessions{}, limiter: newAuthFailureLimiter(), now: func() time.Time { return now }}
-	a.expected = newSessionAuth(settings, secret, a.limiter).expected
+	base := newSessionAuth(settings, secret, a.limiter)
+	a.expected, a.sessionKey = base.expected, base.sessionKey
 	r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/v1/session", nil)
 	r.AddCookie(&http.Cookie{Name: sessionCookiePlain, Value: strings.Repeat("B", 43)})
 	if _, ok, _ := a.authenticate(r); ok {
@@ -376,5 +378,67 @@ func TestSessionStoreFailuresFailClosed(t *testing.T) {
 	a.logout(w, logout)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("logout with a failing store %d", w.Code)
+	}
+}
+
+// deleteFails revokes nothing; everything else works.
+type deleteFails struct{ *memorySessions }
+
+func (deleteFails) DeleteOperatorSession(context.Context, string) (bool, error) {
+	return false, errors.New("database locked")
+}
+
+func TestSignInKeepsNoOldSessionItCouldNotRevoke(t *testing.T) {
+	settings := &settingsEndpoints{}
+	a := newSessionAuth(settings, secret, newAuthFailureLimiter())
+	store := deleteFails{newMemorySessions()}
+	a.store = store
+	raw := []byte(strings.Repeat("o", sessionIDBytes))
+	now := time.Now()
+	if err := store.CreateOperatorSession(t.Context(), a.idHash(raw), now, sessionExpiry(now, now)); err != nil {
+		t.Fatal(err)
+	}
+	login := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/login", strings.NewReader(`{"password":"`+secret+`"}`))
+	login.Header.Set("Content-Type", "application/json")
+	login.Header.Set("Origin", "http://127.0.0.1")
+	login.AddCookie(&http.Cookie{Name: sessionCookiePlain, Value: base64.RawURLEncoding.EncodeToString(raw)})
+	w := httptest.NewRecorder()
+	a.login(w, login)
+	if w.Code != http.StatusServiceUnavailable || len(w.Result().Cookies()) != 0 {
+		t.Fatalf("sign in that could not revoke the old session %d %v", w.Code, w.Result().Cookies())
+	}
+	if len(store.sessions) != 1 {
+		t.Fatalf("a replacement session was saved: %d", len(store.sessions))
+	}
+}
+
+func TestNewPasswordEndsBrowserSessions(t *testing.T) {
+	const origin = "https://pabu.example"
+	path := filepath.Join(t.TempDir(), "private", "controller.sqlite")
+	store, err := state.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := WithSettings(files, Overview{Project: "pangolin", BackupDirectory: "/data/backups"}, secret, origin, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := sessionClient{t: t, h: h, origin: origin, remote: "198.51.100.7:4000"}
+	cookie := sessionCookie(t, c.login(secret, nil))
+	// The same password after a restart keeps the session.
+	if h, err = WithSettings(files, Overview{Project: "pangolin", BackupDirectory: "/data/backups"}, secret, origin, store); err != nil {
+		t.Fatal(err)
+	}
+	c.h = h
+	if w := c.do(http.MethodGet, "/api/v1/overview", "", withCookie(cookie)); w.Code != http.StatusOK {
+		t.Fatalf("same password after restart %d", w.Code)
+	}
+	// A new password ends it.
+	if h, err = WithSettings(files, Overview{Project: "pangolin", BackupDirectory: "/data/backups"}, secret+"-rotated", origin, store); err != nil {
+		t.Fatal(err)
+	}
+	c.h = h
+	if w := c.do(http.MethodGet, "/api/v1/overview", "", withCookie(cookie)); w.Code != http.StatusUnauthorized {
+		t.Fatalf("old session after a new password %d", w.Code)
 	}
 }

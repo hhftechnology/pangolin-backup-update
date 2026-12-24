@@ -103,6 +103,13 @@ func (f *fakeExec) exec(path string, argv, env []string) error {
 
 // testEnv stands in for root: the files belong to the test user.
 func testEnv(t *testing.T, config string) (helperEnv, *fakeExec) {
+	env, f, _ := testStackEnv(t, config)
+	return env, f
+}
+
+// testStackEnv also makes a Pangolin folder inside the private tree and puts
+// its path in place of /srv/pangolin in config.
+func testStackEnv(t *testing.T, config string) (helperEnv, *fakeExec, string) {
 	t.Helper()
 	dir := t.TempDir()
 	// Folders above the temp dir belong to root on test machines; own the
@@ -114,6 +121,11 @@ func testEnv(t *testing.T, config string) (helperEnv, *fakeExec) {
 	if err := os.Mkdir(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	stack := filepath.Join(dir, "srv", "pangolin")
+	if err := os.MkdirAll(stack, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config = strings.ReplaceAll(config, "/srv/pangolin", stack)
 	path := filepath.Join(root, "root.json")
 	if config != "" {
 		if err := os.WriteFile(path, []byte(config), 0o644); err != nil {
@@ -136,21 +148,21 @@ func testEnv(t *testing.T, config string) (helperEnv, *fakeExec) {
 		},
 		exec: f.exec,
 	}
-	return env, f
+	return env, f, stack
 }
 
 func TestHelperRunsOnlyListedFoldersAsRoot(t *testing.T) {
-	env, f := testEnv(t, `{"stacks":["/srv/pangolin"]}`)
+	env, f, stack := testStackEnv(t, `{"stacks":["/srv/pangolin"]}`)
 	run := func(args ...string) (int, string, string) {
 		var out, errOut bytes.Buffer
 		code := env.run(args, &out, &errOut)
 		return code, out.String(), errOut.String()
 	}
-	code, out, errOut := run("check", "/srv/pangolin", Digest())
+	code, out, errOut := run("check", stack, Digest())
 	if code != 0 || out != "ok\n" || errOut != "" {
 		t.Fatalf("check %d %q", code, out)
 	}
-	if _, out, _ := run("check", "/srv/pangolin", "0000"); out != "stale\n" {
+	if _, out, _ := run("check", stack, "0000"); out != "stale\n" {
 		t.Fatalf("old helper %q", out)
 	}
 	if _, out, _ := run("check", "/opt/pangolin", Digest()); out != "stack\n" {
@@ -159,13 +171,13 @@ func TestHelperRunsOnlyListedFoldersAsRoot(t *testing.T) {
 	if code, _, errOut := run("move-start-destination", "/opt/pangolin"); code != 2 || !strings.Contains(errOut, "not listed") || f.calledWith {
 		t.Fatalf("unlisted folder ran: %d %q", code, errOut)
 	}
-	if code, _, _ := run("bash", "/srv/pangolin"); code != 2 || f.calledWith {
+	if code, _, _ := run("bash", stack); code != 2 || f.calledWith {
 		t.Fatal("unknown operation ran")
 	}
 	if code, _, _ := run("probe"); code != 2 {
 		t.Fatal("missing folder accepted")
 	}
-	if code, _, errOut := run("probe", "/srv/pangolin"); code != 0 || errOut != "" || !f.calledWith {
+	if code, _, errOut := run("probe", stack); code != 0 || errOut != "" || !f.calledWith {
 		t.Fatalf("probe %d %q", code, errOut)
 	}
 	if filepath.Base(f.path) != "sh" || !slices.Contains(f.env, "PABU_VIA_HELPER=1") || !slices.Contains(f.env, "SUDO_USER=pabu") ||
@@ -173,11 +185,11 @@ func TestHelperRunsOnlyListedFoldersAsRoot(t *testing.T) {
 		t.Fatalf("probe exec %q %q", f.path, f.env)
 	}
 	f.calledWith = false
-	if code, _, _ := run("move-read-backup", "/srv/pangolin"); code != 0 || f.argv[0] != "bash" || slices.Contains(f.env, "PABU_VIA_HELPER=1") {
+	if code, _, _ := run("move-read-backup", stack); code != 0 || f.argv[0] != "bash" || slices.Contains(f.env, "PABU_VIA_HELPER=1") {
 		t.Fatalf("move exec %q %q", f.argv, f.env)
 	}
 	f.err = errors.New("exec failed")
-	if code, _, _ := run("move-read-backup", "/srv/pangolin"); code != 126 {
+	if code, _, _ := run("move-read-backup", stack); code != 126 {
 		t.Fatalf("failed exec %d", code)
 	}
 }
@@ -242,5 +254,70 @@ func TestHelperRefusesUnsafeSetups(t *testing.T) {
 	}
 	if code := RunHelper(nil, &out, &errOut); code != 2 {
 		t.Fatal("helper ran with no arguments")
+	}
+}
+
+// The SSH user must not be able to swap the Pangolin folder, or the
+// .pabu-source and .pabu-stage folders beside it, under root.
+func TestHelperRefusesFoldersOthersCanChange(t *testing.T) {
+	run := func(env helperEnv, args ...string) (int, string, string) {
+		var out, errOut bytes.Buffer
+		code := env.run(args, &out, &errOut)
+		return code, out.String(), errOut.String()
+	}
+	// A parent anyone can write to.
+	env, f, stack := testStackEnv(t, `{"stacks":["/srv/pangolin"]}`)
+	if err := os.Chmod(filepath.Dir(stack), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, out, _ := run(env, "check", stack, Digest()); out != "owner\n" {
+		t.Fatalf("writable parent check %q", out)
+	}
+	if code, _, errOut := run(env, "move-read-backup", stack); code != 2 || !strings.Contains(errOut, "owned by root") || f.calledWith {
+		t.Fatalf("writable parent ran: %d %q", code, errOut)
+	}
+	// A parent the SSH user owns.
+	env, f, stack = testStackEnv(t, `{"stacks":["/srv/pangolin"]}`)
+	if err := os.Chmod(stack, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := run(env, "stack-files", stack); code != 2 || f.calledWith {
+		t.Fatal("a writable Pangolin folder was trusted")
+	}
+	// A Pangolin folder that is a link, or a file.
+	env, f, stack = testStackEnv(t, `{"stacks":["/srv/pangolin"]}`)
+	if err := os.Remove(stack); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(env.config), stack); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := run(env, "probe", stack); code != 2 || f.calledWith {
+		t.Fatal("a linked Pangolin folder was trusted")
+	}
+	if err := os.Remove(stack); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stack, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := run(env, "probe", stack); code != 2 || !strings.Contains(errOut, "not a folder") || f.calledWith {
+		t.Fatalf("a file was trusted as the Pangolin folder: %q", errOut)
+	}
+	// A destination that does not exist yet, under a parent only root can change.
+	env, f, stack = testStackEnv(t, `{"stacks":["/srv/pangolin"]}`)
+	if err := os.Remove(stack); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := run(env, "move-destination-check", stack); code != 0 || !f.calledWith {
+		t.Fatalf("a new destination was refused: %d %q", code, errOut)
+	}
+	// A parent that does not exist.
+	env, f, stack = testStackEnv(t, `{"stacks":["/srv/pangolin"]}`)
+	if err := os.RemoveAll(filepath.Dir(stack)); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := run(env, "probe", stack); code != 2 || f.calledWith {
+		t.Fatal("ran with a missing parent folder")
 	}
 }

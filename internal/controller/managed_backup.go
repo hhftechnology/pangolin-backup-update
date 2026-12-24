@@ -214,7 +214,7 @@ func (b *remoteSource) checkBackupHost(ctx context.Context, jobs *operationHisto
 		jobs.failedCheck(b.Host)
 		return hostCheckRecord{}, err
 	}
-	if hostcheck.DatabaseNeedsSudo(facts) != b.Sudo && rec.Result.Features[hostcheck.Backups].Ready {
+	if (hostcheck.DatabaseNeedsSudo(facts) != b.Sudo || hostcheck.UsesHelper(facts) != b.Helper) && rec.Result.Features[hostcheck.Backups].Ready {
 		feature := rec.Result.Features[hostcheck.Backups]
 		feature.Ready = false
 		feature.Checks = append(feature.Checks, hostcheck.Check{ID: "backup_access", Label: "Database access changed", Fix: "Review the new database permissions and activate the backup source again in Settings."})
