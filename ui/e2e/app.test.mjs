@@ -62,6 +62,13 @@ let overviewMode = 'ok'
 let healthMode = 'ok'
 let prerequisiteChecks = []
 let unblock
+let authMode = 'ok'
+let sessionMode = 'signed-in'
+let loginRequests = []
+const operatorPassword = 'operator-fixture-password-0123456789'
+let logoutMode = 'revoked'
+let logoutRequests = 0
+let activityHold
 
 async function capture(page, name) {
   const dir = process.env.PABU_SCREENSHOTS_DIR
@@ -88,6 +95,33 @@ before(async () => {
     ])
   }
   server = createServer(async (req, res) => {
+    if (req.url === '/api/v1/login' && req.method === 'POST') {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      loginRequests.push({ body, origin: req.headers.origin, type: req.headers['content-type'], client: req.headers['x-requested-with'] })
+      if (authMode === 'limited') return res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '3' }).end(JSON.stringify({ error: 'Too many sign-in attempts.' }))
+      if (body.password !== operatorPassword) return res.writeHead(401, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'That password is not correct.' }))
+      sessionMode = 'signed-in'
+      authMode = 'ok'
+      return res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': 'pabu_session=fixture; HttpOnly; SameSite=Strict; Path=/' })
+        .end(JSON.stringify({ authenticated: true, expiresAt: '2026-12-24T14:00:00Z' }))
+    }
+    if (req.url === '/api/v1/logout' && req.method === 'POST') {
+      logoutRequests++
+      sessionMode = 'signed-out'
+      if (logoutMode === 'unconfirmed') { req.socket.destroy(); return }
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ signedOut: true, revoked: true }))
+      return
+    }
+    if (authMode === 'forbidden' && req.method === 'PUT' && req.url?.startsWith('/api/')) {
+      res.writeHead(403, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Request origin is not allowed' }))
+      return
+    }
+    if ((authMode === 'expired' || sessionMode === 'signed-out') && req.url?.startsWith('/api/')) {
+      res.writeHead(401, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Operator sign-in required' }))
+      return
+    }
     if (req.url === '/api/v1/managed' || req.url.startsWith('/api/v1/managed/')) {
       if (req.method === 'POST') {
         const parts = []
@@ -308,6 +342,7 @@ before(async () => {
       return
     }
     if (req.url?.startsWith('/api/v1/activity') && req.method === 'GET') {
+      if (activityHold) await activityHold.promise
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify({ entries }))
       return
@@ -432,6 +467,13 @@ async function withPage(run) {
     observationRequests = []
     unblock?.()
     unblock = undefined
+    authMode = 'ok'
+    sessionMode = 'signed-in'
+    loginRequests = []
+    logoutMode = 'revoked'
+    logoutRequests = 0
+    activityHold?.release()
+    activityHold = undefined
   }
 }
 
@@ -674,6 +716,199 @@ test('Activity shows redacted backup outcomes and links to Backups', () => withP
     assert.equal(notices[i].href, '#backups')
     assert.ok(notices[i].detail.includes(i % 2 === 0 ? 'Check the vault before trying again.' : 'Restore not tested.'))
   }
+}))
+
+function hold() {
+  let release
+  const promise = new Promise(resolve => { release = resolve })
+  return { promise, release }
+}
+
+const privateActivity = [
+  { id: 2, at: '2026-12-17T02:15:00Z', action: 'settings_updated' },
+  { id: 1, at: '2026-12-17T02:10:00Z', action: 'backup_sealed' },
+]
+
+async function signedOutText(page) {
+  await page.waitForFunction(() => /signed out|session ended|Sign in to/.test(document.querySelector('h1')?.textContent ?? ''))
+  return page.evaluate(() => ({ text: document.body.innerText, a11y: document.body.textContent ?? '' }))
+}
+
+async function assertNoPrivateView(page) {
+  const { text, a11y } = await signedOutText(page)
+  for (const value of ['Settings updated', 'Backup sealed', 'pangolin-lab', '/data/backups']) {
+    assert.equal(text.includes(value), false, value + ' is still visible')
+    assert.equal(a11y.includes(value), false, value + ' is still in the document')
+  }
+  assert.equal(await page.$('[aria-label="Main navigation"]'), null)
+  assert.equal(await page.$('[role="dialog"]'), null)
+  const focusable = await page.$$eval('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    elements => elements.filter(element => !element.hidden && element.getAttribute('type') !== 'hidden')
+      .map(element => element.getAttribute('name') === 'password' ? 'password' : element.textContent?.trim() ?? ''))
+  assert.ok(focusable.every(label => label === 'password' || /sign in|try again/i.test(label)), 'only sign-in controls remain: ' + focusable.join(', '))
+}
+
+test('Sign out removes Activity and every other private view before the controller answers', () => withPage(async page => {
+  entries = privateActivity
+  await page.goto(origin + '/#activity', { waitUntil: 'domcontentloaded' })
+  await mainText(page, 'Settings updated')
+  activityHold = hold()
+  await page.$eval('[aria-label="Main navigation"]', nav => {
+    [...nav.querySelectorAll('button')].find(button => button.textContent?.includes('Sign out'))?.click()
+  })
+  await assertNoPrivateView(page)
+  assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'H1')
+  await page.waitForFunction(() => document.title.startsWith('Signed out'))
+  assert.equal(logoutRequests, 1)
+  activityHold.release()
+  await new Promise(resolve => setTimeout(resolve, 200))
+  await assertNoPrivateView(page)
+  await capture(page, 'signed-out')
+}))
+
+test('Sign out from the phone menu and with an unreachable controller still clears the page honestly', () => withPage(async page => {
+  entries = privateActivity
+  logoutMode = 'unconfirmed'
+  await page.setViewport({ width: 375, height: 760 })
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }])
+  await page.goto(origin + '/#settings', { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('input[name="project"]', { visible: true })
+  await page.locator('[aria-label="Mobile navigation"] ::-p-aria([name="Sign out"][role="button"])').click()
+  await assertNoPrivateView(page)
+  await page.waitForFunction(() => document.body.innerText.includes('Sign-out not confirmed by the controller'))
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+}))
+
+test('a real 401 closes private screens, and late answers from the old session cannot bring them back', () => withPage(async page => {
+  entries = privateActivity
+  await page.goto(origin + '/#overview', { waitUntil: 'domcontentloaded' })
+  await mainText(page, 'pangolin-lab')
+  activityHold = hold()
+  await page.click('[aria-label="Main navigation"] a[href="#activity"]')
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Activity')
+  authMode = 'expired'
+  await page.click('[aria-label="Main navigation"] a[href="#overview"]').catch(() => undefined)
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Your session ended')
+  activityHold.release()
+  await new Promise(resolve => setTimeout(resolve, 200))
+  await assertNoPrivateView(page)
+  assert.equal(logoutRequests, 0)
+}))
+
+test('a 403 or a network failure does not sign the operator out', () => withPage(async page => {
+  await page.setViewport({ width: 1100, height: 800 })
+  await page.goto(origin + '/#settings', { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('input[name="project"]:enabled', { visible: true })
+  await page.locator('input[name="project"]:enabled').fill('pangolin-kept')
+  const submit = () => page.$eval('form button[type="submit"]', button => button.click())
+  settingsMode = 'unavailable'
+  await submit()
+  await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes('Could not save settings'))
+  assert.notEqual(await page.$('[aria-label="Main navigation"]'), null)
+  settingsMode = 'ok'
+  authMode = 'forbidden'
+  await submit()
+  await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent.includes('Request origin is not allowed'))
+  assert.notEqual(await page.$('[aria-label="Main navigation"]'), null)
+  assert.ok((await page.$eval('input[name="project"]', input => input.value)).endsWith('pangolin-kept'))
+}))
+
+test('signing out in one tab closes the other, and Back does not show the old screens', () => withPage(async page => {
+  entries = privateActivity
+  const other = await page.browserContext().newPage()
+  await other.goto(origin + '/#activity', { waitUntil: 'domcontentloaded' })
+  await mainText(other, 'Settings updated')
+  // A hidden tab pauses animation frames, so bring each tab forward before waiting on it.
+  await page.bringToFront()
+  await page.goto(origin + '/#activity', { waitUntil: 'domcontentloaded' })
+  await mainText(page, 'Settings updated')
+  await page.click('[aria-label="Main navigation"] a[href="#overview"]')
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Overview')
+  await page.$eval('[aria-label="Main navigation"]', nav => {
+    [...nav.querySelectorAll('button')].find(button => button.textContent?.includes('Sign out'))?.click()
+  })
+  await assertNoPrivateView(page)
+  await other.bringToFront()
+  await other.waitForFunction(() => document.querySelector('h1')?.textContent === 'You signed out in another tab', { polling: 100 })
+  await assertNoPrivateView(other)
+  await page.bringToFront()
+  await page.goBack()
+  await assertNoPrivateView(page)
+  await other.close()
+}))
+
+test('a first visit shows the React sign-in card, and only the right password opens the dashboard', () => withPage(async page => {
+  sessionMode = 'signed-out'
+  entries = privateActivity
+  await page.setViewport({ width: 1100, height: 800 })
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
+  await page.goto(origin + '/#activity', { waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Sign in to Pangolin Backup & Move')
+  await page.waitForFunction(() => document.activeElement?.getAttribute('name') === 'password')
+  assert.equal(await page.evaluate(() => document.title), 'Sign in | Pangolin Backup & Move')
+  await assertNoPrivateView(page)
+  assert.equal(await page.$eval('input[name="password"]', input => input.type), 'password')
+  assert.equal(await page.$eval('input[name="password"]', input => input.autocomplete), 'current-password')
+  await capture(page, 'sign-in-light')
+
+  const button = () => page.locator('::-p-aria([name="Sign in"][role="button"])')
+  await button().click()
+  await page.waitForFunction(() => document.body.innerText.includes('Enter the operator password.'))
+  assert.equal(loginRequests.length, 0)
+
+  await page.type('input[name="password"]', 'wrong-password')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.body.innerText.includes('That password is not correct.'))
+  assert.equal(await page.$eval('input[name="password"]', input => input.value), '')
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('name')), 'password')
+  assert.deepEqual(loginRequests.at(-1), { body: { password: 'wrong-password' }, origin, type: 'application/json', client: 'pabu-ui' })
+  await assertNoPrivateView(page)
+
+  authMode = 'limited'
+  await page.type('input[name="password"]', operatorPassword)
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent?.includes('Too many attempts'))
+  await assertNoPrivateView(page)
+
+  authMode = 'ok'
+  await page.type('input[name="password"]', operatorPassword)
+  await button().click()
+  await mainText(page, 'Settings updated')
+  assert.equal(await page.$('input[name="password"]'), null)
+  assert.equal(await page.evaluate(op => document.body.innerHTML.includes(op), operatorPassword), false)
+  assert.equal(await page.evaluate(op => JSON.stringify({ ...sessionStorage }).includes(op) || JSON.stringify({ ...localStorage }).includes(op), operatorPassword), false)
+}))
+
+test('signing in again after sign out starts a clean dashboard', () => withPage(async page => {
+  entries = privateActivity
+  await page.setViewport({ width: 1100, height: 800 })
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }])
+  await page.goto(origin + '/#activity', { waitUntil: 'domcontentloaded' })
+  await mainText(page, 'Settings updated')
+  await page.$eval('[aria-label="Main navigation"]', nav => {
+    [...nav.querySelectorAll('button')].find(button => button.textContent?.includes('Sign out'))?.click()
+  })
+  await assertNoPrivateView(page)
+  await capture(page, 'sign-in-dark')
+  entries = []
+  await page.type('input[name="password"]', operatorPassword)
+  await page.keyboard.press('Enter')
+  await mainText(page, 'No activity yet')
+  assert.equal(await page.evaluate(() => document.body.innerText.includes('Settings updated')), false)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await mainText(page, 'No activity yet')
+}))
+
+test('the sign-in card fits a 375 px phone in dark mode', () => withPage(async page => {
+  sessionMode = 'signed-out'
+  await page.setViewport({ width: 375, height: 760 })
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }])
+  await page.goto(origin, { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('input[name="password"]', { visible: true })
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
+  const results = await new AxePuppeteer(page).withTags(['wcag2a', 'wcag2aa']).analyze()
+  assert.deepEqual(results.violations.map(violation => violation.id), [])
+  await capture(page, 'sign-in-mobile-dark')
 }))
 
 test('Activity distinguishes private notification outcomes without showing receiver details', () => withPage(async page => {
@@ -1097,7 +1332,7 @@ test('automatic release status distinguishes off, enrolled, stale, rate-limited 
   await see('Could not read automatic release status.')
 }))
 
-test('selective update preview submits bounded local JSON only on click and never exposes apply', () => withPage(async page => {
+test('selective update preview submits bounded local JSON only on click and keeps apply disabled', () => withPage(async page => {
   await page.setViewport({ width: 390, height: 844 })
   const fixture = await mkdtemp(join(tmpdir(), 'pabu-preview-json-'))
   try {
@@ -1142,7 +1377,15 @@ test('selective update preview submits bounded local JSON only on click and neve
     for (const label of ['Dry run only', 'Unchanged', 'Review required', 'Held: incomplete observation',
       'Held: current image changed', 'Held: repository changed', 'A verified backup is required.']) await see(label)
     assert.deepEqual(selectivePreviewRequests[0], { body: { inventory: { services }, targets: { targets } }, origin })
-    assert.equal(await page.$eval(section, el => [...el.querySelectorAll('button')].some(button => /^(Apply|Install|Update now)/.test(button.textContent ?? ''))), false)
+    // The only apply control is shown, labelled and permanently disabled.
+    const applyButtons = await page.$eval(section, el => [...el.querySelectorAll('button')]
+      .filter(button => /^(Apply|Install|Update)/.test(button.textContent ?? ''))
+      .map(button => ({ text: button.textContent, disabled: button.disabled, help: document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent })))
+    assert.deepEqual(applyButtons, [{ text: 'Apply to these services', disabled: true, help: 'Not available yet. Nothing was changed on any server.' }])
+    await see('This dashboard cannot update Gerbil, Traefik, CrowdSec or other services yet.')
+    const before = selectivePreviewRequests.length
+    await page.$eval(section, el => [...el.querySelectorAll('button')].find(button => button.textContent === 'Apply to these services')?.click())
+    assert.equal(selectivePreviewRequests.length, before)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth), true)
     assert.equal(await page.$eval(section, el => el.textContent.includes('Plan fingerprint')), false)
     selectivePreviewMode = 'fingerprinted'
@@ -1386,7 +1629,8 @@ test('Pangolin upgrade requires an exact target and confirmation and shows the v
   assert.equal(hostRequest, undefined)
   await page.type('[name="updateConfirmation"]', 'UPDATE 1.1.1.1 TO 1.2.4')
   await page.locator('button::-p-text(Back up and update Pangolin)').click()
-  await mainText(page, 'Updated and verified')
+  await mainText(page, 'Pangolin runs the new image')
+  await mainText(page, 'Sign-in and public routes were not checked')
   assert.equal(hostRequest.target, '1.2.4')
   assert.equal(hostRequest.fingerprint, sampleVPS.hostKeyFingerprint)
   assert.equal(hostRequest.privateKey, 'fake-key')

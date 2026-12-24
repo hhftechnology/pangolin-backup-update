@@ -10,7 +10,7 @@ export function UpdatesPage() {
       <Card padding={4} className="gap-3 sm:p-6">
         <Heading level={2} size="xl">Upstream release &amp; selective updates</Heading>
         <Text color="subtle">
-          Check the upstream Pangolin version and inspect per-service container observations. You can update Pangolin on a supported VPS after reviewing the release. Other service updates are preview only.
+          Check the upstream Pangolin version and inspect per-service container observations. Only Pangolin itself can be updated from here, on a supported VPS, after you review the release. Gerbil, Traefik, CrowdSec and other services can be previewed but not updated; apply those changes on the host yourself.
         </Text>
         <TaskLinks label="Update tasks" tasks={[
           { label: 'Set up automatic checks', href: '#settings/updates' },

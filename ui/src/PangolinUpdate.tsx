@@ -10,6 +10,7 @@ import { Field } from './yads/components/Field'
 import { Input } from './yads/components/Input/Input'
 import { Link } from './yads/components/Link'
 import { Heading, Text } from './yads/components/Text'
+import { apiFetch } from './auth'
 
 type Release = { latest: string; tag: string; status: 'current' | 'update_available' | 'installed_ahead' }
 type Result =
@@ -54,7 +55,7 @@ export function PangolinUpdate() {
     setProblem('')
     setResult(undefined)
     try {
-      const response = await fetch('/api/v1/pangolin-update-check', {
+      const response = await apiFetch('/api/v1/pangolin-update-check', {
         method: 'POST', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ installed }),

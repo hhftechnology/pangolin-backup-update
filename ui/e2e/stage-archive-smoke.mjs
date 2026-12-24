@@ -5,6 +5,7 @@ import { mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import puppeteer from 'puppeteer-core'
+import { signIn } from './sign-in.mjs'
 
 const origin = new URL(process.env.PABU_TEST_ORIGIN ?? '')
 assert.equal(origin.protocol, 'http:')
@@ -39,7 +40,7 @@ if (process.env.PABU_CHECK_PERSISTED === '1') {
       if (new URL(request.url()).origin !== origin.origin && !request.url().startsWith('data:')) external.push(request.url())
     })
     page.on('pageerror', err => pageErrors.push(err.message))
-    await page.authenticate({ username: 'operator', password: token })
+    await signIn(page, origin, token)
     await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     await page.goto(new URL('/#backups', origin).href)

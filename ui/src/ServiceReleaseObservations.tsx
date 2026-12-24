@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Badge } from './yads/components/Badge'
 import { Button } from './yads/components/Button'
 import { Heading, Text } from './yads/components/Text'
+import { apiFetch } from './auth'
 
 const labels = {
   current: 'Tag matches latest stable',
@@ -62,7 +63,7 @@ export function ServiceReleaseObservations() {
     const controller = new AbortController()
     async function read() {
       try {
-        const response = await fetch('/api/v1/service-release-observations', {
+        const response = await apiFetch('/api/v1/service-release-observations', {
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]),
         })
         const result: unknown = response.ok ? await response.json() : undefined

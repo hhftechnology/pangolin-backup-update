@@ -31,7 +31,9 @@ import { ErrorBoundary, lazyWithRetry } from './ErrorBoundary'
 import { ControllerReleaseNote, useControllerRelease } from './ControllerRelease'
 import { OperationBanner } from './OperationBanner'
 import { SessionOrigin } from './SessionOrigin'
-import { logoutSession, subscribeUnauthorized } from './api'
+import { logoutSession } from './api'
+import { beginSession, clientHeaders, endSession, getSession, showSignedOut, subscribeSession, watchSessionAcrossTabs } from './auth'
+import { SignedOut } from './SignedOut'
 import { readOverview, type ControllerOverview } from './controller'
 
 
@@ -238,15 +240,15 @@ function Guide() {
   )
 }
 
-const firstTheme = initialTheme()
-applyTheme(firstTheme)
+// Kept outside App, which remounts on every sign-in.
+let currentTheme = initialTheme()
+applyTheme(currentTheme)
 
 function App() {
   const hash = useSyncExternalStore(subscribeRoute, () => location.hash)
   const route = getRoute()
   const controller = useController()
-  const [theme, setTheme] = useState(firstTheme)
-  const [sessionExpired, setSessionExpired] = useState(false)
+  const [theme, setTheme] = useState(() => currentTheme)
   const pageHeading = useRef<HTMLHeadingElement>(null)
   const firstRender = useRef(true)
 
@@ -262,8 +264,6 @@ function App() {
       return () => cancelAnimationFrame(frame)
     }
   }, [route, hash])
-
-  useEffect(() => subscribeUnauthorized(() => setSessionExpired(true)), [])
 
   const panel = hash === '#settings/backups' ? <BackupSetup readOnly={controller.snapshot?.readOnly} />
     : hash === '#settings/updates' ? <UpdateSetup readOnly={controller.snapshot?.readOnly} />
@@ -284,6 +284,7 @@ function App() {
   function toggleTheme() {
     const next = theme === 'dark' ? 'light' : 'dark'
     applyTheme(next)
+    currentTheme = next
     setTheme(next)
     try {
       localStorage.setItem(themeKey, next)
@@ -316,16 +317,6 @@ function App() {
           />
           <AppShell.Content id="main-content" tabIndex={-1}>
             <div className="mx-auto flex w-full max-w-300 flex-col gap-4">
-              {sessionExpired && (
-                <div className="min-w-0">
-                  <Banner type="danger" title="Operator session expired or signed out">
-                    Reload the page to authenticate again before making changes.
-                    <div className="pt-2">
-                      <Button type="button" onClick={() => location.reload()}>Reload and sign in</Button>
-                    </div>
-                  </Banner>
-                </div>
-              )}
               {controller.snapshot?.readOnly && (
                 <div className="min-w-0">
                   <Banner type="warning" title="Controller is in read-only mode (PABU_READ_ONLY=1)">
@@ -412,6 +403,66 @@ function App() {
   )
 }
 
+/** Asks the controller whether this page is signed in, without opening any private screen. */
+async function checkSession(): Promise<boolean | undefined> {
+  try {
+    const response = await fetch('/api/v1/session', {
+      credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', ...clientHeaders }, signal: AbortSignal.timeout(8000),
+    })
+    if (response.status === 401) return false
+    if (!response.ok) return undefined
+    // An unreadable body is a connection problem, not a sign-out.
+    const raw: unknown = await response.json()
+    const authenticated = typeof raw === 'object' && raw !== null ? (raw as { authenticated?: unknown }).authenticated : undefined
+    return typeof authenticated === 'boolean' ? authenticated : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function recheckSession() {
+  // An answer about an older session must not end one that started since.
+  const started = getSession().generation
+  void checkSession().then(signedIn => {
+    const now = getSession()
+    if (signedIn === false && now.status === 'signed-in' && now.generation === started) endSession('expired')
+  })
+}
+
+/**
+ * The only place that decides whether private screens exist. The signed-in app
+ * is keyed by the session generation, so a new sign-in never reuses state,
+ * timers or open dialogs from an earlier one.
+ */
+function AuthBoundary() {
+  const session = useSyncExternalStore(subscribeSession, getSession)
+  const [checkFailed, setCheckFailed] = useState(false)
+
+  useEffect(() => watchSessionAcrossTabs(recheckSession), [])
+  useEffect(() => {
+    if (session.status !== 'checking' || checkFailed) return
+    let active = true
+    void checkSession().then(signedIn => {
+      if (!active) return
+      if (signedIn === true) beginSession()
+      else if (signedIn === false) showSignedOut('initial')
+      else setCheckFailed(true)
+    })
+    return () => { active = false }
+  }, [session.status, checkFailed])
+
+  if (session.status === 'signed-in') return <App key={session.generation} />
+  if (session.status === 'checking') {
+    return checkFailed ? (
+      <SignedOut reason="initial">
+        <Text role="alert">The controller could not be reached. Check that it is running, then try again.</Text>
+        <div><Button type="button" onClick={() => setCheckFailed(false)}>Try again</Button></div>
+      </SignedOut>
+    ) : <span className="sr-only" role="status">Checking your sign-in</span>
+  }
+  return <SignedOut reason={session.reason} remoteLogout={session.remoteLogout} />
+}
+
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing application root')
-createRoot(root).render(<StrictMode><App /></StrictMode>)
+createRoot(root).render(<StrictMode><AuthBoundary /></StrictMode>)

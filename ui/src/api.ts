@@ -1,3 +1,5 @@
+import { apiFetch, beginSession, clientHeaders, endSession, settleRemoteLogout } from './auth'
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -28,18 +30,6 @@ export class ApiError extends Error {
   }
 }
 
-type UnauthorizedListener = () => void
-const unauthorizedListeners = new Set<UnauthorizedListener>()
-
-export function subscribeUnauthorized(listener: UnauthorizedListener): () => void {
-  unauthorizedListeners.add(listener)
-  return () => { unauthorizedListeners.delete(listener) }
-}
-
-function notifyUnauthorized() {
-  for (const listener of unauthorizedListeners) listener()
-}
-
 export async function parseProblem(response: Response, fallback: string): Promise<ApiError> {
   const raw: unknown = await response.json().catch(() => null)
   const msg = isRecord(raw) && typeof raw.error === 'string' && raw.error.length > 0 && raw.error.length <= 240
@@ -66,17 +56,12 @@ export async function requestJson(
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
 
-  const response = await fetch(path, {
+  const response = await apiFetch(path, {
     method,
-    credentials: 'same-origin',
-    cache: 'no-store',
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: combined,
   })
-  if (response.status === 401) {
-    notifyUnauthorized()
-  }
   if (!response.ok) {
     throw await parseProblem(response, fallbackError)
   }
@@ -84,12 +69,56 @@ export async function requestJson(
   return response.json()
 }
 
+/**
+ * Signs out. The private screens are removed before the request is sent, so
+ * nothing from the old session stays readable while the controller answers.
+ */
 export async function logoutSession(): Promise<void> {
+  endSession('signed-out', 'pending')
   try {
-    await fetch('/api/v1/logout', { method: 'POST', credentials: 'same-origin', cache: 'no-store' })
-  } finally {
-    notifyUnauthorized()
+    const response = await fetch('/api/v1/logout', {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', ...clientHeaders },
+      signal: AbortSignal.timeout(8000),
+    })
+    const raw: unknown = await response.json().catch(() => null)
+    // Only a revoked server session counts as confirmed. A browser password
+    // (HTTP Basic) cannot be revoked by the controller.
+    settleRemoteLogout(isRecord(raw) && raw.revoked === true ? 'confirmed' : 'unconfirmed')
+  } catch {
+    settleRemoteLogout('unconfirmed')
   }
+}
+
+export type SignInResult =
+  | { ok: true }
+  | { ok: false; kind: 'password' | 'limited' | 'origin' | 'unavailable' | 'network'; message: string; expectedOrigin?: string }
+
+/** Signs in with the operator password and starts a fresh session. The password is never stored. */
+export async function signIn(password: string, signal?: AbortSignal): Promise<SignInResult> {
+  let response: Response
+  try {
+    response = await fetch('/api/v1/login', {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...clientHeaders },
+      body: JSON.stringify({ password }),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
+    })
+  } catch {
+    return { ok: false, kind: 'network', message: 'The controller could not be reached. Check that it is running, then try again.' }
+  }
+  if (response.ok) {
+    beginSession()
+    return { ok: true }
+  }
+  const problem = await parseProblem(response, 'The controller could not sign you in. Try again.')
+  if (response.status === 401) return { ok: false, kind: 'password', message: 'That password is not correct. Check the operator password and try again.' }
+  if (response.status === 429) return { ok: false, kind: 'limited', message: 'Too many attempts. Wait a few seconds before you try again.' }
+  if (response.status === 403) {
+    return { ok: false, kind: 'origin', message: problem.expectedOrigin
+      ? 'Sign in from ' + problem.expectedOrigin + '. The controller only accepts sign-in from its own address.'
+      : 'The controller only accepts sign-in from its own address.', expectedOrigin: problem.expectedOrigin }
+  }
+  return { ok: false, kind: 'unavailable', message: problem.message }
 }
 
 export type HealthArchiveSummary = {

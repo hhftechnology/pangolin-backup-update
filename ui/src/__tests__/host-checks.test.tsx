@@ -17,7 +17,7 @@ const raw = {
       upgrades: { ready: false, checks: [
         { id: 'python', label: 'Python 3.8 or newer', ok: false, fix: 'sudo apt-get update && sudo apt-get install -y python3' },
         { id: 'disk', label: 'Free space', ok: false, fix: 'Free disk space on the VPS (check with: df -h /opt), or grow the disk.' },
-        { id: 'sudo', label: 'Passwordless sudo for the SSH user', ok: false, fix: "echo 'pabu ALL=(ALL) NOPASSWD:ALL' | sudo EDITOR='tee' visudo -f /etc/sudoers.d/pangolin-backup" },
+        { id: 'sudo', label: 'Root access for the SSH user through the pabu-host helper', ok: false, fix: "cd \"$(mktemp -d)\" && curl -fsSLO https://github.com/hhftechnology/pangolin-backup-update/releases/download/v1.1.0/pabu-host-linux-amd64 -fsSLO https://github.com/hhftechnology/pangolin-backup-update/releases/download/v1.1.0/SHA256SUMS.txt && grep ' ./pabu-host-linux-amd64$' SHA256SUMS.txt | sha256sum -c - && sudo install -D -o root -g root -m 0755 pabu-host-linux-amd64 /usr/local/libexec/pabu-host && sudo install -d -o root -g root -m 0755 /etc/pabu-host && echo '{\"stacks\":[\"/opt/pangolin\"]}' | sudo tee /etc/pabu-host/root.json >/dev/null && echo 'pabu ALL=(root) NOPASSWD: /usr/local/libexec/pabu-host root *' | sudo EDITOR='tee' visudo -f /etc/sudoers.d/pangolin-backup" },
       ] },
       migrationDestination: { ready: true, checks: [] },
       bogus: { ready: true, checks: [] },
@@ -59,6 +59,8 @@ describe('host prerequisite checks', () => {
     expect(html).toContain('Copy command')
     expect(html).toContain('Free disk space on the VPS')
     expect(html).toContain('visudo -f /etc/sudoers.d/pangolin-backup')
+    expect(html).toContain('NOPASSWD: /usr/local/libexec/pabu-host root *')
+    expect(html).not.toContain('NOPASSWD:ALL')
     expect(html.match(/Copy command/g)).toHaveLength(2)
     expect(html).toContain('Check again')
     const changed = renderToStaticMarkup(<HostPrerequisites host={{ ...host, revision: 3 }} report={check} onChecked={() => undefined} />)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostops"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 	"golang.org/x/crypto/ssh"
 )
@@ -33,6 +34,8 @@ type remoteSource struct {
 	// Sudo runs the read-only database snapshot through sudo -n when the SSH
 	// user cannot read the database directly.
 	Sudo bool `json:",omitempty"`
+	// Helper runs every root step through the pabu-host helper instead.
+	Helper bool `json:",omitempty"`
 }
 
 func (b *remoteSource) zone() string {
@@ -45,6 +48,13 @@ func (b *remoteSource) zone() string {
 // python returns the fixed snapshot command, run through sudo when needed.
 // Only a validated stack folder replaces the default database path.
 func (b *remoteSource) python(script string) string {
+	if b.Helper {
+		name := "sqlite-snapshot"
+		if script == probeSQLite {
+			name = "sqlite-probe"
+		}
+		return b.helperCommand(name)
+	}
 	if dir := b.Host.StackPath; dir != "" && hostcheck.ValidStackPath(dir) {
 		script = strings.ReplaceAll(script, "'"+hostcheck.DefaultStack+"/config/db/db.sqlite'", "'"+dir+"/config/db/db.sqlite'")
 	}
@@ -52,6 +62,16 @@ func (b *remoteSource) python(script string) string {
 		return "sudo -n " + script
 	}
 	return script
+}
+
+// helperCommand asks the pabu-host helper to run one fixed step. An invalid
+// folder yields a command that fails, never one that runs something else.
+func (b *remoteSource) helperCommand(name string) string {
+	command, err := hostops.Invocation(name, hostcheck.StackDir(b.Host.StackPath))
+	if err != nil {
+		return "false"
+	}
+	return command
 }
 
 // scopeID binds archives to the connection identity only, so renaming the
@@ -103,6 +123,7 @@ func (m *Managed) checkSource(parent context.Context, in workerChange) (*remoteS
 		return nil, errors.New(summary)
 	}
 	b.Sudo = hostcheck.DatabaseNeedsSudo(facts)
+	b.Helper = hostcheck.UsesHelper(facts)
 	var result strings.Builder
 	if err := b.run(ctx, b.python(probeSQLite), &boundedSnapshot{dst: &result, left: 16}); err != nil || result.String() != "ready\n" {
 		return nil, errors.New("the VPS passed its prerequisite check, but the Pangolin database could not be opened read-only. Check that Pangolin uses SQLite in " + hostcheck.StackDir(h.StackPath))
@@ -113,11 +134,14 @@ func (m *Managed) checkSource(parent context.Context, in workerChange) (*remoteS
 // stackFilesCommand streams the Compose file, its optional override and .env,
 // and the config folder without the live database. The folder is validated.
 func (b *remoteSource) stackFilesCommand() string {
+	if b.Helper {
+		return b.helperCommand("stack-files")
+	}
 	dir := hostcheck.StackDir(b.Host.StackPath)
 	if !hostcheck.ValidStackPath(dir) {
 		dir = hostcheck.DefaultStack
 	}
-	script := "cd " + dir + " && set -- docker-compose.yml config && for f in docker-compose.override.yml .env; do if [ -f \"$f\" ]; then set -- \"$@\" \"$f\"; fi; done && tar -cf - --exclude=config/db \"$@\""
+	script := strings.Replace(hostops.StackFilesScript, "cd "+hostcheck.DefaultStack+" ", "cd "+dir+" ", 1)
 	command := "sh -c '" + script + "'"
 	if b.Sudo {
 		return "sudo -n " + command
@@ -127,30 +151,8 @@ func (b *remoteSource) stackFilesCommand() string {
 
 // All paths and commands are fixed. The remote SQLite online backup API
 // includes committed WAL entries without stopping the live server.
-const probeSQLite = `python3 -I - <<'PY'
-import os,sqlite3
-p='/opt/pangolin/config/db/db.sqlite'
-assert os.path.realpath(p)==p and os.path.isfile(p)
-db=sqlite3.connect('file:'+p+'?mode=ro',uri=True,timeout=2)
-assert db.execute('pragma page_count').fetchone()[0]>0
-print('ready')
-PY`
-const snapshotSQLite = `python3 -I - <<'PY'
-import os,sqlite3,tempfile,sys,shutil,time
-p='/opt/pangolin/config/db/db.sqlite'
-if os.path.realpath(p)!=p or not os.path.isfile(p): raise ValueError()
-src=sqlite3.connect('file:'+p+'?mode=ro',uri=True,timeout=3)
-end=time.monotonic()+120
-size=src.execute('pragma page_size').fetchone()[0]
-def check(code,left,total):
- if time.monotonic()>end or total*size>67108864: raise ValueError()
-with tempfile.TemporaryDirectory() as work:
- f=work+'/snapshot'
- dst=sqlite3.connect(f)
- src.backup(dst,pages=256,progress=check)
- dst.close()
- with open(f,'rb') as data: shutil.copyfileobj(data,sys.stdout.buffer)
-PY`
+const probeSQLite = hostops.ProbeSQLite
+const snapshotSQLite = hostops.SnapshotSQLite
 
 type boundedSnapshot struct {
 	dst  io.Writer
@@ -212,7 +214,7 @@ func (b *remoteSource) checkBackupHost(ctx context.Context, jobs *operationHisto
 		jobs.failedCheck(b.Host)
 		return hostCheckRecord{}, err
 	}
-	if hostcheck.DatabaseNeedsSudo(facts) != b.Sudo && rec.Result.Features[hostcheck.Backups].Ready {
+	if (hostcheck.DatabaseNeedsSudo(facts) != b.Sudo || hostcheck.UsesHelper(facts) != b.Helper) && rec.Result.Features[hostcheck.Backups].Ready {
 		feature := rec.Result.Features[hostcheck.Backups]
 		feature.Ready = false
 		feature.Checks = append(feature.Checks, hostcheck.Check{ID: "backup_access", Label: "Database access changed", Fix: "Review the new database permissions and activate the backup source again in Settings."})

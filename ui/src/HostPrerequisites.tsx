@@ -19,7 +19,7 @@ import { Heading, Text } from './yads/components/Text'
 function FixCommand({ check }: { check: PrerequisiteCheck }) {
   const command = check.fix ?? ''
   // A fix that starts with a word like "Install" or "Free" is advice, not a command.
-  const runnable = /^(sudo (apt-get|dnf|apk|pacman|zypper|systemctl|rc-update) |su -c |echo '[a-z_][a-z0-9_-]* ALL=\(ALL\) NOPASSWD:ALL' \| sudo EDITOR='tee' visudo -f )/.test(command)
+  const runnable = /^(sudo (apt-get|dnf|apk|pacman|zypper|systemctl|rc-update|install) |su -c |cd "\$\(mktemp -d\)" && curl -fsSLO https:\/\/github\.com\/hhftechnology\/pangolin-backup-update\/releases\/download\/)/.test(command)
   return <li className="flex min-w-0 flex-col gap-1">
     <Text weight="semibold">{check.label}</Text>
     {check.detail && <Text color="subtle" size="sm">{check.detail}</Text>}

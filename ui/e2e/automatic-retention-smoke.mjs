@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import puppeteer from 'puppeteer-core'
+import { signIn } from './sign-in.mjs'
 
 const origin = new URL(process.env.PABU_TEST_ORIGIN ?? '')
 assert.equal(origin.protocol, 'http:')
@@ -37,7 +38,7 @@ const browser = await puppeteer.launch({
 })
 try {
   const page = await browser.newPage()
-  await page.authenticate({ username: 'operator', password: token })
+  await signIn(page, origin, token)
   await page.setViewport({ width: 560, height: 920 })
   await page.goto(new URL('/#backups', origin).href)
   await page.waitForFunction(() => document.body.innerText.includes('Automatic quarantine on') &&

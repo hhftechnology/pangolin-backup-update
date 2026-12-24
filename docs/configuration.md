@@ -19,6 +19,15 @@ The dashboard works with the defaults in `compose.yml`. This page lists the envi
 Project and directory preferences and the last 500 activity events are stored in SQLite. The private state volume also holds encrypted worker settings, receiver records and operation results. Activity includes redacted manual and scheduled backup outcomes: sealed or not confirmed. A process interrupted before recording the result leaves a reserved attempt in Backups; it does not generate a completion notice. A save is rejected if another tab has changed the saved values; reload before reapplying your edits. Environment overrides lock the project and directory controls. Managed worker selections take precedence over deployment defaults. The app uses one SQLite driver, `modernc.org/sqlite`, so both target architectures build without CGO. The database does not contain the operator credential. Keep the Docker volume private.
 
 
+## Signing in
+
+The dashboard has its own sign-in page. Only that page, its scripts, styles and logo are served without signing in; they hold no controller data. Every API call needs a signed-in session or HTTP Basic credentials.
+
+- **Browser sessions.** Signing in creates a random 256-bit session id. The browser keeps it in an `HttpOnly`, `SameSite=Strict` cookie, named `__Host-pabu_session` with `Secure` over HTTPS, or `pabu_session` on plain loopback HTTP. The controller stores only an HMAC-SHA-256 of it, keyed from the operator password, so the state database cannot be used to sign in or to test password guesses. A session ends after 4 hours with no signed-in request (an open dashboard tab polls every few seconds, so it keeps the session alive), 24 hours after sign-in, when you choose **Sign out**, which deletes it on the controller, or when the operator password changes and the controller restarts. At most 32 sessions are kept; signing in once more drops the least recently used one. Sessions survive a controller restart.
+- **Origin checks.** Sign-in, and every change made with a session cookie, must come from the configured `PABU_PUBLIC_ORIGIN`, or from the address the request was sent to when none is set. Requests from another site are refused with 403.
+- **Wrong passwords.** Failed sign-ins and failed Basic credentials share a per-address limit of about one attempt every 3 seconds after a burst of 10. A limited address gets 429 with `Retry-After` from the sign-in page, even with the right password. Correct Basic credentials are still accepted, so a script with the right password keeps working while someone else guesses from the same address.
+- **Scripts and API clients.** HTTP Basic with the username `operator` keeps working, as in earlier versions. Requests without credentials get a Basic challenge, except requests from the dashboard itself, so the browser never shows its own sign-in box. The controller cannot revoke a Basic password; change the password file and restart to stop it working.
+
 See [runtime and recovery verification](runtime-status.md) for what runs and what was tested.
 
 ## Optional automatic Pangolin release checks
