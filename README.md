@@ -241,6 +241,27 @@ sudo docker compose up -d
 
 Backups taken from your VPS also hold the rest of your Pangolin folder: `docker-compose.yml`, `.env` if you have one, and the `config` folder. So if you ever rebuild the server, `restored` has everything to put back. It includes your secrets, so keep it private and delete it when you're done.
 
+### Rebuild the whole stack from a backup
+
+To run `restored` as your Pangolin folder on a rebuilt server, do the restore on that server and make root its owner first. Pangolin's containers run as root, and Gerbil drops the rights that let root read files other users own, so with files owned by your user it keeps restarting with `permission denied` even while the other services look healthy. Don't loosen the file modes or give Gerbil extra capabilities instead.
+
+```sh
+sudo chown -R 0:0 restored
+sudo docker run --rm --user 0:0 -v "$PWD":/work -w /work \
+  hhftechnology/pangolin-backup-update:latest archive check-stack --stack restored
+```
+
+`check-stack` changes nothing. It lists any file root doesn't own, anything others can write, and any link, with the command to fix it. When it says **Ready**, move the folder into place (it must not exist yet), start it, and check Gerbil itself, not only Docker's health column:
+
+```sh
+sudo mv restored /opt/pangolin
+cd /opt/pangolin
+sudo docker compose up -d
+sudo docker compose ps                        # gerbil must say running, not restarting
+sudo docker compose logs gerbil | grep -i "permission denied"   # must print nothing
+sudo docker compose exec gerbil wg show wg0 public-key          # must match the old server
+```
+
 ## Keep the dashboard up to date
 
 When a new release is out, **Overview** shows **Update available** on the **Controller version** card. The dashboard checks GitHub for new releases every few hours.
