@@ -287,6 +287,9 @@ To use another port, change both the `ports` line in `compose.yml` (for example 
 | The IP address is rejected | Enter the IP address, not a name or `localhost`. If Pangolin runs on the dashboard's machine, choose **This machine** when you add it. |
 | The fingerprint doesn't match | Get it again on the VPS with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. If it changed and you didn't rebuild the server, stop and find out why before you continue. |
 | The check says `docker-compose.yml` was not found | Pangolin isn't in the folder saved for that VPS. Choose **Use this folder** if the check found it, or set **Pangolin folder** on **Hosts & DNS** yourself. |
+| The check says the folder uses `compose.yaml` | The dashboard manages the layout Pangolin's installer writes: `docker-compose.yml`, `config/` and an SQLite database in the same folder. It hasn't changed anything. Leave a stack in another layout as it is rather than renaming files under it. |
+| The check says the stack uses named volumes or mounts outside the folder | Backups hold only the Pangolin folder, so back that data up separately. Moves are refused until that data is inside the folder. |
+| The check says Docker Compose has no `start --wait-timeout` | Moves need a newer Compose. On Ubuntu, the `docker-compose-v2` package can be older than Docker's own plugin. With [Docker's apt repository](https://docs.docker.com/engine/install/ubuntu/) enabled, run `sudo apt-get install docker-compose-plugin`; `sudo apt-get install docker-compose-v2` goes back. |
 | Something is missing on the VPS | Run the commands shown on **Overview** or **Hosts & DNS** on that VPS, then choose **Check again**. |
 | Settings won't save | Open the dashboard at exactly the address in `PABU_PUBLIC_ORIGIN`, including the port. |
 | A backup failed | **Activity** shows what happened. Check prerequisites again, then retry from **Backups**. |
