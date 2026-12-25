@@ -37,6 +37,12 @@ function readAccess(value: unknown): Access {
     typeof value.mode !== 'string' || !/^07[0-7][0145]$/.test(value.mode)) throw new Error('Invalid destination access review.')
   return value as Access
 }
+// kept names the root-only copies a move leaves beside the Pangolin folder.
+function kept(path: string): string {
+  const parent = path.slice(0, path.lastIndexOf('/')) || ''
+  return parent + '/.pabu-source and ' + parent + '/.pabu-stage'
+}
+
 function parseStatus(value: unknown, revision: number): Status {
   if (!isRecord(value) || value.revision !== revision || typeof value.running !== 'boolean' || typeof value.stage !== 'string' ||
     typeof value.outcome !== 'string' || typeof value.changed !== 'number' || !Number.isSafeInteger(value.changed)) throw new Error()
@@ -145,7 +151,7 @@ export function ManagedMigration({ draft, digest, dashboard, sourceIpv4, destina
     <Text>{assisted
       ? 'This operation stops the source, verifies an offline copy and starts the destination. Once the destination passes its checks, you change each record at your DNS provider and the controller waits until public DNS shows the new address.'
       : 'This operation stops the source, verifies an offline copy and starts the destination. DNS changes require current recovery proof, trusted dashboard HTTPS, matching resource markers, recent Newt handshakes and CrowdSec enforcement when enabled.'}</Text>
-    <Text color="subtle">Use a separate controller over HTTPS or localhost. Both hosts need Docker Compose, non-root SSH with root access through the pabu-host helper (Hosts & DNS shows how to set it up), GNU tools and free disk space. Both hosts need Python 3.8 or newer. The source needs a trusted /opt/pangolin project named pangolin with local bind mounts, no symlinks or external data. The destination must be empty. Mounted rehearsal credentials are optional.</Text>
+    <Text color="subtle">Use a separate controller over HTTPS or localhost. Both hosts need Docker Compose, non-root SSH with root access through the pabu-host helper (Hosts & DNS shows how to set it up), GNU tools and free disk space. Both hosts need Python 3.8 or newer. The source needs a trusted Pangolin project (in /opt/pangolin unless you set another folder in Hosts & DNS) with local bind mounts, no symlinks or external data. The move installs it in the same folder on the destination, which must not exist yet. Mounted rehearsal credentials are optional.</Text>
     <Text color="subtle">{assisted
       ? 'Select every source record. Use individual A names at any provider, one address per name, pointing at the source\'s public IPv4. Include the dashboard. Lower their TTL ahead of time, freeze other changes and keep an independent backup.'
       : 'Select every source record. Use individual Cloudflare DNS-only A names, one address per name, pointing at the source\'s public IPv4. Include the dashboard. Freeze other changes and keep an independent backup.'}</Text>
@@ -191,7 +197,7 @@ export function ManagedMigration({ draft, digest, dashboard, sourceIpv4, destina
           label="I confirm this destination folder, SSH user, owner, group and permissions" />
         {!assisted && <Field label="Cloudflare API token"><Input type="password" name="token" autoComplete="new-password" maxLength={512} required disabled={busy} /></Field>}
         <Banner type="warning" title={assisted ? 'Expect downtime until your DNS change is visible' : 'Expect downtime and live DNS changes'}>
-          Root-only backups remain in .pabu-source and .pabu-stage beside the Pangolin folder. After destination startup begins the source stays stopped even on failure. Keep the controller running. The last recorded step survives a controller restart.{assisted ? ' The controller waits up to 4 hours for your DNS change, and other host work waits with it.' : ''}
+          Root-only backups remain in {kept(access.path)}. After destination startup begins the source stays stopped even on failure. Keep the controller running. The last recorded step survives a controller restart.{assisted ? ' The controller waits up to 4 hours for your DNS change, and other host work waits with it.' : ''}
         </Banner>
         <Field label={'Type ' + phrase + ' within 10 minutes of review'}>
           <Input name="moveConfirmation" value={confirmation} onChange={e => setConfirmation(e.target.value)} required disabled={busy} />

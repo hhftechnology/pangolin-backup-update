@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
@@ -150,5 +151,42 @@ func TestHostListReportsServiceAddresses(t *testing.T) {
 	}
 	if body := inventoryRequest(t, f.h, "GET", "/domains", nil, "", true).Body.String(); strings.Contains(body, "hostIpMismatch") {
 		t.Fatalf("enrolled service address flagged as a mismatch: %s", body)
+	}
+}
+
+// An AAAA record matching an enrolled IPv6 SSH address is not flagged just
+// because the enrollment also names a public serviceIPv4 for A records.
+func TestDomainMismatchUsesTheRightAddress(t *testing.T) {
+	enrollments := `{"v6_key":{"address":"[2001:4860::1]:22","sshUser":"pabu","hostKeyFingerprint":"` + fixturePin + `","serviceIPv4":"93.184.216.34"}}`
+	h, _ := inventoryFixture(t, InventoryOptions{EnrollmentsJSON: enrollments})
+	req := func(method, path string, body any) *httptest.ResponseRecorder {
+		return inventoryRequest(t, h, method, path, body, inventoryOrigin, true)
+	}
+	host := fixtureHost()
+	host.IP, host.CredentialRef = "2001:4860::1", "v6_key"
+	saved := assertDecoded[state.Host](t, req("POST", "/hosts", host), 201)
+	for _, d := range []domainPayload{
+		{Name: "six.example.org", Provider: "manual", HostID: saved.ID, RecordType: "AAAA", ExpectedIP: "2001:4860::1"},
+		{Name: "four.example.org", Provider: "manual", HostID: saved.ID, RecordType: "A", ExpectedIP: "93.184.216.34"},
+		{Name: "stale.example.org", Provider: "manual", HostID: saved.ID, RecordType: "A", ExpectedIP: "93.184.216.99"},
+	} {
+		assertStatus(t, req("POST", "/domains", d), 201)
+	}
+	var got struct {
+		Domains []struct {
+			Name     string `json:"name"`
+			Mismatch bool   `json:"hostIpMismatch"`
+		} `json:"domains"`
+	}
+	w := req("GET", "/domains", nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	flagged := map[string]bool{}
+	for _, d := range got.Domains {
+		flagged[d.Name] = d.Mismatch
+	}
+	if flagged["six.example.org"] || flagged["four.example.org"] || !flagged["stale.example.org"] {
+		t.Fatalf("mismatch flags %v", flagged)
 	}
 }

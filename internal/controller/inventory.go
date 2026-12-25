@@ -337,14 +337,25 @@ func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {
 		domains = []state.Domain{}
 	}
 	hosts, hostErr := e.db.Hosts(r.Context())
+	// A records compare with the host's public service IPv4 when it has one,
+	// so an enrolled private SSH address is not flagged. Other records, such
+	// as AAAA, compare with the saved host address.
 	hostIPs := make(map[int64]string, len(hosts))
+	serviceIPs := make(map[int64]string, len(hosts))
 	if hostErr == nil {
 		for _, h := range hosts {
 			hostIPs[h.ID] = h.IP
 			if ip := serviceAddress(h, e.enrollments); ip != "" {
-				hostIPs[h.ID] = ip
+				serviceIPs[h.ID] = ip
 			}
 		}
+	}
+	mismatch := func(d state.Domain) bool {
+		ip := hostIPs[d.HostID]
+		if service := serviceIPs[d.HostID]; service != "" && d.RecordType == "A" {
+			ip = service
+		}
+		return ip != "" && ip != d.ExpectedIP
 	}
 	type domainResponse struct {
 		state.Domain
@@ -353,7 +364,7 @@ func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {
 	var out any = domains
 	anyMismatch := false
 	for _, d := range domains {
-		if ip := hostIPs[d.HostID]; ip != "" && ip != d.ExpectedIP {
+		if mismatch(d) {
 			anyMismatch = true
 			break
 		}
@@ -369,7 +380,7 @@ func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {
 		for i, d := range domains {
 			annotated[i] = domainResponse{
 				Domain:         d,
-				HostIPMismatch: hostIPs[d.HostID] != "" && hostIPs[d.HostID] != d.ExpectedIP,
+				HostIPMismatch: mismatch(d),
 			}
 		}
 		out = annotated
