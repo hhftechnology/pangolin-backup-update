@@ -182,7 +182,7 @@ func TestAssistedMoveThroughTheAPI(t *testing.T) {
 	f.e.jobs.Move = moveStatus{Revision: 1, Running: true, Waiting: true, Mode: "assisted"}
 	f.e.jobs.stopWaiting = func() { stopped = true }
 	f.e.jobs.Unlock()
-	if w := f.postAt(t, 1, "/stop-waiting", map[string]any{}); w.Code != 202 || !stopped {
+	if w := f.postAt(t, 1, "/stop-waiting", map[string]any{}); w.Code != 204 || !stopped {
 		t.Fatalf("stop-waiting returned %d, stopped %v", w.Code, stopped)
 	}
 	f.e.settings.readOnly = true

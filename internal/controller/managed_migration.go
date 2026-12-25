@@ -333,5 +333,6 @@ func (e *inventoryEndpoints) stopWaitingForDNS(w http.ResponseWriter, r *http.Re
 		return
 	}
 	e.jobs.stopWaiting()
-	w.WriteHeader(http.StatusAccepted)
+	// No body: the dashboard reads the move's status for what happens next.
+	w.WriteHeader(http.StatusNoContent)
 }

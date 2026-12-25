@@ -160,7 +160,7 @@ before(async () => {
     if (req.method === 'POST' && req.url === '/api/v1/managed-migration/1/stop-waiting') {
       stopWaitingRequests++
       moveStatusFixture = { revision: 1, running: false, stage: 'Stopped waiting. Finish the DNS change yourself.', outcome: 'check-dns', changed: 0, mode: 'assisted' }
-      return res.writeHead(202).end()
+      return res.writeHead(204).end()
     }
     if (req.url === '/api/v1/managed-migration/1' && hostRequest) {
       return res.writeHead(200).end(JSON.stringify(moveStatusFixture ?? { revision: 1, running: false, stage: 'Destination healthy', outcome: 'complete', changed: 1 }))
@@ -1680,6 +1680,7 @@ test('An assisted move asks for no DNS token, shows the records to change and ca
     await page.locator('button::-p-text(Stop waiting)').click()
     await mainText(page, 'Change any record still pointing at the old address')
     assert.equal(stopWaitingRequests, 1)
+    assert.equal((await page.$eval('main', el => el.textContent)).includes('Could not stop waiting'), false)
   } finally { managedDashboard = undefined; migrationDraftFixture = undefined; migrationGateRequests = []; moveStatusFixture = undefined }
 }))
 
