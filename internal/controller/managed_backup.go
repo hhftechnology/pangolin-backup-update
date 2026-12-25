@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostops"
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 	"golang.org/x/crypto/ssh"
 )
@@ -36,6 +36,9 @@ type remoteSource struct {
 	Sudo bool `json:",omitempty"`
 	// Helper runs every root step through the pabu-host helper instead.
 	Helper bool `json:",omitempty"`
+	// enrollments are the operator's SSH enrollments, checked again before
+	// every capture so a private source stays exactly the enrolled machine.
+	enrollments map[string]enrollment
 }
 
 func (b *remoteSource) zone() string {
@@ -83,9 +86,11 @@ func (b *remoteSource) scopeID() string {
 
 func (m *Managed) checkSource(parent context.Context, in workerChange) (*remoteSource, error) {
 	h, err := m.db.Host(parent, in.HostID)
-	addr, ipErr := netip.ParseAddr(h.IP)
-	if err != nil || ipErr != nil || !publicAddress(addr) || h.Revision != in.HostRevision || h.Role == "destination" {
-		return nil, errors.New("select a current public source VPS profile with a verified host fingerprint")
+	if err != nil || h.Revision != in.HostRevision || h.Role == "destination" {
+		return nil, errors.New("select a current source VPS profile with a verified host fingerprint")
+	}
+	if !enrolledSource(h, m.enrollments) {
+		return nil, errors.New("this VPS uses a private or tailnet address, or a key reference, that does not match an operator SSH enrollment. Add it to PABU_SSH_ENROLLMENTS with this exact address, SSH user and host fingerprint")
 	}
 	if backup.ValidateRecipient(in.Recipient) != nil {
 		return nil, errors.New("provide a public hybrid age recipient")
@@ -107,7 +112,7 @@ func (m *Managed) checkSource(parent context.Context, in workerChange) (*remoteS
 	}
 	var nonce [10]byte
 	rand.Read(nonce[:])
-	b := &remoteSource{transport: m.opts.backupTransport, Host: h, ID: "vps-" + hex.EncodeToString(nonce[:]), Recipient: in.Recipient, PrivateKey: in.PrivateKey, Time: in.Time}
+	b := &remoteSource{transport: m.opts.backupTransport, enrollments: m.enrollments, Host: h, ID: "vps-" + hex.EncodeToString(nonce[:]), Recipient: in.Recipient, PrivateKey: in.PrivateKey, Time: in.Time}
 	if in.Time != "" && zone != "UTC" {
 		b.Timezone = zone
 	}
@@ -161,13 +166,23 @@ type boundedSnapshot struct {
 
 func (b *boundedSnapshot) Write(p []byte) (int, error) {
 	if int64(len(p)) > b.left {
-		return 0, errors.New("snapshot exceeded size limit")
+		return 0, errCaptureSize
 	}
 	n, err := b.dst.Write(p)
 	b.left -= int64(n)
 	return n, err
 }
 func (b *remoteSource) run(ctx context.Context, command string, out io.Writer) error {
+	err := b.runCommand(ctx, command, out)
+	if err != nil && ctx.Err() != nil {
+		// A deadline closes the connection, so the SSH error alone reads as
+		// a lost connection. Keep the deadline in the chain.
+		err = errors.Join(err, ctx.Err())
+	}
+	return err
+}
+
+func (b *remoteSource) runCommand(ctx context.Context, command string, out io.Writer) error {
 	if b.transport != nil {
 		return b.transport(ctx, b, command, out)
 	}
@@ -176,27 +191,29 @@ func (b *remoteSource) run(ctx context.Context, command string, out io.Writer) e
 		return err
 	}
 	target := net.JoinHostPort(b.Host.IP, strconv.Itoa(int(b.Host.SSHPort)))
-	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", target)
+	var stops []func() bool
+	defer func() {
+		for _, stop := range stops {
+			stop()
+		}
+	}()
+	dial := func() (net.Conn, error) {
+		raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", target)
+		if err != nil {
+			return nil, err
+		}
+		stops = append(stops, context.AfterFunc(ctx, func() { _ = raw.Close() }))
+		return raw, nil
+	}
+	alg := ssh.SupportedAlgorithms()
+	raw, c, err := hostssh.Handshake(dial, target, ssh.ClientConfig{
+		Config: ssh.Config{KeyExchanges: alg.KeyExchanges, Ciphers: alg.Ciphers, MACs: alg.MACs},
+		User:   b.Host.SSHUser, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+	}, b.Host.HostKeyFingerprint)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = raw.Close() }()
-	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
-	defer stop()
-	alg := ssh.SupportedAlgorithms()
-	conn, ch, req, err := ssh.NewClientConn(raw, target, &ssh.ClientConfig{
-		Config: ssh.Config{KeyExchanges: alg.KeyExchanges, Ciphers: alg.Ciphers, MACs: alg.MACs},
-		User:   b.Host.SSHUser, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyAlgorithms: alg.HostKeys,
-		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			if ssh.FingerprintSHA256(key) != b.Host.HostKeyFingerprint {
-				return errors.New("unexpected host identity")
-			}
-			return nil
-		}})
-	if err != nil {
-		return err
-	}
-	c := ssh.NewClient(conn, ch, req)
 	defer func() { _ = c.Close() }()
 	s, err := c.NewSession()
 	if err != nil {
@@ -231,21 +248,21 @@ func (b *remoteSource) checkBackupHost(ctx context.Context, jobs *operationHisto
 func (b *remoteSource) capture(ctx context.Context, store inventoryStore, jobs *operationHistory, stage string, limit int64) error {
 	release, ok := beginHostOperation()
 	if !ok {
-		return errors.New("host operation busy")
+		return errCaptureBusy
 	}
 	defer release()
 	h, err := store.Host(ctx, b.Host.ID)
-	if err != nil || h != b.Host {
-		return errors.New("VPS enrollment changed")
+	if err != nil || h != b.Host || !enrolledSource(h, b.enrollments) {
+		return errCaptureEnrollment
 	}
 	probe, cancel := context.WithTimeout(ctx, hostCheckTimeout)
 	rec, err := b.checkBackupHost(probe, jobs, store)
 	cancel()
 	if err != nil {
-		return errors.New("backup prerequisite check did not finish")
+		return fmt.Errorf("%w: %w", errCaptureProbe, err)
 	}
 	if summary := missingSummary(rec.Result, hostcheck.Backups); summary != "" {
-		return errors.New(summary)
+		return fmt.Errorf("%w: %s", errCapturePrereq, summary)
 	}
 	dir := filepath.Join(stage, "config", "db")
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -258,10 +275,10 @@ func (b *remoteSource) capture(ctx context.Context, store inventoryStore, jobs *
 	}
 	err = b.run(ctx, b.python(snapshotSQLite), &boundedSnapshot{dst: f, left: limit})
 	if err = errors.Join(err, f.Close()); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errCaptureDatabase, err)
 	}
 	if err := backup.VerifyManagedSQLite(ctx, path); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errCaptureDatabase, err)
 	}
 	// The rest of the stack makes the archive a full recovery bundle that an
 	// enrolled recovery worker can restore and sign a receipt for.
@@ -274,7 +291,7 @@ func (b *remoteSource) capture(ctx context.Context, store inventoryStore, jobs *
 
 func (b *remoteSource) captureStackFiles(ctx context.Context, stage string, budget int64) error {
 	if budget <= 0 {
-		return errors.New("the database leaves no room for the stack files")
+		return fmt.Errorf("%w: the database leaves no room for the stack files", errCaptureSize)
 	}
 	r, w := io.Pipe()
 	done := make(chan error, 1)

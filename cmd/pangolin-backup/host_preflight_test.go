@@ -66,9 +66,13 @@ func TestPreflightCLIEnforcesPinBeforeAuthentication(t *testing.T) {
 	}}
 	fixture.AddHostKey(host)
 	first := make(chan error, 1)
+	retry := make(chan error, 1)
 	second := make(chan error, 1)
 	go func() {
 		first <- servePreflightFixture(listener, fixture)
+		// After the Ed25519 key fails the pin, the client asks once more for
+		// ECDSA or RSA keys, which this fixture does not have.
+		retry <- servePreflightFixture(listener, fixture)
 		second <- servePreflightFixture(listener, fixture)
 	}()
 
@@ -86,6 +90,9 @@ func TestPreflightCLIEnforcesPinBeforeAuthentication(t *testing.T) {
 	}
 	if err := <-first; err == nil {
 		t.Fatal("wrong-key session unexpectedly authenticated")
+	}
+	if err := <-retry; err == nil {
+		t.Fatal("wrong-key retry unexpectedly authenticated")
 	}
 	if calls.Load() != 0 || output.Len() != 0 {
 		t.Fatal("credential callback or output occurred before host verification")

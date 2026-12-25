@@ -32,4 +32,15 @@ describe('activity entries', () => {
     expect(html).toContain('href="#updates"')
     expect(html).toContain('View Updates')
   })
+
+  it('explains a failed backup by its recorded reason, and nothing else from the subject', () => {
+    const html = renderToStaticMarkup(<ActivityEvents entries={[
+      { ...entry, id: 1, action: 'scheduled_backup_unconfirmed', subject: 'stack_files' },
+      { ...entry, id: 2, action: 'backup_unconfirmed', subject: 'made-up' },
+    ]} />)
+    expect(html).toContain('Pangolin folder files')
+    expect(html).toContain('config/config.yml')
+    expect(html).not.toContain('stack_files')
+    expect(html).toContain('Check the vault before trying again.')
+  })
 })

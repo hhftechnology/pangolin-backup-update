@@ -132,7 +132,7 @@ First, get your VPS's fingerprint. It lets the dashboard confirm it is talking t
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
-Copy the part that starts with `SHA256:`.
+Copy the part that starts with `SHA256:`. The dashboard asks the VPS for its Ed25519 key first, so this pin works on a normal server that also has ECDSA and RSA keys. An ECDSA or RSA fingerprint works too, if that is the one you have verified.
 
 Then, in the dashboard, open **Hosts & DNS** and choose **Add VPS**. Under **Where does Pangolin run?**, choose **A remote VPS**, or **This machine** if Pangolin runs on the same computer as the dashboard. Then fill in:
 
@@ -241,6 +241,31 @@ sudo docker compose up -d
 
 Backups taken from your VPS also hold the rest of your Pangolin folder: `docker-compose.yml`, `.env` if you have one, and the `config` folder. So if you ever rebuild the server, `restored` has everything to put back. It includes your secrets, so keep it private and delete it when you're done.
 
+### Rebuild the whole stack from a backup
+
+To run `restored` as your Pangolin folder on a rebuilt server, do the restore on that server and make root its owner first. Pangolin's containers run as root, and Gerbil drops the rights that let root read files other users own, so with files owned by your user it keeps restarting with `permission denied` even while the other services look healthy. Don't loosen the file modes or give Gerbil extra capabilities instead.
+
+```sh
+sudo chown -R 0:0 restored
+sudo docker run --rm --user 0:0 -v "$PWD":/work -w /work \
+  hhftechnology/pangolin-backup-update:latest archive check-stack --stack restored
+```
+
+`check-stack` changes nothing. It lists any file root doesn't own, anything others can write, and any link, with the command to fix it. When it says **Ready**, move the folder into place (it must not exist yet), start it, and check Gerbil itself, not only Docker's health column:
+
+Only root can open the folder now, so run these steps in a root shell started from the same folder:
+
+```sh
+sudo -s
+mv restored /opt/pangolin
+cd /opt/pangolin
+docker compose up -d
+docker compose ps                                          # gerbil must say running, not restarting
+docker compose logs gerbil | grep -i "permission denied"   # must print nothing
+docker compose exec gerbil wg show wg0 public-key          # must match the old server
+exit
+```
+
 ## Keep the dashboard up to date
 
 When a new release is out, **Overview** shows **Update available** on the **Controller version** card. The dashboard checks GitHub for new releases every few hours.
@@ -285,11 +310,14 @@ To use another port, change both the `ports` line in `compose.yml` (for example 
 | Port 8088 is already in use | Pick another port, as shown in [Settings you can change](#settings-you-can-change). |
 | "Could not sign in" when checking a VPS | Check the IP, SSH port and username `pabu`, and that you chose the private key file, not the `.pub` one. Test it with `ssh -i ~/.ssh/pangolin-backup pabu@YOUR_VPS_IP`. |
 | The IP address is rejected | Enter the IP address, not a name or `localhost`. If Pangolin runs on the dashboard's machine, choose **This machine** when you add it. |
-| The fingerprint doesn't match | Get it again on the VPS with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. If it changed and you didn't rebuild the server, stop and find out why before you continue. |
+| The fingerprint doesn't match | Get it again on the VPS with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. If it changed and you didn't rebuild the server, stop and find out why before you continue. If you rotate the VPS's host keys and the VPS has a `PABU_SSH_ENROLLMENTS` entry, update that entry and recreate the dashboard first, because the dashboard refuses a fingerprint that doesn't match it. Then save the new fingerprint in **Hosts & DNS** and turn backups on again in **Settings**. |
 | The check says `docker-compose.yml` was not found | Pangolin isn't in the folder saved for that VPS. Choose **Use this folder** if the check found it, or set **Pangolin folder** on **Hosts & DNS** yourself. |
+| The check says the folder uses `compose.yaml` | The dashboard manages the layout Pangolin's installer writes: `docker-compose.yml`, `config/` and an SQLite database in the same folder. It hasn't changed anything. Leave a stack in another layout as it is rather than renaming files under it. |
+| The check says the stack uses named volumes or mounts outside the folder | Backups hold `docker-compose.yml`, its override, `.env` and `config/`, so back up any other data separately, including data mounted from elsewhere inside the Pangolin folder. Moves are refused until named volumes and outside mounts are gone. |
+| The check says Docker Compose has no `start --wait-timeout` | Moves need a newer Compose. On Ubuntu, the `docker-compose-v2` package can be older than Docker's own plugin. With [Docker's apt repository](https://docs.docker.com/engine/install/ubuntu/) enabled, run `sudo apt-get install docker-compose-plugin`; `sudo apt-get install docker-compose-v2` goes back. |
 | Something is missing on the VPS | Run the commands shown on **Overview** or **Hosts & DNS** on that VPS, then choose **Check again**. |
 | Settings won't save | Open the dashboard at exactly the address in `PABU_PUBLIC_ORIGIN`, including the port. |
-| A backup failed | **Activity** shows what happened. Check prerequisites again, then retry from **Backups**. |
+| A backup failed | **Backups** and **Activity** say why (for example the VPS's host key changed, the database snapshot failed, or the Pangolin folder files could not be copied) and what to do next. Alerts for a failed backup carry the same reason code. Fix that, then prepare another manual backup from **Backups**. |
 
 Still stuck? Ask in the [HHF community forum](https://forum.hhf.technology/) or [open an issue](https://github.com/hhftechnology/pangolin-backup-update/issues).
 

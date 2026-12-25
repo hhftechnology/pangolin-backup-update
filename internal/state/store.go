@@ -21,7 +21,7 @@ import (
 const (
 	maxHistory      = 500
 	maxRetentionCap = 10000
-	schemaVersion   = 20
+	schemaVersion   = 21
 	applicationID   = 0x50414255 // PABU
 	openTimeout     = 5 * time.Second
 )
@@ -386,6 +386,12 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 		if err := upgradeToV20(ctx, tx); err != nil {
 			return err
 		}
+		version = 20
+	}
+	if version == 20 {
+		if err := upgradeToV21(ctx, tx); err != nil {
+			return err
+		}
 	}
 	var sessionTable int
 	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM pragma_table_info('operator_sessions') WHERE name IN ('id_hash', 'created_at_ms', 'last_seen_at_ms', 'expires_at_ms')").Scan(&sessionTable); err != nil {
@@ -407,13 +413,13 @@ func initialize(ctx context.Context, db *sql.DB) (resultErr error) {
 	 SELECT
 	  (SELECT count(*) FROM pragma_table_info('hosts') WHERE name IN ('revision', 'stack_path')) +
 	  (SELECT count(*) FROM pragma_table_info('domains') WHERE name = 'revision') +
-	  (SELECT count(*) FROM pragma_table_info('stage_archive') WHERE name IN ('seq', 'substatus', 'reviewed_at')) +
+	  (SELECT count(*) FROM pragma_table_info('stage_archive') WHERE name IN ('seq', 'substatus', 'reviewed_at', 'failure')) +
 	  (SELECT count(*) FROM pragma_table_info('audit_history') WHERE name = 'subject') +
 	  (SELECT count(*) FROM pragma_table_info('schedule_pause') WHERE name = 'boot_at_ms')
 	`).Scan(&expectedCols); err != nil {
 		return fmt.Errorf("verify state table columns: %w", err)
 	}
-	if expectedCols != 8 {
+	if expectedCols != 9 {
 		return ErrIncompatibleSchema
 	}
 	var dangling int

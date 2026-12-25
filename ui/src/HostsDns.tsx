@@ -212,7 +212,7 @@ function HostWizard({ initial, refs, busy, localHost, onSave, onCancel }: {
         <Field label="SSH username" description="A dedicated account, not root." error={fieldErrors.user}><Input ref={userRef} value={user} maxLength={32} autoComplete="off" spellCheck={false} placeholder="pabu" disabled={busy} onChange={event => { setUser(event.target.value); setFieldErrors(prev => ({ ...prev, user: '' })) }} /></Field>
       </div>
       {!local && <Choices label="Host role" value={role} options={roleItems} disabled={busy} onChange={setRole} />}
-      <Field label="Verified SHA256 host fingerprint" description={<>Run <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> on {local ? 'this machine' : 'the VPS'} and copy the part that starts with SHA256:.</>} error={fieldErrors.fingerprint}>
+      <Field label="Verified SHA256 host fingerprint" description={<>Run <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> on {local ? 'this machine' : 'the VPS'} and copy the part that starts with SHA256:. A verified ECDSA or RSA fingerprint works too.</>} error={fieldErrors.fingerprint}>
         <Input ref={fingerprintRef} value={fingerprint} maxLength={50} autoComplete="off" spellCheck={false} placeholder="SHA256:…" disabled={busy} onChange={event => { setFingerprint(event.target.value); setFieldErrors(prev => ({ ...prev, fingerprint: '' })) }} />
       </Field>
       <Field label="Pangolin folder" description="Where Pangolin's docker-compose.yml is on this server. Leave empty for /opt/pangolin. Check prerequisites shows where Pangolin is running." error={fieldErrors.stackPath}>

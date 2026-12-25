@@ -99,7 +99,7 @@ func TestCleanupWarningIsRecorded(t *testing.T) {
 	if err := e.archive.db.ReserveScopedStageArchive(ctx, "warned", time.Now(), e.archive.scope); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.archive.finishStageArchive(ctx, "warned", strings.Repeat("e", 64), "cleanup_warning", time.Now()); err != nil {
+	if err := e.archive.finishStageArchive(ctx, "warned", strings.Repeat("e", 64), "cleanup_warning", "", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	entry, err := e.archive.extDB().StageArchiveEntryByID(ctx, "warned")

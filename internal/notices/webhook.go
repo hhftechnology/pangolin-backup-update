@@ -411,8 +411,17 @@ func (w *Webhook) take(ctx context.Context) error {
 
 func (w *Webhook) encodePayload(entry state.Entry) ([]byte, error) {
 	// Audit subjects are local operator context, not notification payloads.
-	entry.Subject = ""
+	// The one exception is the fixed reason code of a failed backup, which
+	// holds nothing from the VPS and tells the reader what to check.
+	reason := ""
+	if (entry.Action == "backup_unconfirmed" || entry.Action == "scheduled_backup_unconfirmed") && state.ValidCaptureFailure(entry.Subject) {
+		reason = entry.Subject
+	}
+	entry.Subject = reason
 	summary := fmt.Sprintf("Pangolin Backup event: %s (%s)", entry.Action, entry.At)
+	if reason != "" {
+		summary = fmt.Sprintf("Pangolin Backup event: %s, reason %s (%s)", entry.Action, reason, entry.At)
+	}
 	switch w.preset {
 	case "slack":
 		return json.Marshal(struct {
@@ -430,14 +439,16 @@ func (w *Webhook) encodePayload(entry state.Entry) ([]byte, error) {
 			Title   string `json:"title"`
 			Message string `json:"message"`
 			Action  string `json:"action"`
+			Reason  string `json:"reason,omitempty"`
 			At      string `json:"at"`
-		}{Title: "Pangolin Backup", Message: summary, Action: entry.Action, At: entry.At})
+		}{Title: "Pangolin Backup", Message: summary, Action: entry.Action, Reason: reason, At: entry.At})
 	case "healthchecks":
 		return json.Marshal(struct {
 			Status string `json:"status"`
 			Action string `json:"action"`
+			Reason string `json:"reason,omitempty"`
 			At     string `json:"at"`
-		}{Status: entry.Action, Action: entry.Action, At: entry.At})
+		}{Status: entry.Action, Action: entry.Action, Reason: reason, At: entry.At})
 	default:
 		return json.Marshal(entry)
 	}

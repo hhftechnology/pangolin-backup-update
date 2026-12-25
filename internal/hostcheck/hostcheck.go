@@ -64,6 +64,7 @@ if command -v docker >/dev/null 2>&1; then
   elif docker info 2>&1 | grep -qi 'permission denied'; then v docker denied
   else v docker down; fi
   if docker compose version --short 2>/dev/null | grep -Eq '^v?([2-9]|[1-9][0-9]+)\.'; then v compose ok; else v compose missing; fi
+  v compose_version "$($R docker compose version --short 2>/dev/null | head -n 1 | tr -d v)"
 else
   v docker missing; v compose missing
 fi
@@ -83,7 +84,32 @@ if $R test -e "$p/.pabu-source" || $R test -L "$p/.pabu-source"; then v source b
 found=$($R docker ps --filter label=com.docker.compose.service=pangolin --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | head -n 1)
 case "$found" in /*) v found_stack "$found";; esac
 if $R test -L "$d"; then v stack link; elif $R test -e "$d"; then v stack present; elif $R test -x "$p"; then v stack absent; else v stack unknown; fi
-if [ -f "$d/docker-compose.yml" ] || { [ -n "$R" ] && $R test -f "$d/docker-compose.yml"; }; then v compose_file ok; else v compose_file missing; fi
+if [ -f "$d/docker-compose.yml" ] || { [ -n "$R" ] && $R test -f "$d/docker-compose.yml"; }; then v compose_file ok
+else
+  v compose_file missing
+  for alt in compose.yaml compose.yml docker-compose.yaml; do
+    if $R test -f "$d/$alt"; then v compose_alt "$alt"; break; fi
+  done
+fi
+if $R test -f "$d/docker-compose.yml" && command -v python3 >/dev/null 2>&1 && $R docker compose version >/dev/null 2>&1; then
+  set -- -f "$d/docker-compose.yml"
+  if $R test -f "$d/docker-compose.override.yml"; then set -- "$@" -f "$d/docker-compose.override.yml"; fi
+  $R docker compose --project-directory "$d" "$@" config --format json 2>/dev/null | python3 -I -c '
+import json,os,sys
+d=os.path.realpath(sys.argv[1]);p=json.load(sys.stdin)
+named=any(p.get(k) for k in ("volumes","secrets","configs"))
+out=0
+for s in (p.get("services") or {}).values():
+  for m in s.get("volumes") or []:
+    if not isinstance(m,dict): continue
+    if m.get("type")=="volume": named=True
+    elif m.get("type")=="bind":
+      if m.get("source") in ("/var/run/docker.sock","/run/docker.sock"): continue
+      src=os.path.realpath(m.get("source") or "/")
+      if src!=d and not src.startswith(d+"/"): out+=1
+print("named_volumes="+("yes" if named else "no"))
+print("outside_mounts=%d"%min(out,999))' "$d" 2>/dev/null
+fi
 db="$d/config/db/db.sqlite"
 if [ -f "$db" ] && [ -r "$db" ] && [ -r "$d/config/db" ]; then v db readable
 elif [ -n "$R" ] && $R test -f "$db"; then v db sudo
@@ -420,6 +446,14 @@ func Evaluate(f Facts, user string) Result {
 		moveCompose.OK = false
 		moveCompose.Detail = "Check Docker access under sudo and Compose support for start --wait-timeout."
 		moveCompose.Fix = "Check the administrator's Docker and Compose installation with sudo -n docker compose start --help."
+		if version := f["compose_version"]; version != "" {
+			moveCompose.Detail = "Docker Compose " + version + " has no start --wait-timeout, which moves use to confirm each service started. Some distribution packages, such as Ubuntu's docker-compose-v2, lag behind Docker's own plugin."
+			if family == "debian" {
+				moveCompose.Fix = "With Docker's apt repository enabled, install its Compose plugin: sudo apt-get install docker-compose-plugin (to go back: sudo apt-get install docker-compose-v2). Then check again; the check passes once docker compose start --help lists --wait-timeout."
+			} else {
+				moveCompose.Fix = "Install Docker's own Compose plugin: " + install(family, "compose") + " Then check again; the check passes once docker compose start --help lists --wait-timeout."
+			}
+		}
 	}
 	ports := Check{ID: "ports", Label: "Ports 80, 443, 51820 and 21820 available", OK: f["ports"] == "free"}
 	if !ports.OK {
@@ -439,7 +473,29 @@ func Evaluate(f Facts, user string) Result {
 		if found := f["found_stack"]; found != "" && found != dir {
 			stack.Detail = "Pangolin is running from " + found
 			stack.Fix = "Set the Pangolin folder for this VPS to " + found + " on Hosts & DNS, then check again."
+		} else if alt := f["compose_alt"]; f["stack"] == "present" && composeVariant(alt) {
+			// A valid stack in a layout this version does not manage. Say
+			// exactly what differs, and leave the stack alone.
+			stack.Detail = dir + " uses " + alt + ", not docker-compose.yml as Pangolin's installer writes it. Backups, updates and moves only manage the installer's layout."
+			stack.Fix = "Nothing was changed. Keep this stack as it is: renaming its Compose file changes how you run it. Use a standard Pangolin folder for managed backups and updates."
 		}
+	}
+	// Moves copy only the Pangolin folder, and backups hold only its files,
+	// so data the stack keeps in named volumes or mounts elsewhere is left out.
+	// Only confirmed named volumes or outside mounts block a move, since the
+	// move step refuses them itself and an older helper reports neither.
+	outside, _ := strconv.Atoi(f["outside_mounts"])
+	confirmed := f["named_volumes"] == "yes" || outside > 0
+	mounts := Check{ID: "stack_mounts", Label: "Stack data only in " + dir, OK: !confirmed}
+	if confirmed {
+		mounts.Detail = mountDetail(f["named_volumes"] == "yes", outside)
+		mounts.Fix = "Moves copy only " + dir + ". Put that data inside the folder first, or move this stack by hand."
+	} else if f["named_volumes"] == "" {
+		mounts.Detail = "Could not read the stack's Compose mounts. The move checks them again before it changes anything."
+	}
+	backupMounts := Check{ID: mounts.ID, Label: mounts.Label, OK: true}
+	if confirmed {
+		backupMounts.Detail = mounts.Detail + " Backups don't include that data, so back it up separately."
 	}
 	empty := Check{ID: "stack_absent", Label: dir + " is unused", OK: f["stack"] == "absent"}
 	if !empty.OK {
@@ -511,12 +567,28 @@ func Evaluate(f Facts, user string) Result {
 		return sqlite
 	}
 	features := map[string]Feature{
-		Backups:              feature(stack, db, python, sqliteFor(DatabaseNeedsSudo(f)), backupLinks),
+		Backups:              feature(stack, db, python, sqliteFor(DatabaseNeedsSudo(f)), backupLinks, backupMounts),
 		Upgrades:             feature(nonRoot, stack, db, python, sqliteFor(NeedsSudo(f)), docker, compose, write, links, space("disk", "Free space for the pre-update snapshot", "config_bytes", 2)),
-		MigrationSource:      feature(nonRoot, sudoCheck, stack, movePython, bash, tools, docker, moveCompose, tar, staging("source", parent+"/.pabu-source"), space("disk", "Free space for the stack copy", "stack_bytes", 2)),
+		MigrationSource:      feature(nonRoot, sudoCheck, stack, mounts, movePython, bash, tools, docker, moveCompose, tar, staging("source", parent+"/.pabu-source"), space("disk", "Free space for the stack copy", "stack_bytes", 2)),
 		MigrationDestination: feature(nonRoot, sudoCheck, empty, movePython, bash, tools, docker, moveCompose, tar, ss, ports, staging("stage", parent+"/.pabu-stage"), freeDest),
 	}
 	return Result{OS: osName, Family: family, Features: features}
+}
+
+// composeVariant reports a Compose file name other than docker-compose.yml.
+func composeVariant(name string) bool {
+	return name == "compose.yaml" || name == "compose.yml" || name == "docker-compose.yaml"
+}
+
+func mountDetail(named bool, n int) string {
+	switch {
+	case named && n > 0:
+		return fmt.Sprintf("The stack uses named volumes and %d mount(s) outside the folder.", n)
+	case named:
+		return "The stack uses named volumes, secrets or configs."
+	default:
+		return fmt.Sprintf("The stack mounts %d path(s) outside the folder.", n)
+	}
 }
 
 // CheckMoveSpace applies the same capacity requirement as the offline copy

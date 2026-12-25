@@ -118,3 +118,18 @@ describe('session origin', async () => {
     expect(renderToStaticMarkup(<HostPrerequisites host={host} report={check} onChecked={() => undefined} />)).not.toContain('Use this folder')
   })
 })
+
+describe('prerequisite notes', () => {
+  it('shows a passing check that carries a note, once across features', async () => {
+    const { noteChecks } = await import('../host-checks')
+    const note = { id: 'stack_mounts', label: 'Stack data only in /opt/pangolin', ok: true, detail: 'The stack mounts 1 path(s) outside the folder. Backups don’t include that data, so back it up separately.' }
+    const check = {
+      os: 'ubuntu 24.04', family: 'debian', checkedAt: '2026-12-24T00:00:00Z',
+      features: {
+        backups: { ready: true, checks: [note, { id: 'python', label: 'Python', ok: true, detail: 'Found Python 3.12' }] },
+        migrationSource: { ready: false, checks: [{ ...note, ok: false }] },
+      },
+    } as unknown as Parameters<typeof noteChecks>[0]
+    expect(noteChecks(check, ['backups', 'migrationSource'])).toEqual([note])
+  })
+})

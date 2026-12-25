@@ -5,6 +5,7 @@ import { OfflineRescue } from './OfflineRescue'
 import { RescueStage } from './RescueStage'
 import { RecoveryEvidence, recoveryProfileLabel } from './RecoveryEvidence'
 import { CopyButton } from './CopyButton'
+import { captureFailure } from './capture-failure'
 import { formatBytes, formatDateTime, formatElapsedSince } from './format'
 import { Link } from './yads/components/Link'
 import { Badge } from './yads/components/Badge'
@@ -46,6 +47,12 @@ const retentionLabels: Record<RetentionHold, string> = {
   'needs-recovery-proof': 'Kept: verified recovery required',
 }
 
+function FailureReason({ entry }: { entry: ArchiveHistoryEntry }) {
+  const failure = captureFailure(entry.failure)
+  if (!failure) return null
+  return <Text color="subtle" size="sm">{failure.message} {failure.next}</Text>
+}
+
 function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checking, retentionKeep, onEvidence, allowQuarantine, allowDelete }: {
   entries: ArchiveHistoryEntry[]
   disabled: boolean
@@ -78,6 +85,7 @@ function ArchiveHistory({ entries, disabled, onToggle, onCheck, checked, checkin
               'Kept: automatic cleanup is off' : retentionLabels[entry.retention]}</Text>}
             {entry.quarantineFault && <Banner type="warning" title="Quarantine location issue on disk">Inspect the vault and quarantine folders on the host before trusting this copy.</Banner>}
             {entry.substatus === 'cleanup_warning' && <Text color="subtle" size="sm">Sealed with a temporary file cleanup warning.</Text>}
+            {entry.status === 'unconfirmed' && <FailureReason entry={entry} />}
             {entry.recoveryVerifiedAt && <Text color="subtle">Isolated rehearsal verified on{' '}
               <time dateTime={entry.recoveryVerifiedAt}>{formatDateTime(entry.recoveryVerifiedAt)}</time>.
               Verified profile: {recoveryProfileLabel(entry.recoveryProfile)}. This is not a current vault or cutover check.</Text>}
@@ -192,6 +200,7 @@ export function StagedBackup({ readOnly = false }: { readOnly?: boolean }) {
   }, [generation])
 
   const attempt = value?.attempt
+  const failure = attempt?.status === 'unconfirmed' ? captureFailure(attempt.failure) : undefined
   const inProgress = busy || allocating || protecting || Boolean(checking) || refreshing
   const writeDisabled = readOnly || inProgress || Boolean(problem)
   const isReserved = attempt?.status === 'reserved'
@@ -252,6 +261,12 @@ export function StagedBackup({ readOnly = false }: { readOnly?: boolean }) {
     } catch (err) {
       closeReview()
       setProblem(err instanceof Error ? err.message : 'The result is unknown. Refresh before taking further action.')
+      // A failed attempt is still recorded, with its reason. Show it.
+      try {
+        setValue(await fetchStageArchive('GET'))
+      } catch {
+        // The problem above already says the result needs a refresh.
+      }
     } finally {
       setBusy(false)
     }
@@ -338,6 +353,7 @@ export function StagedBackup({ readOnly = false }: { readOnly?: boolean }) {
           <Text color="subtle">The encrypted archive was written. Verify and restore it separately with the off-host recovery identity before relying on it.</Text> :
           attempt.status === 'reserved' ?
             <Text color="subtle" role="status">Capture in progress (started {formatElapsedSince(attempt.startedAt, nowMs)}). Automatically checking every 3 seconds.</Text> :
+            failure ? <Banner type="danger" title="The backup did not finish, so it is not confirmed">{failure.message} {failure.next} Check the private vault before preparing another manual backup.</Banner> :
             <Banner type="warning" title="Do not retry this stage automatically">The operation may still be running, or the result may not have been recorded. Check the private vault before preparing another manual backup.</Banner>}
         <div className="flex flex-wrap gap-2">
           <Button type="button" appearance="secondary" onClick={refresh} disabled={inProgress}>Refresh status</Button>

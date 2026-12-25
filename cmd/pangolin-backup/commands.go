@@ -8,8 +8,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -216,7 +218,7 @@ func archiveCommand(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if len(args) == 0 {
-		return errors.New("expected archive create, verify, restore, or prepare-rescue")
+		return errors.New("expected archive create, verify, restore, check-stack, or prepare-rescue")
 	}
 	limits := backup.DefaultLimits()
 	switch args[0] {
@@ -237,6 +239,8 @@ func archiveCommand(ctx context.Context, args []string, out io.Writer) error {
 		}
 		_, err = fmt.Fprintln(out, "Encrypted archive created")
 		return err
+	case "check-stack":
+		return checkStack(args[1:], out)
 	case "verify", "restore", "prepare-rescue":
 		f := flagsFor("archive " + args[0])
 		input := f.String("archive", "", "encrypted backup file")
@@ -268,7 +272,7 @@ func archiveCommand(ctx context.Context, args []string, out io.Writer) error {
 		}
 		return checkEncrypted(ctx, *input, destination, limits, key, *expected, args[0], dryRun, jsonReport, out)
 	default:
-		return errors.New("expected archive create, verify, restore, or prepare-rescue")
+		return errors.New("expected archive create, verify, restore, check-stack, or prepare-rescue")
 	}
 }
 
@@ -360,11 +364,87 @@ func checkEncrypted(ctx context.Context, input string, destination *string, limi
 		_, err = fmt.Fprintln(out, "Rescue directory prepared: archive identity, Compose files, and Pangolin SQLite checked. No service was started.")
 		return err
 	}
-	if _, err := backup.RestoreEncryptedDigest(cancelReader{ctx, f}, *destination, limits, identity, expected); err != nil {
+	manifest, err := backup.RestoreEncryptedDigest(cancelReader{ctx, f}, *destination, limits, identity, expected)
+	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(out, "Encrypted archive restored into the new directory")
+	if _, err := fmt.Fprintln(out, "Encrypted archive restored into the new directory"); err != nil {
+		return err
+	}
+	return restoreOwnerNote(out, manifest, *destination, os.Geteuid())
+}
+
+// restoreOwnerNote tells the operator what a full-stack restore needs before
+// it can run: root must own it, because Gerbil can't read a key another user
+// owns. It suggests one narrow chown of the new folder, not a wider mode.
+func restoreOwnerNote(out io.Writer, manifest backup.Manifest, destination string, euid int) error {
+	if euid == 0 || !slices.ContainsFunc(manifest.Entries, func(e backup.Entry) bool { return e.Path == "docker-compose.yml" }) {
+		return nil
+	}
+	_, err := fmt.Fprintf(out, "The restored files belong to user %d and only that user can read them. "+
+		"Pangolin's containers run as root, and Gerbil can't read a key another user owns. Before you start this folder as a stack, make root its owner:\n"+
+		"  sudo chown -R 0:0 -- %s\n"+
+		"Then check it as root with: sudo pangolin-backup archive check-stack --stack %s\n"+
+		"(or run archive check-stack through Docker with --user 0:0, as the README shows)\n", euid, shellQuote(destination), shellQuote(destination))
 	return err
+}
+
+// shellQuote quotes a path for a command the operator copies.
+func shellQuote(path string) string {
+	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+}
+
+// checkStack reports whether a restored Pangolin folder can start as a stack.
+func checkStack(args []string, out io.Writer) error {
+	f := flagsFor("archive check-stack")
+	stack := f.String("stack", "", "restored Pangolin folder")
+	owner := f.Uint("owner", 0, "numeric user that must own every file (default root)")
+	jsonReport := f.Bool("json", false, "print the report as JSON")
+	if err := f.Parse(args); err != nil || f.NArg() != 0 || *stack == "" || *owner > math.MaxUint32 {
+		return errors.New("use archive check-stack --stack DIR, with --owner UID if the stack runs as another user and --json for a report")
+	}
+	report, err := backup.CheckStackOwner(*stack, uint32(*owner))
+	if err != nil {
+		return err
+	}
+	if *jsonReport {
+		if err := json.NewEncoder(out).Encode(report); err != nil {
+			return err
+		}
+	} else if report.Ready {
+		_, err := fmt.Fprintf(out, "Ready: user %d owns every file, and nothing is a link or writable by others.\n", *owner)
+		return err
+	} else {
+		var b strings.Builder
+		fmt.Fprintln(&b, "Not ready to start as a stack:")
+		for _, item := range []struct {
+			label string
+			paths []string
+		}{{fmt.Sprintf("not owned by user %d", *owner), report.WrongOwner}, {"writable by group or others", report.Writable}, {"links or special files", report.Unsafe}} {
+			if len(item.paths) > 0 {
+				fmt.Fprintf(&b, "  %s: %s\n", item.label, strings.Join(item.paths, ", "))
+			}
+		}
+		if report.More > 0 {
+			fmt.Fprintf(&b, "  and %d more\n", report.More)
+		}
+		if len(report.WrongOwner) > 0 || report.More > 0 {
+			fmt.Fprintf(&b, "Fix the owner with: sudo chown -R %d:%d -- %s\n", *owner, *owner, shellQuote(*stack))
+		}
+		if len(report.Writable) > 0 {
+			fmt.Fprintf(&b, "Remove write access for others with: sudo chmod -R go-w -- %s\n", shellQuote(*stack))
+		}
+		if len(report.Unsafe) > 0 {
+			fmt.Fprintln(&b, "Remove the links or special files, which a backup never contains.")
+		}
+		if _, err := io.WriteString(out, b.String()); err != nil {
+			return err
+		}
+	}
+	if !report.Ready {
+		return errors.New("the restored folder is not ready to start as a stack")
+	}
+	return nil
 }
 
 // writeRescueSummary reports only bundle identity and counts. It never
