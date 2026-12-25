@@ -49,7 +49,20 @@ const privateMoveEnrollments = `{"src_key":{"address":"10.0.0.1:22","sshUser":"p
 // public service IPv4, the way a VPC or tailnet deployment does.
 func newMigrationFlow(t *testing.T, private ...bool) migrationFlow {
 	t.Helper()
-	usePrivate := len(private) == 1 && private[0]
+	return newMigrationFlowWith(t, flowOptions{private: len(private) == 1 && private[0]})
+}
+
+// flowOptions vary the saved move: private SSH, a move mode and the DNS
+// provider of every record.
+type flowOptions struct {
+	private  bool
+	mode     string
+	provider string
+}
+
+func newMigrationFlowWith(t *testing.T, o flowOptions) migrationFlow {
+	t.Helper()
+	usePrivate := o.private
 	pub, signer, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -86,12 +99,15 @@ func newMigrationFlow(t *testing.T, private ...bool) migrationFlow {
 	src := assertDecoded[state.Host](t, req("POST", "/hosts", srcInput), 201)
 	dst := assertDecoded[state.Host](t, req("POST", "/hosts", input), 201)
 	domain := domainPayload{Name: "dashboard.example.org", HostID: src.ID, RecordType: "A", Provider: "cloudflare", ZoneID: strings.Repeat("a", 32), ExpectedIP: "93.184.216.34"}
+	if o.provider != "" && o.provider != "cloudflare" {
+		domain.Provider, domain.ZoneID = o.provider, ""
+	}
 	rec := assertDecoded[state.Domain](t, req("POST", "/domains", domain), 201)
 	domain.Name = "app.example.org"
 	resource := assertDecoded[state.Domain](t, req("POST", "/domains", domain), 201)
 	e.moveChecksJSON = `{"dashboard":"dashboard.example.org","routes":[{"hostname":"app.example.org","path":"/ready","sha256":"` + strings.Repeat("a", 64) + `","newtPeerSHA256":"` + strings.Repeat("b", 64) + `"}]}`
 	revision := int64(0)
-	assertStatus(t, req("PUT", "/rehearsal-draft", rehearsalPayload{ExpectedRevision: &revision, SourceID: src.ID, DestinationID: dst.ID, DomainIDs: []int64{rec.ID, resource.ID}, DestinationIPv4: "9.9.9.9"}), 200)
+	assertStatus(t, req("PUT", "/rehearsal-draft", rehearsalPayload{ExpectedRevision: &revision, SourceID: src.ID, DestinationID: dst.ID, DomainIDs: []int64{rec.ID, resource.ID}, DestinationIPv4: "9.9.9.9", MoveMode: o.mode}), 200)
 
 	data := []byte("stable fixture encrypted-file bytes")
 	digest := sha256.Sum256(data)

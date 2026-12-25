@@ -204,7 +204,7 @@ Open **Updates** and turn on release checks to see when a new Pangolin version i
 
 ### Move Pangolin to a new VPS
 
-Open **VPS migration** and follow the five steps on screen. First pick how the move runs. **Automatic** copies your stack to the new server, checks that it works and then switches your Cloudflare DNS records. **Manual** runs nothing and lists the steps to do it yourself with your backups. Servers you reach over a private network or Tailscale can move too, once their SSH enrollment names their public IPv4. Read the [migration guide](docs/managed-operations.md#live-migration) first, and try it on spare servers before you move your real one.
+Open **VPS migration** and follow the five steps on screen. First pick how the move runs. **Automatic** copies your stack to the new server, checks that it works and then switches your Cloudflare DNS records. **Assisted** does the same up to a working new server, then shows you the records to change at any DNS provider and waits until public DNS shows the new address. **Manual** runs nothing and lists the steps to do it yourself with your backups. Servers you reach over a private network or Tailscale can move too, once their SSH enrollment names their public IPv4. Read the [migration guide](docs/managed-operations.md#live-migration) first, and try it on spare servers before you move your real one.
 
 <!-- SCREENSHOT: docs/screenshots/readme/08-migration.png (see docs/screenshots-prompt.md)
 <img src="docs/screenshots/readme/08-migration.png" alt="VPS migration page showing the five steps" width="800">
@@ -297,7 +297,7 @@ Put these in a `.env` file next to `compose.yml`, then run `docker compose up -d
 | `PABU_IMAGE` | `hhftechnology/pangolin-backup-update:latest` | Which version of the dashboard runs |
 | `PABU_PUBLIC_ORIGIN` | `http://127.0.0.1:8088` | The exact address you type in your browser. Change it if you use another port or a private HTTPS address |
 | `PABU_MOVE_CHECKS` | empty | Route checks for VPS migration. See the [migration guide](docs/managed-operations.md#live-migration) |
-| `PABU_MOVE_MODES` | empty (all) | Which move modes the dashboard offers: `automatic`, `manual`, comma-separated. `manual` alone keeps native moves off. See the [migration guide](docs/managed-operations.md#move-modes) |
+| `PABU_MOVE_MODES` | empty (all) | Which move modes the dashboard offers: `automatic`, `assisted`, `manual`, comma-separated. `manual` alone keeps native moves off. See the [migration guide](docs/managed-operations.md#move-modes) |
 
 Every other setting, including backup schedules set from the environment, is listed in [Advanced configuration](docs/configuration.md).
 

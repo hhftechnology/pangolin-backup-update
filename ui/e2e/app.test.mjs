@@ -26,6 +26,8 @@ let receivedOrigin
 let migrationDraftFixture
 let managedDashboard
 let gateServiceIps = ['1.1.1.1', '9.9.9.9']
+let moveStatusFixture
+let stopWaitingRequests = 0
 let accessRequest
 const verifiedAccess = { path: '/opt/pangolin', sshUser: 'pabu', owner: 'deploy', group: 'ops', uid: 1001, gid: 1002, mode: '0750' }
 let migrationGateRequests = []
@@ -155,13 +157,19 @@ before(async () => {
     if (req.url === '/api/v1/updates/apply' && hostRequest) {
       return res.writeHead(200).end(JSON.stringify({ state: 'updated', host: '1.1.1.1', target: '1.2.4', installed: '1.2.4', at: new Date().toISOString() }))
     }
+    if (req.method === 'POST' && req.url === '/api/v1/managed-migration/1/stop-waiting') {
+      stopWaitingRequests++
+      moveStatusFixture = { revision: 1, running: false, stage: 'Stopped waiting. Finish the DNS change yourself.', outcome: 'check-dns', changed: 0, mode: 'assisted' }
+      return res.writeHead(202).end()
+    }
     if (req.url === '/api/v1/managed-migration/1' && hostRequest) {
-      return res.writeHead(200).end(JSON.stringify({ revision: 1, running: false, stage: 'Destination healthy', outcome: 'complete', changed: 1 }))
+      return res.writeHead(200).end(JSON.stringify(moveStatusFixture ?? { revision: 1, running: false, stage: 'Destination healthy', outcome: 'complete', changed: 1 }))
     }
     if (req.url === '/api/v1/updates/apply' && req.method === 'GET') {
       return res.writeHead(200).end(JSON.stringify(upgradeStatus ?? { state: 'idle', host: '', target: '', at: '' }))
     }
     if (req.url.startsWith('/api/v1/managed-migration/') && req.method === 'GET') {
+      if (moveStatusFixture) return res.writeHead(200).end(JSON.stringify(moveStatusFixture))
       return res.writeHead(200).end(JSON.stringify({ revision: Number(req.url.split('/').pop()), stage: 'idle', running: false, changed: 0, outcome: '' }))
     }
     if (req.url === '/api/v1/host-checks' && req.method === 'GET') {
@@ -353,7 +361,7 @@ before(async () => {
         for await (const chunk of req) { assert.ok(chunk.length) }
         migrationDraftFixture = { ...migrationDraftFixture, revision: migrationDraftFixture.revision + 1 }
       }
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ draft: migrationDraftFixture, moveModes: ['automatic', 'manual'] }))
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ draft: migrationDraftFixture, moveModes: ['automatic', 'assisted', 'manual'] }))
       return
     }
     const gateRoute = /^\/api\/v1\/rehearsal-draft\/migration-gate\/(\d+)$/.exec(req.url)
@@ -1642,6 +1650,37 @@ test('VPS migration over private SSH shows both addresses and confirms the publi
     await mainText(page, '1 of 1 DNS changes verified')
     assert.equal(hostRequest.confirmation, 'MOVE 9.9.9.9')
   } finally { managedDashboard = undefined; migrationDraftFixture = undefined; migrationGateRequests = []; gateServiceIps = ['1.1.1.1', '9.9.9.9'] }
+}))
+
+test('An assisted move asks for no DNS token, shows the records to change and can stop waiting', () => withPage(async page => {
+  const destination = { ...sampleVPS, id: 2, name: 'Next VPS', ip: '9.9.9.9', role: 'destination', hostKeyFingerprint: 'SHA256:' + 'B'.repeat(43) }
+  const record = { id: 1, name: 'dashboard.example.net', recordType: 'A', provider: 'porkbun', hostId: 1, expectedIp: '1.1.1.1', zoneId: '' }
+  inventoryHosts = [sampleVPS, destination]
+  inventoryDomains = [record]
+  migrationDraftFixture = { revision: 1, savedAt: '2026-12-17T00:00:00Z', stale: false, source: sampleVPS, destination,
+    selection: { sourceId: 1, destinationId: 2, destinationIpv4: '9.9.9.9', domainIds: [1], moveMode: 'assisted' },
+    records: [{ ...record, sourceIp: '1.1.1.1', destinationIp: '9.9.9.9' }], blockers: ['cutover_not_available', 'manual_dns_record'] }
+  managedDashboard = record.name
+  try {
+    await page.goto(origin + '/#rehearsal')
+    await page.waitForSelector('[data-mode="assisted"][data-selected="true"]')
+    await page.locator('button::-p-text(Review saved migration)').click()
+    await mainText(page, 'Move the live stack, then change DNS yourself')
+    await supplyKey(page, 'input[name="source"]')
+    await supplyKey(page, 'input[name="destination"]')
+    await page.locator('button::-p-text(Check destination access)').click()
+    await page.locator('label::-p-text(I confirm this destination folder)').click()
+    assert.equal(await page.$('input[name="token"]'), null)
+    await page.type('input[name="moveConfirmation"]', 'MOVE 9.9.9.9')
+    moveStatusFixture = { revision: 1, running: true, waiting: true, mode: 'assisted', stage: 'Change each record to 9.9.9.9 at your DNS provider. The source stays stopped.', outcome: '', changed: 0 }
+    await page.locator('button::-p-text(Stop source, move stack and wait for my DNS change)').click()
+    await mainText(page, '0 of 1 names show the destination in public DNS')
+    await mainText(page, 'dashboard.example.net · 1.1.1.1 → 9.9.9.9')
+    assert.equal(hostRequest.token, undefined)
+    await page.locator('button::-p-text(Stop waiting)').click()
+    await mainText(page, 'Change any record still pointing at the old address')
+    assert.equal(stopWaitingRequests, 1)
+  } finally { managedDashboard = undefined; migrationDraftFixture = undefined; migrationGateRequests = []; moveStatusFixture = undefined }
 }))
 
 test('A manual move shows the steps to do by hand and asks for no keys', () => withPage(async page => {

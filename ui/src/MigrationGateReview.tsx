@@ -17,7 +17,7 @@ const blockers: Record<string, string> = {
   verified_restore_required: 'Attach current, verified isolated recovery evidence.',
   managed_route_checks_required: 'Ask the controller operator to configure PABU_MOVE_CHECKS for these names, Newt peers and recovery profile.',
   cutover_not_available: 'The rehearsal itself leaves traffic unchanged.',
-  manual_dns_record: 'This DNS provider is check-only. The controller will not change its records.',
+  manual_dns_record: 'This DNS provider is check-only. The controller will not change its records; an assisted or manual move works with it.',
   record_already_points_to_candidate: 'At least one selected A record already points to the candidate address.',
   sibling_address_record_not_selected: 'Check other A or AAAA records at the same name. Unselected records will stay unchanged.',
   manual_move_selected: 'This move is set to Manual. The controller runs no move for it.',
@@ -106,7 +106,7 @@ export function MigrationGateReview({ draft }: { draft: RehearsalDraft }) {
       </>}
     </div>
     {gate && gate.moveMode === 'manual' && <ManualMoveSteps draft={draft} />}
-    {gate && gate.moveMode !== 'manual' && <ManagedMigration draft={draft} digest={gate.planSha256} dashboard={gate.managedDashboard} sourceIpv4={gate.sourceIpv4} destinationIpv4={gate.destinationIpv4} />}
+    {gate && gate.moveMode !== 'manual' && <ManagedMigration draft={draft} digest={gate.planSha256} dashboard={gate.managedDashboard} sourceIpv4={gate.sourceIpv4} destinationIpv4={gate.destinationIpv4} assisted={gate.moveMode === 'assisted'} />}
   </Card>
 }
 

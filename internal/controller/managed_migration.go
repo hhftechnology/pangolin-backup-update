@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"github.com/hhftechnology/pangolin-backup-update/internal/dnsobserve"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
 	"net/http"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -26,6 +28,12 @@ type moveStatus struct {
 	Stage    string `json:"stage"`
 	Outcome  string `json:"outcome"`
 	Changed  int    `json:"changed"`
+	// Mode is the move's mode: automatic or assisted.
+	Mode string `json:"mode,omitempty"`
+	// Waiting is set while an assisted move waits for the operator's DNS
+	// change. Changed then counts names public DNS already shows at the
+	// destination.
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 func (e *inventoryEndpoints) rememberMoveReview(d *state.RehearsalDraft, gate migrationGate, project string) {
@@ -66,6 +74,12 @@ type movePlan struct {
 	// connections. A plan without them refuses to move.
 	answer    func(context.Context, string) string
 	listening func(context.Context, string) bool
+	// assisted moves wait for the operator to change DNS instead of writing
+	// Cloudflare records. observe reads public DNS for that wait.
+	assisted bool
+	observe  func(context.Context, string, netip.Addr) (dnsobserve.Observation, error)
+	// waitCtx ends the DNS wait early when the operator stops waiting.
+	waitCtx context.Context
 }
 
 // stack is the source's Pangolin folder. The move installs it at the same
@@ -82,7 +96,8 @@ func (p movePlan) destinationForStack() state.Host {
 func (e *inventoryEndpoints) movePlan(ctx context.Context, d *state.RehearsalDraft, review moveReview, dashboard string) (movePlan, bool) {
 	var p movePlan
 	checks, valid := parseMoveChecks(e.moveChecksJSON, d)
-	if d.Selection.MoveMode != "" || !e.offersMoveMode(d.Selection.MoveMode) {
+	assisted := d.Selection.MoveMode == state.MoveAssisted
+	if (d.Selection.MoveMode != "" && !assisted) || !e.offersMoveMode(d.Selection.MoveMode) {
 		return p, false
 	}
 	if !valid || dashboard != checks.Dashboard || e.archive == nil || e.archive.verifier == nil ||
@@ -94,6 +109,11 @@ func (e *inventoryEndpoints) movePlan(ctx context.Context, d *state.RehearsalDra
 	for _, b := range d.Blockers {
 		switch b {
 		case "source_and_destination_preflight_required", "authoritative_dns_required", "verified_restore_required", "cutover_not_available":
+		case "manual_dns_record":
+			// The operator changes these records in an assisted move.
+			if !assisted {
+				return p, false
+			}
 		default:
 			return p, false
 		}
@@ -125,7 +145,8 @@ func (e *inventoryEndpoints) movePlan(ctx context.Context, d *state.RehearsalDra
 			continue
 		}
 		name, valid := canonicalDomain(v.Name)
-		if !slices.Contains(d.Selection.DomainIDs, v.ID) || v.RecordType != "A" || v.Provider != "cloudflare" || !zoneIDPattern.MatchString(v.ZoneID) || v.ExpectedIP != srcIP || !valid || name != v.Name {
+		cloudflare := v.Provider == "cloudflare" && zoneIDPattern.MatchString(v.ZoneID)
+		if !slices.Contains(d.Selection.DomainIDs, v.ID) || v.RecordType != "A" || (!cloudflare && !assisted) || v.ExpectedIP != srcIP || !valid || name != v.Name {
 			return p, false
 		}
 		if name == dashboard {
@@ -143,6 +164,10 @@ func (e *inventoryEndpoints) movePlan(ctx context.Context, d *state.RehearsalDra
 	p.src, p.dst, p.srcIP, p.dstIP, p.checks, p.marker = src, dst, srcIP, dstIP, checks, migration.VerifyStagedHTTPS
 	p.access = review.access
 	p.answer, p.listening = answerProof, serviceListening
+	p.assisted = assisted
+	p.observe = func(ctx context.Context, name string, ip netip.Addr) (dnsobserve.Observation, error) {
+		return observeDNS(ctx, nil, name, ip)
+	}
 	p.current = func(ctx context.Context) bool {
 		select {
 		case e.archive.slot <- struct{}{}:
@@ -215,9 +240,13 @@ func (e *inventoryEndpoints) startManagedMigration(w http.ResponseWriter, r *htt
 		problem(w, 409, "Review again. Select every source name pointing at the source's public IPv4, and enroll any private SSH address with its public serviceIPv4.")
 		return
 	}
+	if plan.assisted && body.Token != "" {
+		problem(w, 400, "An assisted move takes no DNS token. You change the records yourself.")
+		return
+	}
 	source, err1 := ssh.ParsePrivateKey([]byte(body.SourceKey))
 	dest, err2 := ssh.ParsePrivateKey([]byte(body.DestinationKey))
-	if err1 != nil || err2 != nil || (!preflight && body.Token == "") || len(body.Token) > 512 {
+	if err1 != nil || err2 != nil || (!preflight && !plan.assisted && body.Token == "") || len(body.Token) > 512 {
 		problem(w, 400, "Check both unencrypted SSH keys and the token for cutover.")
 		return
 	}
@@ -231,7 +260,7 @@ func (e *inventoryEndpoints) startManagedMigration(w http.ResponseWriter, r *htt
 		e.reviewMoveAccess(w, r, plan, review, source, dest)
 		return
 	}
-	status := moveStatus{Revision: id, Running: true, Stage: "Preflight"}
+	status := moveStatus{Revision: id, Running: true, Stage: "Preflight", Mode: apiMoveMode(d.Selection.MoveMode)}
 	e.jobs.Lock()
 	if e.jobs.review != review || (e.jobs.Move.Revision == id && e.jobs.Move.Outcome != "" && e.jobs.Move.Outcome != "unchanged" && e.jobs.Move.Outcome != "restored") {
 		e.jobs.Unlock()
@@ -254,10 +283,26 @@ func (e *inventoryEndpoints) startManagedMigration(w http.ResponseWriter, r *htt
 	total := len(plan.records)
 	go func(token string) {
 		defer release()
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Minute)
+		limit := 90 * time.Minute
+		if plan.assisted {
+			limit += assistedWait
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		defer cancel()
+		wait, stop := context.WithCancel(ctx)
+		defer stop()
+		e.jobs.Lock()
+		e.jobs.stopWaiting = stop
+		e.jobs.Unlock()
+		defer func() {
+			e.jobs.Lock()
+			e.jobs.stopWaiting = nil
+			e.jobs.Unlock()
+		}()
+		plan.waitCtx = wait
 		e.runManagedMove(ctx, plan, source, dest, token, func(s moveStatus) {
 			s.Revision = id
+			s.Mode = status.Mode
 			// Record the outcome before publishing it, so anyone who sees the
 			// final status also finds it in the activity log.
 			if !s.Running && s.Outcome != "" {
@@ -267,4 +312,26 @@ func (e *inventoryEndpoints) startManagedMigration(w http.ResponseWriter, r *htt
 		})
 	}(body.Token)
 	respondJSON(w, 202, status)
+}
+
+// stopWaitingForDNS ends an assisted move's wait for the operator's DNS
+// change. Nothing on either host changes: the destination keeps running, the
+// source stays stopped, and the operator finishes the records by hand.
+func (e *inventoryEndpoints) stopWaitingForDNS(w http.ResponseWriter, r *http.Request) {
+	if e.settings.readOnly || !e.settings.acceptsPrivateNotificationSetup(r) {
+		problem(w, 403, "Use a private controller origin with write access.")
+		return
+	}
+	id, ok := requestID(w, r)
+	if !ok {
+		return
+	}
+	e.jobs.Lock()
+	defer e.jobs.Unlock()
+	if e.jobs.Move.Revision != id || !e.jobs.Move.Running || !e.jobs.Move.Waiting || e.jobs.stopWaiting == nil {
+		problem(w, 409, "This move is not waiting for a DNS change.")
+		return
+	}
+	e.jobs.stopWaiting()
+	w.WriteHeader(http.StatusAccepted)
 }

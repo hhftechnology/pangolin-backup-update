@@ -11,10 +11,11 @@ import (
 // Move modes by their API and PABU_MOVE_MODES names, in display order.
 const (
 	modeAutomatic = "automatic"
+	modeAssisted  = "assisted"
 	modeManual    = "manual"
 )
 
-var knownMoveModes = []string{modeAutomatic, modeManual}
+var knownMoveModes = []string{modeAutomatic, modeAssisted, modeManual}
 
 // parseMoveModes reads PABU_MOVE_MODES. Empty offers every mode. The owner of
 // the controller can narrow it, for example to "manual" to keep native moves
@@ -54,6 +55,8 @@ func savedMoveMode(name string) (string, bool) {
 	switch name {
 	case "", modeAutomatic:
 		return "", true
+	case modeAssisted:
+		return state.MoveAssisted, true
 	case modeManual:
 		return state.MoveManual, true
 	}
