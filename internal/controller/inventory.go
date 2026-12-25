@@ -244,6 +244,7 @@ func makeInventory(settings *settingsEndpoints, db inventoryStore, opts Inventor
 func (e *inventoryEndpoints) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/managed-migration/{id}", e.startManagedMigration)
 	mux.HandleFunc("POST /api/v1/managed-migration/{id}/preflight", e.startManagedMigration)
+	mux.HandleFunc("POST /api/v1/managed-migration/{id}/stop-waiting", e.stopWaitingForDNS)
 	mux.HandleFunc("GET /api/v1/managed-migration/{id}", e.managedMigrationStatus)
 	mux.HandleFunc("POST /api/v1/updates/apply", e.applyManagedUpgrade)
 	mux.HandleFunc("GET /api/v1/updates/apply", e.managedUpgradeStatus)

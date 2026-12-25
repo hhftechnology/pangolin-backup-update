@@ -26,7 +26,7 @@ const blockerText: Readonly<Record<string, string>> = {
   verified_restore_required: 'Restore and verify the application, certificates, routes, Newt and enabled protection in an isolated lab.',
   cutover_not_available: 'Review the saved migration before starting a live move.',
   record_already_points_to_candidate: 'At least one selected record already points to the candidate address.',
-  manual_dns_record: 'Porkbun and other providers are check-only. An operator must apply any DNS changes there manually.',
+  manual_dns_record: 'Porkbun and other providers are check-only. Pick an assisted or manual move to change them yourself.',
   sibling_address_record_not_selected: 'An AAAA record stays unchanged. IPv6 clients may still reach the old host; review it before cutover.',
   manual_move_selected: 'This move is set to Manual. The controller won\'t run it; follow the steps under Migration outcome.',
   move_mode_not_offered: 'This controller no longer offers the saved move mode. Choose another mode and save the draft again.',

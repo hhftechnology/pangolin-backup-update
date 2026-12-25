@@ -88,6 +88,9 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	}
 	ids := map[int64]string{}
 	for _, d := range p.records {
+		if p.assisted {
+			break
+		}
 		step("Checking Cloudflare for " + d.Name)
 		ids[d.ID] = dns.lookup(ctx, d, p.srcIP)
 		if ids[d.ID] == "" {
@@ -161,6 +164,17 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	if !p.current(ctx) {
 		return
 	}
+	if p.assisted {
+		outcome = p.awaitOperatorDNS(ctx, &status, report, oneWriter, ready)
+		switch outcome {
+		case "complete":
+			status.Stage = "Public DNS shows the destination for every name"
+		case "check-writers":
+		default:
+			outcome = "check-dns"
+		}
+		return
+	}
 	for _, d := range p.records {
 		if dns.lookup(ctx, d, p.srcIP) != ids[d.ID] {
 			return
@@ -184,4 +198,66 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	}
 	outcome = "complete"
 	status.Stage = "Destination healthy and Cloudflare records verified"
+}
+
+// assistedWait is how long an assisted move waits for the operator's DNS
+// change before it ends and leaves the rest to them.
+var assistedWait = 4 * time.Hour
+
+// assistedPoll is how often an assisted move reads public DNS.
+var assistedPoll = 30 * time.Second
+
+// awaitOperatorDNS waits until public DNS shows the destination's proven
+// public IPv4 for every name, keeping the source stopped and checking the
+// destination now and then. It returns complete, check-writers or check-dns.
+func (p movePlan) awaitOperatorDNS(ctx context.Context, status *moveStatus, report func(moveStatus), oneWriter, ready func() bool) string {
+	wait := p.waitCtx
+	if wait == nil {
+		wait = ctx
+	}
+	status.Waiting, status.Changed = true, 0
+	status.Stage = "Change each record to " + p.dstIP + " at your DNS provider. The source stays stopped."
+	report(*status)
+	defer func() { status.Waiting = false }()
+	target := netip.MustParseAddr(p.dstIP)
+	deadline := time.Now().Add(assistedWait)
+	for round := 1; ; round++ {
+		if !oneWriter() {
+			return "check-writers"
+		}
+		changed := 0
+		for _, d := range p.records {
+			if p.observe == nil {
+				break
+			}
+			if o, err := p.observe(wait, d.Name, target); err == nil && o.Status == "match" {
+				changed++
+			}
+		}
+		if changed != status.Changed {
+			status.Changed = changed
+			report(*status)
+		}
+		if changed == len(p.records) {
+			if ready() && oneWriter() {
+				return "complete"
+			}
+			status.Stage = "Public DNS shows the destination, but its checks failed"
+			return "check-dns"
+		}
+		if round%10 == 0 && !ready() {
+			status.Stage = "The destination's checks failed while waiting for DNS"
+			return "check-dns"
+		}
+		if time.Now().After(deadline) {
+			status.Stage = "Stopped waiting after " + assistedWait.String() + ". Finish the DNS change yourself."
+			return "check-dns"
+		}
+		select {
+		case <-wait.Done():
+			status.Stage = "Stopped waiting. Finish the DNS change yourself."
+			return "check-dns"
+		case <-time.After(assistedPoll):
+		}
+	}
 }

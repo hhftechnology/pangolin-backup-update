@@ -54,9 +54,10 @@ Each saved move has a mode, picked on **VPS migration** before saving the draft.
 | Mode | What the controller does | What it means for you |
 | --- | --- | --- |
 | Automatic (default) | Runs the whole move below and changes the Cloudflare A records itself | Needs Cloudflare DNS-only records and a DNS edit token at start. Shortest downtime. |
+| Assisted | Runs the move below up to a verified destination, then shows the exact records to change and waits until public DNS shows the destination's public IPv4 for every name | Works with any DNS provider (Cloudflare, Porkbun, manual) and takes no DNS token. Your sites are down from the source stop until your change is visible, so lower the TTL a day ahead. The wait lasts up to 4 hours and other host work waits with it; **Stop waiting** ends it early. The source stays stopped either way. |
 | Manual (native move off) | Runs nothing. The review shows the steps to stop, back up, restore and switch DNS yourself | No move job touches either server. You control every step and the downtime. |
 
-`PABU_MOVE_MODES` limits which modes the dashboard offers: a comma-separated list of `automatic` and `manual` (default: all). Set it to `manual` to keep native moves off on this controller entirely. A draft saved in a mode that is later removed is blocked until it is saved again with an offered mode. Recovery evidence, route checks and the review are required in every mode that runs anything.
+`PABU_MOVE_MODES` limits which modes the dashboard offers: a comma-separated list of `automatic`, `assisted` and `manual` (default: all). Set it to `manual` to keep native moves off on this controller entirely. A draft saved in a mode that is later removed is blocked until it is saved again with an offered mode. Recovery evidence, route checks, the review, the destination address proof and the source shutdown check are required in every mode that runs anything. In an assisted move, the controller never writes DNS and only asks you to point records at the public IPv4 it has already proven reaches the destination.
 
 Set `PABU_MOVE_CHECKS` on the controller to a private JSON object using this shape. Replace the placeholders with independently established lowercase SHA-256 values.
 

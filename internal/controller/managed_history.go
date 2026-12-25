@@ -19,6 +19,8 @@ type operationHistory struct {
 	Checks  map[int64]hostCheckRecord `json:"checks,omitempty"`
 	// interrupted names operations a controller restart cut short.
 	interrupted []string
+	// stopWaiting ends a running assisted move's wait for DNS.
+	stopWaiting func()
 }
 
 func openHistory(path string) (*operationHistory, error) {

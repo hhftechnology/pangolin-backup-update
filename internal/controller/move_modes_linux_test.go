@@ -11,9 +11,10 @@ import (
 
 func TestParseMoveModes(t *testing.T) {
 	for raw, want := range map[string]string{
-		"":                  "automatic,manual",
-		" manual ":          "manual",
-		"Manual, automatic": "automatic,manual",
+		"":                          "automatic,assisted,manual",
+		" manual ":                  "manual",
+		"Manual, automatic":         "automatic,manual",
+		"assisted,manual,automatic": "automatic,assisted,manual",
 	} {
 		got, err := parseMoveModes(raw)
 		if err != nil || strings.Join(got, ",") != want {
@@ -29,7 +30,7 @@ func TestParseMoveModes(t *testing.T) {
 		t.Error("controller started with an unknown move mode")
 	}
 	var e inventoryEndpoints
-	if !e.offersMoveMode("") || !e.offersMoveMode(state.MoveManual) || len(e.offeredMoveModes()) != 2 {
+	if !e.offersMoveMode("") || !e.offersMoveMode(state.MoveManual) || len(e.offeredMoveModes()) != 3 {
 		t.Error("an unconfigured controller should offer every mode")
 	}
 	if _, ok := savedMoveMode("sideways"); ok {
@@ -53,7 +54,7 @@ func saveMode(t *testing.T, f migrationFlow, revision int64, mode string) (int, 
 // runs nothing for it and says so.
 func TestManualMoveRunsNothing(t *testing.T) {
 	f := newMigrationFlow(t)
-	if code, body := saveMode(t, f, 1, "manual"); code != 200 || !strings.Contains(body, `"moveMode":"manual"`) || !strings.Contains(body, `"moveModes":["automatic","manual"]`) {
+	if code, body := saveMode(t, f, 1, "manual"); code != 200 || !strings.Contains(body, `"moveMode":"manual"`) || !strings.Contains(body, `"moveModes":["automatic","assisted","manual"]`) {
 		t.Fatalf("save returned %d %s", code, body)
 	}
 	gate := assertDecoded[migrationGate](t, inventoryRequest(t, f.h, "GET", "/rehearsal-draft/migration-gate/2", nil, inventoryOrigin, true), 200)
