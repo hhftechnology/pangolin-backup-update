@@ -558,8 +558,12 @@ func TestWatchBackupHostAlertsOnce(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	facts := strings.Replace(readyHostFacts, "db=readable", "db=missing", 1)
+	host, err := db.PutHost(t.Context(), state.Host{Name: "Primary", Role: "source", IP: "93.184.216.34", SSHPort: 22, SSHUser: "pabu", HostKeyFingerprint: fixturePin})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var calls atomic.Int32
-	b := &remoteSource{Host: state.Host{ID: 7, SSHUser: "pabu"}, transport: func(_ context.Context, _ *remoteSource, cmd string, w io.Writer) error {
+	b := &remoteSource{Host: host, transport: func(_ context.Context, _ *remoteSource, cmd string, w io.Writer) error {
 		if calls.Add(1) == 2 {
 			return errors.New("offline")
 		}
@@ -634,5 +638,71 @@ func TestRelevantFeaturesFollowRole(t *testing.T) {
 		if got := relevantFeatures(tc.role, tc.result); got[0] != tc.want {
 			t.Errorf("%s: %v", tc.role, got)
 		}
+	}
+}
+
+func TestWatchBackupHostSkipsStaleSource(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := state.Open(filepath.Join(dir, "s.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	private, err := db.PutHost(t.Context(), state.Host{Name: "Mesh", Role: "source", IP: "10.246.88.5", SSHPort: 22, SSHUser: "pabu", HostKeyFingerprint: fixturePin, CredentialRef: "mesh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := db.PutHost(t.Context(), state.Host{Name: "Public", Role: "source", IP: "93.184.216.34", SSHPort: 22, SSHUser: "pabu", HostKeyFingerprint: fixturePin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := public
+	edited.SSHUser = "other"
+	enrolled := map[string]enrollment{"mesh": {Address: "10.246.88.5:22", SSHUser: "pabu", HostKeyFingerprint: fixturePin}}
+	cases := []struct {
+		name string
+		src  remoteSource
+		db   any
+		want bool
+	}{
+		{"enrollment removed", remoteSource{Host: private}, db, false},
+		{"enrollment changed", remoteSource{Host: private, enrollments: map[string]enrollment{"mesh": {Address: "10.246.88.5:2222", SSHUser: "pabu", HostKeyFingerprint: fixturePin}}}, db, false},
+		{"host edited", remoteSource{Host: edited}, db, false},
+		{"host deleted", remoteSource{Host: state.Host{ID: 99, IP: "93.184.216.34", SSHPort: 22, SSHUser: "pabu", HostKeyFingerprint: fixturePin}}, db, false},
+		{"no store", remoteSource{Host: public}, struct{}{}, false},
+		{"enrolled private", remoteSource{Host: private, enrollments: enrolled}, db, true},
+		{"public", remoteSource{Host: public}, db, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			b := tc.src
+			b.transport = func(_ context.Context, _ *remoteSource, _ string, w io.Writer) error {
+				calls.Add(1)
+				_, err := io.WriteString(w, readyHostFacts)
+				return err
+			}
+			if got := b.currentSource(t.Context(), tc.db); got != tc.want {
+				t.Fatalf("currentSource = %v, want %v", got, tc.want)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() { watchBackupHost(ctx, &b, &operationHistory{}, time.Hour, tc.db); close(done) }()
+			deadline := time.Now().Add(2 * time.Second)
+			for tc.want && calls.Load() == 0 && time.Now().Before(deadline) {
+				time.Sleep(5 * time.Millisecond)
+			}
+			if !tc.want {
+				time.Sleep(50 * time.Millisecond)
+			}
+			cancel()
+			<-done
+			if (calls.Load() > 0) != tc.want {
+				t.Fatalf("signed in %d times, want signed in = %v", calls.Load(), tc.want)
+			}
+		})
 	}
 }
