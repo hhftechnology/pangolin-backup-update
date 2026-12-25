@@ -293,6 +293,8 @@ func watchBackupHost(ctx context.Context, b *remoteSource, jobs *operationHistor
 		defer cancel()
 		if !b.currentSource(probe, db) {
 			slog.Warn("backup host no longer matches its saved profile or enrollment; prerequisite check skipped")
+			// Stop the last report counting as current while captures refuse this source.
+			jobs.failedCheck(b.Host)
 			return
 		}
 		if _, err := b.checkBackupHost(probe, jobs, db); err != nil {

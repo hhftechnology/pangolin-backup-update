@@ -688,9 +688,11 @@ func TestWatchBackupHostSkipsStaleSource(t *testing.T) {
 			if got := b.currentSource(t.Context(), tc.db); got != tc.want {
 				t.Fatalf("currentSource = %v, want %v", got, tc.want)
 			}
+			jobs := &operationHistory{}
+			jobs.recordCheck(hostCheckRecord{HostID: b.Host.ID, Revision: b.Host.Revision, CheckedAt: time.Now()})
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
-			go func() { watchBackupHost(ctx, &b, &operationHistory{}, time.Hour, tc.db); close(done) }()
+			go func() { watchBackupHost(ctx, &b, jobs, time.Hour, tc.db); close(done) }()
 			deadline := time.Now().Add(2 * time.Second)
 			for tc.want && calls.Load() == 0 && time.Now().Before(deadline) {
 				time.Sleep(5 * time.Millisecond)
@@ -702,6 +704,9 @@ func TestWatchBackupHostSkipsStaleSource(t *testing.T) {
 			<-done
 			if (calls.Load() > 0) != tc.want {
 				t.Fatalf("signed in %d times, want signed in = %v", calls.Load(), tc.want)
+			}
+			if rec := jobs.check(b.Host.ID); rec == nil || rec.Failed == tc.want {
+				t.Fatalf("stored report = %+v, want failed = %v", rec, !tc.want)
 			}
 		})
 	}
