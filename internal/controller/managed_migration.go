@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
 	"net/http"
-	"net/netip"
 	"slices"
 	"time"
 
@@ -52,13 +51,16 @@ func (e *inventoryEndpoints) managedMigrationStatus(w http.ResponseWriter, r *ht
 }
 
 type movePlan struct {
-	src, dst  state.Host
-	records   []state.Domain
-	dashboard string
-	current   func(context.Context) bool
-	marker    func(context.Context, migration.StagedHTTPSCheck) error
-	checks    moveChecks
-	access    moveAccess
+	src, dst state.Host
+	// srcIP and dstIP are the public service IPv4 addresses. SSH uses
+	// src.IP and dst.IP, which may be private enrolled addresses.
+	srcIP, dstIP string
+	records      []state.Domain
+	dashboard    string
+	current      func(context.Context) bool
+	marker       func(context.Context, migration.StagedHTTPSCheck) error
+	checks       moveChecks
+	access       moveAccess
 }
 
 // stack is the source's Pangolin folder. The move installs it at the same
@@ -96,13 +98,14 @@ func (e *inventoryEndpoints) movePlan(ctx context.Context, d *state.RehearsalDra
 	if err != nil {
 		return p, false
 	}
+	srcIP, dstIP := serviceAddress(src, e.enrollments), serviceAddress(dst, e.enrollments)
 	for _, h := range []state.Host{src, dst} {
-		ip, err := netip.ParseAddr(h.IP)
-		if err != nil || !ip.Is4() || !publicAddress(ip) || h.SSHPort == 0 || h.SSHUser == "root" {
+		if h.SSHPort == 0 || h.SSHUser == "root" {
 			return p, false
 		}
 	}
-	if dst.IP != d.Selection.DestinationIPv4 || src.IP == dst.IP || src.HostKeyFingerprint == dst.HostKeyFingerprint {
+	if srcIP == "" || dstIP == "" || dstIP != d.Selection.DestinationIPv4 || srcIP == dstIP ||
+		src.IP == dst.IP || src.HostKeyFingerprint == dst.HostKeyFingerprint {
 		return p, false
 	}
 	domains, err := e.db.Domains(ctx)
@@ -114,7 +117,7 @@ func (e *inventoryEndpoints) movePlan(ctx context.Context, d *state.RehearsalDra
 			continue
 		}
 		name, valid := canonicalDomain(v.Name)
-		if !slices.Contains(d.Selection.DomainIDs, v.ID) || v.RecordType != "A" || v.Provider != "cloudflare" || !zoneIDPattern.MatchString(v.ZoneID) || v.ExpectedIP != src.IP || !valid || name != v.Name {
+		if !slices.Contains(d.Selection.DomainIDs, v.ID) || v.RecordType != "A" || v.Provider != "cloudflare" || !zoneIDPattern.MatchString(v.ZoneID) || v.ExpectedIP != srcIP || !valid || name != v.Name {
 			return p, false
 		}
 		if name == dashboard {
@@ -129,7 +132,7 @@ func (e *inventoryEndpoints) movePlan(ctx context.Context, d *state.RehearsalDra
 	if err != nil || hex.EncodeToString(hash[:]) != review.identity {
 		return p, false
 	}
-	p.src, p.dst, p.checks, p.marker = src, dst, checks, migration.VerifyStagedHTTPS
+	p.src, p.dst, p.srcIP, p.dstIP, p.checks, p.marker = src, dst, srcIP, dstIP, checks, migration.VerifyStagedHTTPS
 	p.access = review.access
 	p.current = func(ctx context.Context) bool {
 		select {
@@ -196,7 +199,7 @@ func (e *inventoryEndpoints) startManagedMigration(w http.ResponseWriter, r *htt
 	}
 	plan, ok := e.movePlan(r.Context(), d, review, body.Dashboard)
 	if !ok {
-		problem(w, 409, "Review again and select all source names with exact public host addresses")
+		problem(w, 409, "Review again. Select every source name pointing at the source's public IPv4, and enroll any private SSH address with its public serviceIPv4.")
 		return
 	}
 	source, err1 := ssh.ParsePrivateKey([]byte(body.SourceKey))

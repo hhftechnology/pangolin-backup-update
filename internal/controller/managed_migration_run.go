@@ -38,7 +38,7 @@ func (e *inventoryEndpoints) runManagedMove(ctx context.Context, p movePlan, sou
 		return migration.ProbeStagedPangolin(ctx, p.dashboard, netip.AddrPortFrom(netip.MustParseAddr(ip), 443), nil) == nil
 	}
 	for _, d := range p.records {
-		observation, err := observeDNS(ctx, nil, d.Name, netip.MustParseAddr(p.src.IP))
+		observation, err := observeDNS(ctx, nil, d.Name, netip.MustParseAddr(p.srcIP))
 		if err != nil || observation.Status != "match" {
 			report(moveStatus{Stage: "Public source DNS for " + d.Name, Outcome: "unchanged"})
 			return
@@ -61,7 +61,7 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	defer func() {
 		if outcome == "restart" {
 			outcome = "check-source"
-			if src.run(restartSource, nil, nil) == nil && probe(p.src.IP) {
+			if src.run(restartSource, nil, nil) == nil && probe(p.srcIP) {
 				outcome = "restored"
 			}
 		}
@@ -79,17 +79,17 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 		return
 	}
 	step("Source Pangolin HTTPS and initial setup")
-	if !probe(p.src.IP) {
+	if !probe(p.srcIP) {
 		return
 	}
 	step("Verifying source resource markers, Newt peers and protection profile")
-	if !p.verify(ctx, p.src.IP, src) {
+	if !p.verify(ctx, p.srcIP, src) {
 		return
 	}
 	ids := map[int64]string{}
 	for _, d := range p.records {
 		step("Checking Cloudflare for " + d.Name)
-		ids[d.ID] = dns.lookup(ctx, d, p.src.IP)
+		ids[d.ID] = dns.lookup(ctx, d, p.srcIP)
 		if ids[d.ID] == "" {
 			return
 		}
@@ -131,7 +131,7 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	}
 	step("Verifying destination dashboard, resource markers, Newt and CrowdSec")
 	ready := func() bool {
-		return probe(p.dst.IP) && p.verify(ctx, p.dst.IP, dst) && p.checks.verifyDenial(src, p.src.IP, p.dst.IP)
+		return probe(p.dstIP) && p.verify(ctx, p.dstIP, dst) && p.checks.verifyDenial(src, p.srcIP, p.dstIP)
 	}
 	for attempt := 0; ; attempt++ {
 		if !oneWriter() {
@@ -154,18 +154,18 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 		return
 	}
 	for _, d := range p.records {
-		if dns.lookup(ctx, d, p.src.IP) != ids[d.ID] {
+		if dns.lookup(ctx, d, p.srcIP) != ids[d.ID] {
 			return
 		}
 	}
 	for _, d := range p.records {
 		step("Updating and verifying " + d.Name)
 		if !oneWriter() || !ready() || !p.current(ctx) || !oneWriter() ||
-			dns.lookup(ctx, d, p.src.IP) != ids[d.ID] || ctx.Err() != nil {
+			dns.lookup(ctx, d, p.srcIP) != ids[d.ID] || ctx.Err() != nil {
 			return
 		}
 		outcome = "check-dns"
-		if !dns.change(ctx, d, ids[d.ID], p.dst.IP) {
+		if !dns.change(ctx, d, ids[d.ID], p.dstIP) {
 			return
 		}
 		status.Changed++

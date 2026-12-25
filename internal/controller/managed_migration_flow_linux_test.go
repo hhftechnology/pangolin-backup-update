@@ -31,12 +31,24 @@ type migrationFlow struct {
 	e         *inventoryEndpoints
 	src, dst  state.Host
 	dashboard string
+	// srcIP and dstIP are the public service addresses. They equal the SSH
+	// addresses unless the flow uses private enrolled SSH.
+	srcIP, dstIP string
 }
+
+// privateMoveEnrollments enroll private VPC SSH addresses with the public
+// service IPv4 each host serves Pangolin on.
+const privateMoveEnrollments = `{"src_key":{"address":"10.0.0.1:22","sshUser":"pabu","hostKeyFingerprint":"` + fixturePin +
+	`","serviceIPv4":"93.184.216.34"},"dst_key":{"address":"10.0.0.2:22","sshUser":"pabu","hostKeyFingerprint":"SHA256:BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","serviceIPv4":"9.9.9.9"}}`
 
 // newMigrationFlow builds a saved move with current recovery evidence, the
 // same way the dashboard does, so the migration gate admits a move review.
-func newMigrationFlow(t *testing.T) migrationFlow {
+//
+// With private set, both hosts use private SSH addresses enrolled with their
+// public service IPv4, the way a VPC or tailnet deployment does.
+func newMigrationFlow(t *testing.T, private ...bool) migrationFlow {
 	t.Helper()
+	usePrivate := len(private) == 1 && private[0]
 	pub, signer, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -55,21 +67,30 @@ func newMigrationFlow(t *testing.T) migrationFlow {
 			t.Fatal(err)
 		}
 	}
-	h, e := inventoryFixture(t, InventoryOptions{StageArchive: opts})
+	inventoryOpts := InventoryOptions{StageArchive: opts}
+	if usePrivate {
+		inventoryOpts.EnrollmentsJSON = privateMoveEnrollments
+	}
+	h, e := inventoryFixture(t, inventoryOpts)
 	req := func(method, path string, body any) *httptest.ResponseRecorder {
 		return inventoryRequest(t, h, method, path, body, inventoryOrigin, true)
 	}
-	src := assertDecoded[state.Host](t, req("POST", "/hosts", fixtureHost()), 201)
+	srcInput := fixtureHost()
 	input := fixtureHost()
 	input.Name, input.Role, input.IP, input.HostKeyFingerprint = "Other host", "destination", "9.9.9.9", "SHA256:BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	if usePrivate {
+		srcInput.IP, srcInput.CredentialRef = "10.0.0.1", "src_key"
+		input.IP, input.CredentialRef = "10.0.0.2", "dst_key"
+	}
+	src := assertDecoded[state.Host](t, req("POST", "/hosts", srcInput), 201)
 	dst := assertDecoded[state.Host](t, req("POST", "/hosts", input), 201)
-	domain := domainPayload{Name: "dashboard.example.org", HostID: src.ID, RecordType: "A", Provider: "cloudflare", ZoneID: strings.Repeat("a", 32), ExpectedIP: src.IP}
+	domain := domainPayload{Name: "dashboard.example.org", HostID: src.ID, RecordType: "A", Provider: "cloudflare", ZoneID: strings.Repeat("a", 32), ExpectedIP: "93.184.216.34"}
 	rec := assertDecoded[state.Domain](t, req("POST", "/domains", domain), 201)
 	domain.Name = "app.example.org"
 	resource := assertDecoded[state.Domain](t, req("POST", "/domains", domain), 201)
 	e.moveChecksJSON = `{"dashboard":"dashboard.example.org","routes":[{"hostname":"app.example.org","path":"/ready","sha256":"` + strings.Repeat("a", 64) + `","newtPeerSHA256":"` + strings.Repeat("b", 64) + `"}]}`
 	revision := int64(0)
-	assertStatus(t, req("PUT", "/rehearsal-draft", rehearsalPayload{ExpectedRevision: &revision, SourceID: src.ID, DestinationID: dst.ID, DomainIDs: []int64{rec.ID, resource.ID}, DestinationIPv4: dst.IP}), 200)
+	assertStatus(t, req("PUT", "/rehearsal-draft", rehearsalPayload{ExpectedRevision: &revision, SourceID: src.ID, DestinationID: dst.ID, DomainIDs: []int64{rec.ID, resource.ID}, DestinationIPv4: "9.9.9.9"}), 200)
 
 	data := []byte("stable fixture encrypted-file bytes")
 	digest := sha256.Sum256(data)
@@ -98,7 +119,7 @@ func newMigrationFlow(t *testing.T) migrationFlow {
 	body := rehearsalRecoverySelection{Revision: 1, BackupID: opts.ID, Digest: challenge.ArchiveSHA256, JobID: challenge.StageJobID, Review: challenge.StageReviewSHA256, CompletedAt: receipt.CompletedAt}
 	assertStatus(t, req("POST", "/rehearsal-draft/recovery-reference", body), 204)
 	e.settings.canonicalOrigin = inventoryOrigin
-	return migrationFlow{h: h, e: e, src: src, dst: dst, dashboard: rec.Name}
+	return migrationFlow{h: h, e: e, src: src, dst: dst, dashboard: rec.Name, srcIP: "93.184.216.34", dstIP: "9.9.9.9"}
 }
 
 func (f migrationFlow) gate(t *testing.T) migrationGate {

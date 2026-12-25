@@ -26,7 +26,7 @@ type Status = { running: boolean; stage: string; outcome: string; changed: numbe
 type Access = { path: string; sshUser: string; owner: string; group: string; uid: number; gid: number; mode: string }
 
 function readAccess(value: unknown): Access {
-  if (!isRecord(value) || value.path !== '/opt/pangolin' || typeof value.sshUser !== 'string' || !value.sshUser ||
+  if (!isRecord(value) || typeof value.path !== 'string' || !/^\/[A-Za-z0-9._/-]{1,200}$/.test(value.path) || value.path.includes('..') || typeof value.sshUser !== 'string' || !value.sshUser ||
     typeof value.owner !== 'string' || !value.owner || typeof value.group !== 'string' || !value.group ||
     !Number.isSafeInteger(value.uid) || !Number.isSafeInteger(value.gid) ||
     typeof value.mode !== 'string' || !/^07[0-7][0145]$/.test(value.mode)) throw new Error('Invalid destination access review.')
@@ -38,7 +38,12 @@ function parseStatus(value: unknown, revision: number): Status {
   return { running: value.running, stage: value.stage, outcome: value.outcome, changed: value.changed }
 }
 
-export function ManagedMigration({ draft, digest, dashboard }: { draft: RehearsalDraft; digest: string; dashboard?: string }) {
+// sourceIpv4 and destinationIpv4 are the public service addresses the
+// controller checks and points DNS at. They can differ from the SSH addresses
+// when a host uses private VPC or tailnet SSH with an enrolled public IPv4.
+export function ManagedMigration({ draft, digest, dashboard, sourceIpv4, destinationIpv4 }: {
+  draft: RehearsalDraft; digest: string; dashboard?: string; sourceIpv4?: string; destinationIpv4?: string
+}) {
   const [confirmation, setConfirmation] = useState('')
   const [access, setAccess] = useState<Access>()
   const [accepted, setAccepted] = useState(false)
@@ -51,10 +56,13 @@ export function ManagedMigration({ draft, digest, dashboard }: { draft: Rehearsa
     try { setChecks(await readHostChecks()) } catch { setChecks(undefined) }
   }
   const path = '/api/v1/managed-migration/' + draft.revision
-  const phrase = 'MOVE ' + draft.destination.ip
-  const eligible = dashboard && draft.records.some(r => r.name === dashboard) && draft.destination.ip === draft.selection.destinationIpv4 && draft.records.every(r =>
-    r.provider === 'cloudflare' && r.recordType === 'A' && !r.name.startsWith('*.') && r.sourceIp === draft.source.ip && !!r.destinationIp)
+  const target = draft.selection.destinationIpv4 ?? ''
+  const phrase = 'MOVE ' + target
+  const addressed = !!sourceIpv4 && !!destinationIpv4 && destinationIpv4 === target && sourceIpv4 !== destinationIpv4
+  const eligible = dashboard && addressed && draft.records.some(r => r.name === dashboard) && draft.records.every(r =>
+    r.provider === 'cloudflare' && r.recordType === 'A' && !r.name.startsWith('*.') && r.sourceIp === sourceIpv4 && !!r.destinationIp)
     && !draft.blockers.includes('sibling_address_record_not_selected')
+  const via = (ssh: string, service?: string) => service && service !== ssh ? 'SSH ' + ssh + ' · public ' + service : ssh
 
   useEffect(() => {
     if (busy) return
@@ -116,7 +124,8 @@ export function ManagedMigration({ draft, digest, dashboard }: { draft: Rehearsa
     <Heading level={4} size="base">Move the live stack</Heading>
     <Text>This operation stops the source, verifies an offline copy and starts the destination. DNS changes require current recovery proof, trusted dashboard HTTPS, matching resource markers, recent Newt handshakes and CrowdSec enforcement when enabled.</Text>
     <Text color="subtle">Use a separate controller over HTTPS or localhost. Both hosts need Docker Compose, non-root SSH with root access through the pabu-host helper (Hosts & DNS shows how to set it up), GNU tools and free disk space. Both hosts need Python 3.8 or newer. The source needs a trusted /opt/pangolin project named pangolin with local bind mounts, no symlinks or external data. The destination must be empty. Mounted rehearsal credentials are optional.</Text>
-    <Text color="subtle">Select every source record. Use individual Cloudflare DNS-only A names, one address per name, matching the public SSH IPv4 addresses. Include the dashboard. Freeze other changes and keep an independent backup.</Text>
+    <Text color="subtle">Select every source record. Use individual Cloudflare DNS-only A names, one address per name, pointing at the source's public IPv4. Include the dashboard. Freeze other changes and keep an independent backup.</Text>
+    <Text color="subtle">Private VPC or tailnet SSH works when the host's SSH enrollment also names its public serviceIPv4. The controller then uses SSH on the private address and checks and points DNS at the public one.</Text>
     {problem && <Banner type="warning" title={problem} />}
     {checks && <div className="flex flex-col gap-3">
       <MissingList title={'Source ' + draft.source.name} check={checks.find(c => c.hostId === draft.source.id)} features={['migrationSource']} />
@@ -128,7 +137,9 @@ export function ManagedMigration({ draft, digest, dashboard }: { draft: Rehearsa
       {draft.records.map(r => <Text key={r.id} className="wrap-anywhere">{r.name} · {r.sourceIp} → {r.destinationIp}</Text>)}
     </div>}
     {problem && <div><Button type="button" appearance="secondary" onClick={() => { setProblem(''); setRefresh(n => n + 1) }}>Refresh status</Button></div>}
-    {!eligible && <Banner type="warning" title="Move blocked. Review recovery evidence, configured route checks and the selected DNS records." />}
+    {!eligible && <Banner type="warning" title={dashboard && !addressed
+      ? 'Move blocked. Both hosts need a public IPv4: a public SSH address, or a private SSH address whose enrollment names serviceIPv4. The destination public IPv4 must match the saved draft.'
+      : 'Move blocked. Review recovery evidence, configured route checks and the selected DNS records.'} />}
     {eligible && status && !status.running && !problem && ['','unchanged','restored'].includes(status.outcome) &&
       <form className="flex flex-col gap-3" autoComplete="off" onSubmit={start}
         onChange={event => {
@@ -138,14 +149,14 @@ export function ManagedMigration({ draft, digest, dashboard }: { draft: Rehearsa
         }}>
         <Text>Reviewed Pangolin dashboard: {dashboard}</Text>
         <Text color="subtle">Provide unencrypted private keys and a zone-scoped DNS Edit token for this run only. The controller keeps these credentials in memory.</Text>
-        <Field label={'Source key · ' + draft.source.ip}><FileInput name="source" required disabled={busy} /></Field>
-        <Field label={'Destination key · ' + draft.destination.ip}><FileInput name="destination" required disabled={busy} /></Field>
+        <Field label={'Source key · ' + via(draft.source.ip, sourceIpv4)}><FileInput name="source" required disabled={busy} /></Field>
+        <Field label={'Destination key · ' + via(draft.destination.ip, destinationIpv4)}><FileInput name="destination" required disabled={busy} /></Field>
         {!access ? <>
-          <Text>Check both SSH logins and root access, the unused /opt/pangolin folder and matching owner and group IDs. This check makes no changes.</Text>
+          <Text>Check both SSH logins and root access, the unused Pangolin folder and matching owner and group IDs. This check makes no changes.</Text>
           <div><Button type="submit" disabled={busy}>{busy ? 'Checking access…' : 'Check destination access'}</Button></div>
         </> : <>
         <Heading level={5} size="base">Confirm destination access</Heading>
-        <Text>{draft.destination.ip} · {access.path} · SSH user {access.sshUser} with root access</Text>
+        <Text>{via(draft.destination.ip, destinationIpv4)} · {access.path} · SSH user {access.sshUser} with root access</Text>
         <Text>Owner {access.owner} (UID {access.uid}) · Group {access.group} (GID {access.gid}) · Mode {access.mode}</Text>
         <Checkbox checked={accepted} disabled={busy} onCheckedChange={v => { setAccepted(v === true); setConfirmation('') }}
           label="I confirm this destination folder, SSH user, owner, group and permissions" />

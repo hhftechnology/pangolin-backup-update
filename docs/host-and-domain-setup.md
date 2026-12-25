@@ -76,9 +76,14 @@ credentials. Map the names in the environment:
 | Setting | Example shape |
 | --- | --- |
 | `PABU_SSH_SECRET_DIR` | `/run/secrets` (default) |
-| `PABU_SSH_ENROLLMENTS` | `{"new_vps":{"address":"10.24.0.20:22","sshUser":"pabu","hostKeyFingerprint":"SHA256:<independently verified value>"}}` |
+| `PABU_SSH_ENROLLMENTS` | `{"new_vps":{"address":"10.24.0.20:22","sshUser":"pabu","hostKeyFingerprint":"SHA256:<independently verified value>","serviceIPv4":"203.0.113.20"}}` |
 | `PABU_DNS_SECRET_DIR` | `/run/secrets` (default) |
 | `PABU_DNS_READ_ENROLLMENTS` | `[{"provider":"cloudflare","zone":"example.net","zoneId":"0123456789abcdef0123456789abcdef","tokenRef":"cf_read"},{"provider":"porkbun","zone":"example.org","apiKeyRef":"pb_key","secretKeyRef":"pb_secret"}]` |
+
+`serviceIPv4` is optional. Set it when the enrolled SSH address is private (VPC or
+tailnet) and the host serves Pangolin on a public IPv4: native moves use that
+address for HTTPS checks and DNS, and SSH stays on the private address. Each
+`serviceIPv4` must be a public IPv4 and different in every entry.
 
 Use the real host-key fingerprint from the VPS console and real zone IDs, not the
 illustrative values. Mount `new_vps`, `cf_read`, `pb_key`, and `pb_secret` only

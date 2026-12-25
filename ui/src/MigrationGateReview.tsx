@@ -26,7 +26,11 @@ const recovery = {
   'isolated-only': 'Verified isolated recovery only',
 } as const
 
-type Gate = { planSha256: string; recovery: keyof typeof recovery; archiveSha256?: string; blockers: string[]; managedDashboard?: string }
+type Gate = { planSha256: string; recovery: keyof typeof recovery; archiveSha256?: string; blockers: string[]; managedDashboard?: string; sourceIpv4?: string; destinationIpv4?: string }
+
+function serviceAddress(value: unknown): string | undefined {
+  return typeof value === 'string' && /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(value) ? value : undefined
+}
 
 function readGate(raw: unknown, revision: number): Gate {
   if (!isRecord(raw) || raw.revision !== revision || raw.cutoverAllowed !== false || !isValidSha256(raw.planSha256) ||
@@ -39,7 +43,8 @@ function readGate(raw: unknown, revision: number): Gate {
   const managedDashboard = raw.recovery === 'isolated-only' && !raw.blockers.includes('verified_restore_required') &&
     typeof raw.managedDashboard === 'string' ? raw.managedDashboard : undefined
   return { planSha256: raw.planSha256, recovery: raw.recovery, archiveSha256: raw.archiveSha256 as string | undefined, managedDashboard,
-    blockers: [...new Set<string>(raw.blockers)] }
+    blockers: [...new Set<string>(raw.blockers)],
+    sourceIpv4: serviceAddress(raw.sourceServiceIpv4), destinationIpv4: serviceAddress(raw.destinationServiceIpv4) }
 }
 
 export function MigrationGateReview({ draft }: { draft: RehearsalDraft }) {
@@ -96,7 +101,7 @@ export function MigrationGateReview({ draft }: { draft: RehearsalDraft }) {
         </ul>
       </>}
     </div>
-    {gate && <ManagedMigration draft={draft} digest={gate.planSha256} dashboard={gate.managedDashboard} />}
+    {gate && <ManagedMigration draft={draft} digest={gate.planSha256} dashboard={gate.managedDashboard} sourceIpv4={gate.sourceIpv4} destinationIpv4={gate.destinationIpv4} />}
   </Card>
 }
 

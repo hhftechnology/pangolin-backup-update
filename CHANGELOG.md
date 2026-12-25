@@ -4,6 +4,10 @@ Each successful main release publishes [its release notes](https://github.com/hh
 
 ## Unreleased (`dev`)
 
+### Moves
+- Native moves work with private VPC or tailnet SSH. A `PABU_SSH_ENROLLMENTS` entry can name `serviceIPv4`, the public IPv4 that serves Pangolin on that host. Moves use SSH on the enrolled address and use the public address for every HTTPS check, public DNS check, CrowdSec denial check and Cloudflare target. Hosts with a public SSH address work as before. Both hosts in a move must now also match their enrollment when they name one, the same rule backups and updates use. **Hosts & DNS** shows each host's public IPv4 for moves, the migration review shows both addresses, and the move confirmation types the destination's public IPv4 (PABU-V102-01).
+- Fixed the destination access check in the dashboard refusing a Pangolin folder other than `/opt/pangolin`.
+
 ### Security & Reliability
 - Fixed the README's Ed25519 host fingerprint failing with "Could not sign in" on a normal OpenSSH server that also has ECDSA and RSA keys: Go asked for the RSA key first, so the Ed25519 pin never matched. Every managed SSH connection (prerequisite check, preflight, backup, update and move) now asks for Ed25519, then each ECDSA curve, then RSA with SHA-2 signatures (one connection per key the server shows), checks each key the server shows against the pin before signing in, and never offers SHA-1 `ssh-rsa` or host certificates (PABU-LIVE-03).
 - A failed backup now says why. The capture endpoint answers `502` with a fixed reason code (`busy`, `enrollment_changed`, `host_key`, `connection`, `prerequisites`, `database`, `stack_files`, `size_limit`, `timeout`, `seal`, `unknown`), a message and a next step, instead of `200` with an unexplained "Not confirmed". The reason is stored with the attempt (schema v21) and as the subject of its `backup_unconfirmed` event, shown in Backups and Activity, logged by the controller, and sent in alerts. Nothing from the VPS is copied into it, an interrupted attempt keeps no reason, and the attempt still keeps its ID, so a retry uses a new one (PABU-LIVE-04).
