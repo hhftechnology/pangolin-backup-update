@@ -1655,7 +1655,7 @@ test('A manual move shows the steps to do by hand and asks for no keys', () => w
   try {
     await page.goto(origin + '/#rehearsal')
     await mainText(page, 'How should the move run?')
-    assert.equal(await page.$eval('#move-mode-manual', input => input.checked), true)
+    assert.equal(await page.$eval('[data-mode="manual"]', el => el.dataset.selected), 'true')
     await mainText(page, 'Manual move')
     await page.locator('button::-p-text(Review saved migration)').click()
     await mainText(page, 'Move it yourself')

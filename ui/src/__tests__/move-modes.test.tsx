@@ -24,7 +24,7 @@ describe('move modes', () => {
     expect(html).toContain('Manual (native move off)')
     expect(html).not.toContain('Assisted')
     expect(html).toContain('PABU_MOVE_MODES')
-    expect(html).toMatch(/value="manual"[^>]*checked|checked[^>]*value="manual"/)
+    expect(html).toContain('data-mode="manual" data-selected="true"')
   })
 
   it('does not mention the owner limit when every mode is offered', () => {
