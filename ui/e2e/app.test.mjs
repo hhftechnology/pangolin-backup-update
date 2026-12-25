@@ -1663,7 +1663,7 @@ test('An assisted move asks for no DNS token, shows the records to change and ca
   managedDashboard = record.name
   try {
     await page.goto(origin + '/#rehearsal')
-    assert.equal(await page.$eval('#move-mode-assisted', input => input.checked), true)
+    assert.equal(await page.$eval('[data-mode="assisted"]', el => el.dataset.selected), 'true')
     await page.locator('button::-p-text(Review saved migration)').click()
     await mainText(page, 'Move the live stack, then change DNS yourself')
     await supplyKey(page, 'input[name="source"]')
