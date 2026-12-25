@@ -102,9 +102,17 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	if access, ok := verifyAccess(src, dst, p.dst.SSHUser, p.stack()); !ok || access != p.access {
 		return
 	}
+	step("Proving the destination's public IPv4 reaches it")
+	if !p.proveDestination(ctx, dst) {
+		return
+	}
 	step("Stopping source services")
 	outcome = "restart"
 	if src.run(stopSource, nil, nil) != nil {
+		return
+	}
+	step("Confirming the source's public IPv4 stopped answering")
+	if !p.sourceWentDark(ctx) {
 		return
 	}
 	step("Creating, transferring and verifying the offline backup")

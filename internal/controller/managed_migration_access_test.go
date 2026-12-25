@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
@@ -17,9 +18,35 @@ import (
 
 // moveHostAnswer acts as a ready host that answers the prerequisite probe and
 // the two access scripts. readOK and checkOK switch each script's result.
+// lastProofNonce is the newest nonce a fake destination received for the
+// public address proof. stubProofAnswers makes the public address answer it.
+var lastProofNonce atomic.Value
+
+func stubProofAnswers(t *testing.T) {
+	t.Helper()
+	previous := answerProof
+	answerProof = proofAnswer
+	t.Cleanup(func() { answerProof = previous })
+}
+
+func proofAnswer(context.Context, string) string {
+	nonce, _ := lastProofNonce.Load().(string)
+	if nonce == "" {
+		return ""
+	}
+	return "pabu-proof " + nonce
+}
+
 func moveHostAnswer(facts string, readOK, checkOK bool) func(string, io.Reader, io.Writer) uint32 {
 	return func(cmd string, in io.Reader, out io.Writer) uint32 {
 		switch {
+		case strings.Contains(cmd, "pabu-proof"):
+			b, err := io.ReadAll(in)
+			if err != nil {
+				return 1
+			}
+			lastProofNonce.Store(strings.TrimSpace(string(b)))
+			return 0
 		case cmd == hostcheck.Command():
 			_, _ = io.WriteString(out, facts)
 			return 0
@@ -54,7 +81,7 @@ func TestReviewMoveAccess(t *testing.T) {
 		review := moveReview{revision: 1, digest: "digest"}
 		e := &inventoryEndpoints{jobs: &operationHistory{}}
 		e.jobs.review = review
-		plan := movePlan{src: host(src, 1), dst: host(dst, 2), current: func(context.Context) bool { return true }}
+		plan := movePlan{src: host(src, 1), dst: host(dst, 2), dstIP: "9.9.9.9", answer: proofAnswer, current: func(context.Context) bool { return true }}
 		if mutate != nil {
 			mutate(&plan, e, &review)
 		}
