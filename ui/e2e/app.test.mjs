@@ -25,6 +25,7 @@ let receivedPayload
 let receivedOrigin
 let migrationDraftFixture
 let managedDashboard
+let gateServiceIps = ['1.1.1.1', '9.9.9.9']
 let accessRequest
 const verifiedAccess = { path: '/opt/pangolin', sshUser: 'pabu', owner: 'deploy', group: 'ops', uid: 1001, gid: 1002, mode: '0750' }
 let migrationGateRequests = []
@@ -364,6 +365,7 @@ before(async () => {
         recovery: managedDashboard ? 'isolated-only' : 'not-attached',
         archiveSha256: managedDashboard ? 'b'.repeat(64) : undefined,
         blockers: managedDashboard ? ['cutover_not_available'] : ['verified_restore_required', 'cutover_not_available'],
+        sourceServiceIpv4: gateServiceIps[0], destinationServiceIpv4: gateServiceIps[1],
       }))
       return
     }
@@ -1607,6 +1609,38 @@ test('VPS migration requires a saved review and explicit typed cutover before se
     await mainText(page, '1 of 1 DNS changes verified')
     assert.deepEqual(hostRequest, { ...accessRequest, confirmedAccess: verifiedAccess, confirmation: 'MOVE 9.9.9.9', token: 'synthetic' })
   } finally { managedDashboard = undefined; migrationDraftFixture = undefined; migrationGateRequests = [] }
+}))
+
+test('VPS migration over private SSH shows both addresses and confirms the public IPv4', () => withPage(async page => {
+  const source = { ...sampleVPS, ip: '10.0.0.1', credentialRef: 'mounted-gateway' }
+  const destination = { ...sampleVPS, id: 2, name: 'Next VPS', ip: '10.0.0.2', role: 'destination', credentialRef: 'mounted-gateway', hostKeyFingerprint: 'SHA256:' + 'B'.repeat(43) }
+  const record = { id: 1, name: 'dashboard.example.net', recordType: 'A', provider: 'cloudflare', hostId: 1, expectedIp: '1.1.1.1', zoneId: 'a'.repeat(32) }
+  inventoryHosts = [source, destination]
+  inventoryDomains = [record]
+  migrationDraftFixture = { revision: 1, savedAt: '2026-12-17T00:00:00Z', stale: false, source, destination,
+    selection: { sourceId: 1, destinationId: 2, destinationIpv4: '9.9.9.9', domainIds: [1] },
+    records: [{ ...record, sourceIp: '1.1.1.1', destinationIp: '9.9.9.9' }], blockers: ['cutover_not_available'] }
+  managedDashboard = record.name
+  try {
+    gateServiceIps = [undefined, undefined]
+    await page.goto(origin + '/#rehearsal')
+    await page.locator('button::-p-text(Review saved migration)').click()
+    await mainText(page, 'Both hosts need a public IPv4')
+    assert.equal(await page.$('input[name="source"]'), null)
+    gateServiceIps = ['1.1.1.1', '9.9.9.9']
+    await page.locator('button::-p-text(Review saved migration)').click()
+    await mainText(page, 'Source key · SSH 10.0.0.1 · public 1.1.1.1')
+    await mainText(page, 'Destination key · SSH 10.0.0.2 · public 9.9.9.9')
+    await supplyKey(page, 'input[name="source"]')
+    await supplyKey(page, 'input[name="destination"]')
+    await page.locator('button::-p-text(Check destination access)').click()
+    await page.locator('label::-p-text(I confirm this destination folder)').click()
+    await page.type('input[name="token"]', 'synthetic')
+    await page.type('input[name="moveConfirmation"]', 'MOVE 9.9.9.9')
+    await page.locator('button::-p-text(Stop source, move stack and switch DNS)').click()
+    await mainText(page, '1 of 1 DNS changes verified')
+    assert.equal(hostRequest.confirmation, 'MOVE 9.9.9.9')
+  } finally { managedDashboard = undefined; migrationDraftFixture = undefined; migrationGateRequests = []; gateServiceIps = ['1.1.1.1', '9.9.9.9'] }
 }))
 
 test('Failed candidate startup shows supervised recovery and the retained job directory', () => withPage(async page => {

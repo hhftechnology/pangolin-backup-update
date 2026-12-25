@@ -24,6 +24,12 @@ type migrationGate struct {
 	ManagedDashboard string   `json:"managedDashboard,omitempty"`
 	CutoverAllowed   bool     `json:"cutoverAllowed"`
 	Blockers         []string `json:"blockers"`
+	// SourceIPv4 and DestinationIPv4 are the public service addresses a
+	// move would check and point DNS at. Empty means the host has none a
+	// move may use, such as a private SSH address with no enrolled
+	// serviceIPv4.
+	SourceIPv4      string `json:"sourceServiceIpv4,omitempty"`
+	DestinationIPv4 string `json:"destinationServiceIpv4,omitempty"`
 }
 
 // readMigrationGate binds a review to an exact saved revision, effective
@@ -102,6 +108,12 @@ func (e *inventoryEndpoints) readMigrationGate(w http.ResponseWriter, r *http.Re
 		} else {
 			result.Blockers = append(result.Blockers, "managed_route_checks_required")
 		}
+	}
+	if src, err := e.db.Host(ctx, draft.Selection.SourceID); err == nil {
+		result.SourceIPv4 = serviceAddress(src, e.enrollments)
+	}
+	if dst, err := e.db.Host(ctx, draft.Selection.DestinationID); err == nil {
+		result.DestinationIPv4 = serviceAddress(dst, e.enrollments)
 	}
 	e.rememberMoveReview(draft, result, project)
 	respondJSON(w, http.StatusOK, result)

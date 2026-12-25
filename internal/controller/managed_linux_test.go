@@ -300,7 +300,7 @@ func TestManagedMoveFailureBoundaries(t *testing.T) {
 		t.Run(tc.outcome, func(t *testing.T) {
 			src, dst := &fakeMoveHost{fail: tc.fail}, &fakeMoveHost{fail: tc.fail}
 			dns := &fakeMoveProvider{fail: tc.fail == "dns"}
-			p := movePlan{src: state.Host{IP: "1.1.1.1"}, dst: state.Host{IP: "9.9.9.9"}, records: []state.Domain{{ID: 1}}, current: func(context.Context) bool { return true }}
+			p := movePlan{src: state.Host{IP: "1.1.1.1"}, dst: state.Host{IP: "9.9.9.9"}, srcIP: "1.1.1.1", dstIP: "9.9.9.9", records: []state.Domain{{ID: 1}}, current: func(context.Context) bool { return true }}
 			p.checks.Routes = []moveRoute{{Hostname: "app.example.org"}}
 			p.access, p.dst.SSHUser = testAccess, testAccess.SSHUser
 			p.marker = func(context.Context, migration.StagedHTTPSCheck) error { return nil }
@@ -343,7 +343,7 @@ func TestManagedCutoverChecks(t *testing.T) {
 		t.Run(tc.fault, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				src, dst, dns := &fakeMoveHost{}, &fakeMoveHost{}, &fakeMoveProvider{}
-				p := movePlan{src: state.Host{IP: "1.1.1.1"}, dst: state.Host{IP: "9.9.9.9"}, records: []state.Domain{{ID: 1}, {ID: 2}, {ID: 3}}}
+				p := movePlan{src: state.Host{IP: "1.1.1.1"}, dst: state.Host{IP: "9.9.9.9"}, srcIP: "1.1.1.1", dstIP: "9.9.9.9", records: []state.Domain{{ID: 1}, {ID: 2}, {ID: 3}}}
 				p.checks.Routes = []moveRoute{{Hostname: "app.example.org", Path: "/ready"}, {Hostname: "second.example.org", Path: "/ready"}}
 				p.access, p.dst.SSHUser = testAccess, testAccess.SSHUser
 				if tc.fault != "without-guard" {

@@ -97,12 +97,17 @@ type enrollment struct {
 	Address            string `json:"address"`
 	SSHUser            string `json:"sshUser"`
 	HostKeyFingerprint string `json:"hostKeyFingerprint"`
+	// ServiceIPv4 is the public IPv4 that serves Pangolin on this host when
+	// it differs from the SSH address, such as a private VPC or tailnet SSH
+	// address. Only the operator's enrollment can set it, so a dashboard
+	// session cannot redirect a move's DNS to another address.
+	ServiceIPv4 string `json:"serviceIPv4,omitempty"`
 }
 
 // parseEnrollments reads PABU_SSH_ENROLLMENTS: key reference IDs mapped to the
 // exact address, SSH user and host fingerprint the operator provisioned.
 func parseEnrollments(raw string) (map[string]enrollment, error) {
-	const badEnrollment = "PABU_SSH_ENROLLMENTS must map key reference IDs to an address, sshUser and hostKeyFingerprint"
+	const badEnrollment = "PABU_SSH_ENROLLMENTS must map key reference IDs to an address, sshUser and hostKeyFingerprint, and an optional distinct public serviceIPv4"
 	enrollments := map[string]enrollment{}
 	if raw == "" {
 		return enrollments, nil
@@ -111,11 +116,20 @@ func parseEnrollments(raw string) (map[string]enrollment, error) {
 		return nil, errors.New(badEnrollment)
 	}
 	endpoints := make(map[string]bool, len(enrollments))
+	services := make(map[string]bool, len(enrollments))
 	for ref, p := range enrollments {
 		target, err := netip.ParseAddrPort(p.Address)
 		if err != nil || target.Port() == 0 || !allowedSSHAddress(target.Addr()) || !referenceName.MatchString(ref) ||
 			!hostssh.ValidUser(p.SSHUser) || !hostssh.ValidFingerprint(p.HostKeyFingerprint) || endpoints[target.String()] {
 			return nil, errors.New(badEnrollment)
+		}
+		if p.ServiceIPv4 != "" {
+			service, err := netip.ParseAddr(p.ServiceIPv4)
+			if err != nil || !service.Is4() || !publicAddress(service) || services[service.String()] {
+				return nil, errors.New(badEnrollment)
+			}
+			p.ServiceIPv4 = service.String()
+			services[p.ServiceIPv4] = true
 		}
 		p.Address = target.String()
 		enrollments[ref] = p
@@ -137,6 +151,24 @@ func enrolledSource(h state.Host, enrollments map[string]enrollment) bool {
 	}
 	p, found := enrollments[h.CredentialRef]
 	return found && p.matches(h, ip)
+}
+
+// serviceAddress is the public IPv4 that serves Pangolin on h, or "" when
+// there is none a move may use. An enrolled serviceIPv4 wins; otherwise only a
+// public IPv4 SSH address doubles as the service address. Every host must
+// still pass the same enrollment rule as backups and updates.
+func serviceAddress(h state.Host, enrollments map[string]enrollment) string {
+	if !enrolledSource(h, enrollments) {
+		return ""
+	}
+	if p, found := enrollments[h.CredentialRef]; found && p.ServiceIPv4 != "" {
+		return p.ServiceIPv4
+	}
+	ip, err := netip.ParseAddr(h.IP)
+	if err != nil || !ip.Is4() || !publicAddress(ip) {
+		return ""
+	}
+	return ip.String()
 }
 
 func (p enrollment) matches(h state.Host, ip netip.Addr) bool {
@@ -268,12 +300,19 @@ func (e *inventoryEndpoints) hosts(w http.ResponseWriter, r *http.Request) {
 			obs = observationsOfKind(saved, "preflight")
 		}
 	}
+	services := map[int64]string{}
+	for _, h := range hosts {
+		if ip := serviceAddress(h, e.enrollments); ip != "" {
+			services[h.ID] = ip
+		}
+	}
 	respondJSON(w, http.StatusOK, struct {
 		Hosts        []state.Host        `json:"hosts"`
 		Refs         []string            `json:"credentialRefs"`
+		Services     map[int64]string    `json:"serviceIpv4"`
 		Observations []state.Observation `json:"observations,omitempty"`
 		LocalHost    string              `json:"localHost,omitempty"`
-	}{hosts, refs, obs, localHostAddress(r.Context())})
+	}{hosts, refs, services, obs, localHostAddress(r.Context())})
 }
 
 func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {
@@ -290,6 +329,9 @@ func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {
 	if hostErr == nil {
 		for _, h := range hosts {
 			hostIPs[h.ID] = h.IP
+			if ip := serviceAddress(h, e.enrollments); ip != "" {
+				hostIPs[h.ID] = ip
+			}
 		}
 	}
 	type domainResponse struct {
