@@ -34,6 +34,21 @@ type RehearsalSelection struct {
 	DestinationID   int64   `json:"destinationId"`
 	DomainIDs       []int64 `json:"domainIds"`
 	DestinationIPv4 string  `json:"destinationIpv4,omitempty"`
+	// MoveMode is how a native move runs: "" for automatic (the controller
+	// changes Cloudflare DNS itself), MoveAssisted or MoveManual. Empty keeps
+	// drafts saved before move modes on their original identity.
+	MoveMode string `json:"moveMode,omitempty"`
+}
+
+// Move modes besides the automatic default.
+const (
+	MoveAssisted = "assisted"
+	MoveManual   = "manual"
+)
+
+// ValidMoveMode reports whether a saved draft may hold this mode.
+func ValidMoveMode(mode string) bool {
+	return mode == "" || mode == MoveAssisted || mode == MoveManual
 }
 
 type RehearsalPeer struct {
@@ -290,6 +305,9 @@ func (s *Store) SaveRehearsal(ctx context.Context, expected int64, selection Reh
 	}
 	if expected != previous || previous >= 1<<53-1 {
 		return result, ErrRehearsalRevision
+	}
+	if !ValidMoveMode(selection.MoveMode) {
+		return result, ErrRehearsalSelection
 	}
 	snapshot, identity, _, err := rehearsalSnapshot(ctx, tx, selection)
 	if err != nil {

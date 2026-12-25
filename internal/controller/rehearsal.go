@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"strings"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
@@ -14,10 +15,14 @@ type rehearsalPayload struct {
 	DestinationID    int64   `json:"destinationId"`
 	DomainIDs        []int64 `json:"domainIds"`
 	DestinationIPv4  string  `json:"destinationIpv4"`
+	// MoveMode is automatic (the default), or manual.
+	MoveMode string `json:"moveMode,omitempty"`
 }
 
 type rehearsalResponse struct {
 	Draft *state.RehearsalDraft `json:"draft"`
+	// MoveModes lists the move modes this controller offers.
+	MoveModes []string `json:"moveModes"`
 }
 
 func (e *inventoryEndpoints) readRehearsal(w http.ResponseWriter, r *http.Request) {
@@ -26,7 +31,7 @@ func (e *inventoryEndpoints) readRehearsal(w http.ResponseWriter, r *http.Reques
 		problem(w, http.StatusServiceUnavailable, "Could not read the rehearsal draft")
 		return
 	}
-	respondJSON(w, http.StatusOK, rehearsalResponse{Draft: draft})
+	respondJSON(w, http.StatusOK, rehearsalResponse{Draft: draft, MoveModes: e.offeredMoveModes()})
 }
 
 func (e *inventoryEndpoints) saveRehearsal(w http.ResponseWriter, r *http.Request) {
@@ -54,12 +59,17 @@ func (e *inventoryEndpoints) saveRehearsal(w http.ResponseWriter, r *http.Reques
 		problem(w, http.StatusBadRequest, "Enter the destination’s public IPv4 address separately from its SSH address")
 		return
 	}
+	mode, known := savedMoveMode(body.MoveMode)
+	if !known || !e.offersMoveMode(mode) {
+		problem(w, http.StatusUnprocessableEntity, "This controller doesn't offer that move mode. Choose one of: "+strings.Join(e.offeredMoveModes(), ", "))
+		return
+	}
 	draft, err := e.db.SaveRehearsal(r.Context(), *body.ExpectedRevision, state.RehearsalSelection{
-		SourceID: body.SourceID, DestinationID: body.DestinationID, DomainIDs: body.DomainIDs, DestinationIPv4: ip.String(),
+		SourceID: body.SourceID, DestinationID: body.DestinationID, DomainIDs: body.DomainIDs, DestinationIPv4: ip.String(), MoveMode: mode,
 	})
 	switch {
 	case err == nil:
-		respondJSON(w, http.StatusOK, rehearsalResponse{Draft: &draft})
+		respondJSON(w, http.StatusOK, rehearsalResponse{Draft: &draft, MoveModes: e.offeredMoveModes()})
 	case errors.Is(err, state.ErrRehearsalRevision):
 		problem(w, http.StatusConflict, "Another tab changed the draft. Reload before saving again")
 	case errors.Is(err, state.ErrRehearsalRecordType):

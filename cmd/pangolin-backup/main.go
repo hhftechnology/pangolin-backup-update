@@ -152,6 +152,7 @@ var knownEnvVars = map[string]bool{
 	"PABU_AUTO_UPDATE_INSTALLED_VERSION":   true,
 	"PABU_UPDATE_SNAPSHOT":                 true,
 	"PABU_MOVE_CHECKS":                     true,
+	"PABU_MOVE_MODES":                      true,
 	"PABU_NOTIFICATION_HTTPS_URL":          true,
 	"PABU_NOTIFICATION_HTTPS_URL_FILE":     true,
 	"PABU_NOTIFICATION_PUBLIC_IPV4":        true,
@@ -371,6 +372,7 @@ func run(ctx context.Context) (result error) {
 		DNSSecretDirectory:     env("PABU_DNS_SECRET_DIR", "/run/secrets"),
 		EnrollmentsJSON:        env("PABU_SSH_ENROLLMENTS", ""),
 		SSHSecretDirectory:     env("PABU_SSH_SECRET_DIR", ""),
+		MoveModes:              env("PABU_MOVE_MODES", ""),
 	}})
 	if err != nil {
 		return fmt.Errorf("web controller: %w", err)

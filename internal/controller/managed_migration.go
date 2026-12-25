@@ -82,6 +82,9 @@ func (p movePlan) destinationForStack() state.Host {
 func (e *inventoryEndpoints) movePlan(ctx context.Context, d *state.RehearsalDraft, review moveReview, dashboard string) (movePlan, bool) {
 	var p movePlan
 	checks, valid := parseMoveChecks(e.moveChecksJSON, d)
+	if d.Selection.MoveMode != "" || !e.offersMoveMode(d.Selection.MoveMode) {
+		return p, false
+	}
 	if !valid || dashboard != checks.Dashboard || e.archive == nil || e.archive.verifier == nil ||
 		d.Stale || d.Revision != review.revision || d.InventoryIdentitySHA256 != review.identity || !time.Now().Before(review.expires) {
 		return p, false
@@ -184,6 +187,10 @@ func (e *inventoryEndpoints) startManagedMigration(w http.ResponseWriter, r *htt
 	}
 	d := e.currentRehearsal(w, r, id)
 	if d == nil {
+		return
+	}
+	if d.Selection.MoveMode == state.MoveManual || !e.offersMoveMode(d.Selection.MoveMode) {
+		problem(w, 409, "This move is set to "+apiMoveMode(d.Selection.MoveMode)+", which this controller does not run. Change the move mode and save the draft again, or follow the manual steps.")
 		return
 	}
 	e.jobs.Lock()

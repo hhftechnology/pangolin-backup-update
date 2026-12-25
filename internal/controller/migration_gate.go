@@ -30,6 +30,8 @@ type migrationGate struct {
 	// serviceIPv4.
 	SourceIPv4      string `json:"sourceServiceIpv4,omitempty"`
 	DestinationIPv4 string `json:"destinationServiceIpv4,omitempty"`
+	// MoveMode is the saved draft's mode: automatic or manual.
+	MoveMode string `json:"moveMode"`
 }
 
 // readMigrationGate binds a review to an exact saved revision, effective
@@ -108,6 +110,17 @@ func (e *inventoryEndpoints) readMigrationGate(w http.ResponseWriter, r *http.Re
 		} else {
 			result.Blockers = append(result.Blockers, "managed_route_checks_required")
 		}
+	}
+	result.MoveMode = apiMoveMode(draft.Selection.MoveMode)
+	switch {
+	case !e.offersMoveMode(draft.Selection.MoveMode):
+		// PABU_MOVE_MODES changed after the draft was saved.
+		result.ManagedDashboard = ""
+		result.Blockers = append(result.Blockers, "move_mode_not_offered")
+	case draft.Selection.MoveMode == state.MoveManual:
+		// A manual move runs nothing here, so no managed review is kept.
+		result.ManagedDashboard = ""
+		result.Blockers = append(result.Blockers, "manual_move_selected")
 	}
 	if src, err := e.db.Host(ctx, draft.Selection.SourceID); err == nil {
 		result.SourceIPv4 = serviceAddress(src, e.enrollments)

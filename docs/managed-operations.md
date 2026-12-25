@@ -47,6 +47,17 @@ Before candidate startup, a preparation failure restarts the previous image. Onc
 
 Use disposable hosts until both profiles pass the [acceptance matrix](recovery-acceptance.md). Provision a controller with the signed recovery verifier, enrolled vault and stage-bound receipt for this stack. Managed SSH backups are full-stack bundles, so the enrolled recovery worker can restore one and sign that receipt; the controller never signs its own proof. The controller rechecks the latest signature, profile, age (under two hours), scope, stage identity and encrypted archive bytes. The review binds that proof, inventory, revision, project and the operator's route configuration.
 
+### Move modes
+
+Each saved move has a mode, picked on **VPS migration** before saving the draft. The mode is part of the reviewed draft, so changing it needs a new save and review.
+
+| Mode | What the controller does | What it means for you |
+| --- | --- | --- |
+| Automatic (default) | Runs the whole move below and changes the Cloudflare A records itself | Needs Cloudflare DNS-only records and a DNS edit token at start. Shortest downtime. |
+| Manual (native move off) | Runs nothing. The review shows the steps to stop, back up, restore and switch DNS yourself | No move job touches either server. You control every step and the downtime. |
+
+`PABU_MOVE_MODES` limits which modes the dashboard offers: a comma-separated list of `automatic` and `manual` (default: all). Set it to `manual` to keep native moves off on this controller entirely. A draft saved in a mode that is later removed is blocked until it is saved again with an offered mode. Recovery evidence, route checks and the review are required in every mode that runs anything.
+
 Set `PABU_MOVE_CHECKS` on the controller to a private JSON object using this shape. Replace the placeholders with independently established lowercase SHA-256 values.
 
 ```json
