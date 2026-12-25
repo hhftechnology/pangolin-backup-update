@@ -17,7 +17,8 @@ import { MigrationGateReview } from './MigrationGateReview'
 import { TaskLinks } from './TaskLinks'
 import { MigrationSetup } from './MigrationSetup'
 import { RouteParityReview } from './RouteParityReview'
-import { InventoryError, literalAddress, observationRecent, observeDNS, readInventory, readRehearsal, saveRehearsal, type DNSObservation, type Inventory, type RehearsalDraft } from './hosts-dns-api'
+import { InventoryError, literalAddress, observationRecent, observeDNS, readInventory, readRehearsal, readRehearsalWithModes, saveRehearsal, type DNSObservation, type Inventory, type MoveModeName, type RehearsalDraft } from './hosts-dns-api'
+import { MoveModePicker } from './MoveModes'
 
 const blockerText: Readonly<Record<string, string>> = {
   source_and_destination_preflight_required: 'Verify both SSH identities and the destination’s capacity and port ownership.',
@@ -25,8 +26,10 @@ const blockerText: Readonly<Record<string, string>> = {
   verified_restore_required: 'Restore and verify the application, certificates, routes, Newt and enabled protection in an isolated lab.',
   cutover_not_available: 'Review the saved migration before starting a live move.',
   record_already_points_to_candidate: 'At least one selected record already points to the candidate address.',
-  manual_dns_record: 'Porkbun and other providers are check-only. An operator must apply any DNS changes there manually.',
+  manual_dns_record: 'Porkbun and other providers are check-only. Pick an assisted or manual move to change them yourself.',
   sibling_address_record_not_selected: 'An AAAA record stays unchanged. IPv6 clients may still reach the old host; review it before cutover.',
+  manual_move_selected: 'This move is set to Manual. The controller won\'t run it; follow the steps under Migration outcome.',
+  move_mode_not_offered: 'This controller no longer offers the saved move mode. Choose another mode and save the draft again.',
 }
 
 export function Rehearsal() {
@@ -37,6 +40,8 @@ export function Rehearsal() {
   const [destination, setDestination] = useState(0)
   const [ids, setIds] = useState<number[]>([])
   const [ipv4, setIPv4] = useState('')
+  const [mode, setMode] = useState<MoveModeName>('automatic')
+  const [modes, setModes] = useState<MoveModeName[]>(['automatic'])
   const [checking, setChecking] = useState<number>()
   const [checkError, setCheckError] = useState('')
   const [observations, setObservations] = useState<Record<number, DNSObservation>>({})
@@ -62,10 +67,13 @@ export function Rehearsal() {
 
   useEffect(() => {
     const controller = new AbortController()
-    Promise.all([readInventory(controller.signal), readRehearsal(controller.signal)]).then(([next, prior]) => {
+    Promise.all([readInventory(controller.signal), readRehearsalWithModes(controller.signal)]).then(([next, { draft: prior, modes: offered }]) => {
       if (controller.signal.aborted) return
       setInventory(next)
       setDraft(prior)
+      setModes(offered)
+      const saved = prior?.selection.moveMode ?? 'automatic'
+      setMode(offered.includes(saved) ? saved : offered[0] ?? 'automatic')
       setSource(next.hosts.find(h => h.id === prior?.selection.sourceId && h.role !== 'destination')?.id ?? 0)
       setDestination(next.hosts.find(h => h.id === prior?.selection.destinationId && h.role !== 'source')?.id ?? 0)
       setIPv4(prior?.selection.destinationIpv4 ?? '')
@@ -92,7 +100,8 @@ export function Rehearsal() {
   const targetValid = literalAddress(ipv4.trim()) && !ipv4.includes(':')
   const savedSelectionVisible = !!draft && !draft.stale && !busy && !conflict && source === draft.selection.sourceId &&
     destination === draft.selection.destinationId && ipv4.trim() === draft.selection.destinationIpv4 &&
-    ids.length === draft.selection.domainIds.length && ids.every(id => draft.selection.domainIds.includes(id))
+    ids.length === draft.selection.domainIds.length && ids.every(id => draft.selection.domainIds.includes(id)) &&
+    mode === (draft.selection.moveMode ?? 'automatic')
   const showDNSEvidence = (id: number) => {
     const evidence = observations[id]
     if (!evidence) return null
@@ -133,7 +142,7 @@ export function Rehearsal() {
     setBusy(true)
     setProblem('')
     try {
-      const saved = await saveRehearsal({ expectedRevision: draft?.revision ?? 0, sourceId: source, destinationId: destination, domainIds: ids, destinationIpv4: ipv4.trim() })
+      const saved = await saveRehearsal({ expectedRevision: draft?.revision ?? 0, sourceId: source, destinationId: destination, domainIds: ids, destinationIpv4: ipv4.trim(), moveMode: mode })
       focusSaved.current = true
       setDraft(saved)
       setObservations({})
@@ -159,7 +168,7 @@ export function Rehearsal() {
         <Heading level={2} size="xl">Plan a VPS migration</Heading>
         <Link href="#hosts">Manage hosts and domains</Link>
       </div>
-      <Text color="subtle">Choose two hosts and all source A records. Save the draft and review it before starting a live move. The live workflow supports Cloudflare DNS-only records and a standard /opt/pangolin stack. Saving a draft never contacts a VPS or changes DNS.</Text>
+      <Text color="subtle">Choose two hosts and all source A records. Save the draft and review it before starting a live move. Pick how the move runs: automatic, assisted or manual. Saving a draft never contacts a VPS or changes DNS.</Text>
       <TaskLinks label="Migration steps" tasks={[
         { label: '1. Set up hosts', href: '#hosts/vps' },
         { label: '2. Map domains', href: '#hosts/domains' },
@@ -217,6 +226,7 @@ export function Rehearsal() {
                 </li>)}
               </ul>}
           </fieldset>
+          <MoveModePicker modes={modes} value={mode} disabled={busy} onChange={setMode} />
           {problem && <Banner type="danger" title={problem} />}
           {missingReasons.length > 0 && !conflict && (
             <Text size="sm" color="subtle">
@@ -237,7 +247,7 @@ export function Rehearsal() {
           <Badge>{draft.stale ? 'Inventory changed' : 'Draft only'}</Badge>
         </div>
         {draft.stale && <Banner type="warning" title="Inventory changed after this draft was saved">Review the current selections and save a new revision before relying on it.</Banner>}
-        <Text className="wrap-anywhere">{draft.source.name} → {draft.destination.name} · Revision {draft.revision}</Text>
+        <Text className="wrap-anywhere">{draft.source.name} → {draft.destination.name} · Revision {draft.revision} · {(draft.selection.moveMode ?? 'automatic') === 'automatic' ? 'Automatic' : draft.selection.moveMode === 'assisted' ? 'Assisted' : 'Manual'} move</Text>
         <Text color="subtle">Optional DNS check: observe the current public A answer. This does not change any record or prove cutover readiness.</Text>
         {checkError && <Banner type="warning" title={checkError} />}
         <ul className="flex flex-col gap-2">

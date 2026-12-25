@@ -19,6 +19,8 @@ type operationHistory struct {
 	Checks  map[int64]hostCheckRecord `json:"checks,omitempty"`
 	// interrupted names operations a controller restart cut short.
 	interrupted []string
+	// stopWaiting ends a running assisted move's wait for DNS.
+	stopWaiting func()
 }
 
 func openHistory(path string) (*operationHistory, error) {
@@ -35,7 +37,8 @@ func openHistory(path string) (*operationHistory, error) {
 		return nil, errors.New("could not read operation history")
 	}
 	if h.Move.Running {
-		h.Move.Running = false
+		// No worker resumes after a restart, so a DNS wait has ended too.
+		h.Move.Running, h.Move.Waiting = false, false
 		h.Move.Outcome = "interrupted"
 		h.interrupted = append(h.interrupted, "migration")
 	}

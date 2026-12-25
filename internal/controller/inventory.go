@@ -50,8 +50,11 @@ type InventoryOptions struct {
 	DisableControllerReleaseCheck bool
 	// EnrollmentsJSON maps key names to operator-provisioned SSH peer identities.
 	// This environment-provided mapping cannot be extended through the UI.
-	EnrollmentsJSON        string
-	SSHSecretDirectory     string
+	EnrollmentsJSON    string
+	SSHSecretDirectory string
+	// MoveModes is PABU_MOVE_MODES: a comma-separated list of the move modes
+	// this controller offers (automatic, assisted, manual). Empty offers all.
+	MoveModes              string
 	DNSReadEnrollmentsJSON string
 	DNSSecretDirectory     string
 }
@@ -77,7 +80,10 @@ type inventoryExtendedStore interface {
 }
 
 type inventoryEndpoints struct {
-	moveChecksJSON  string
+	moveChecksJSON string
+	// moveModes are the offered move modes, in display order, by their
+	// API names: automatic, assisted and manual.
+	moveModes       []string
 	managed         *Managed
 	jobs            *operationHistory
 	provider        providerRead
@@ -97,12 +103,17 @@ type enrollment struct {
 	Address            string `json:"address"`
 	SSHUser            string `json:"sshUser"`
 	HostKeyFingerprint string `json:"hostKeyFingerprint"`
+	// ServiceIPv4 is the public IPv4 that serves Pangolin on this host when
+	// it differs from the SSH address, such as a private VPC or tailnet SSH
+	// address. Only the operator's enrollment can set it, so a dashboard
+	// session cannot redirect a move's DNS to another address.
+	ServiceIPv4 string `json:"serviceIPv4,omitempty"`
 }
 
 // parseEnrollments reads PABU_SSH_ENROLLMENTS: key reference IDs mapped to the
 // exact address, SSH user and host fingerprint the operator provisioned.
 func parseEnrollments(raw string) (map[string]enrollment, error) {
-	const badEnrollment = "PABU_SSH_ENROLLMENTS must map key reference IDs to an address, sshUser and hostKeyFingerprint"
+	const badEnrollment = "PABU_SSH_ENROLLMENTS must map key reference IDs to an address, sshUser and hostKeyFingerprint, and an optional distinct public serviceIPv4"
 	enrollments := map[string]enrollment{}
 	if raw == "" {
 		return enrollments, nil
@@ -111,11 +122,20 @@ func parseEnrollments(raw string) (map[string]enrollment, error) {
 		return nil, errors.New(badEnrollment)
 	}
 	endpoints := make(map[string]bool, len(enrollments))
+	services := make(map[string]bool, len(enrollments))
 	for ref, p := range enrollments {
 		target, err := netip.ParseAddrPort(p.Address)
 		if err != nil || target.Port() == 0 || !allowedSSHAddress(target.Addr()) || !referenceName.MatchString(ref) ||
 			!hostssh.ValidUser(p.SSHUser) || !hostssh.ValidFingerprint(p.HostKeyFingerprint) || endpoints[target.String()] {
 			return nil, errors.New(badEnrollment)
+		}
+		if p.ServiceIPv4 != "" {
+			service, err := netip.ParseAddr(p.ServiceIPv4)
+			if err != nil || !service.Is4() || !publicAddress(service) || services[service.String()] {
+				return nil, errors.New(badEnrollment)
+			}
+			p.ServiceIPv4 = service.String()
+			services[p.ServiceIPv4] = true
 		}
 		p.Address = target.String()
 		enrollments[ref] = p
@@ -137,6 +157,24 @@ func enrolledSource(h state.Host, enrollments map[string]enrollment) bool {
 	}
 	p, found := enrollments[h.CredentialRef]
 	return found && p.matches(h, ip)
+}
+
+// serviceAddress is the public IPv4 that serves Pangolin on h, or "" when
+// there is none a move may use. An enrolled serviceIPv4 wins; otherwise only a
+// public IPv4 SSH address doubles as the service address. Every host must
+// still pass the same enrollment rule as backups and updates.
+func serviceAddress(h state.Host, enrollments map[string]enrollment) string {
+	if !enrolledSource(h, enrollments) {
+		return ""
+	}
+	if p, found := enrollments[h.CredentialRef]; found && p.ServiceIPv4 != "" {
+		return p.ServiceIPv4
+	}
+	ip, err := netip.ParseAddr(h.IP)
+	if err != nil || !ip.Is4() || !publicAddress(ip) {
+		return ""
+	}
+	return ip.String()
 }
 
 func (p enrollment) matches(h state.Host, ip netip.Addr) bool {
@@ -190,6 +228,11 @@ func makeInventory(settings *settingsEndpoints, db inventoryStore, opts Inventor
 		return nil, err
 	}
 	e.schedule = opts.BackupSchedule
+	modes, err := parseMoveModes(opts.MoveModes)
+	if err != nil {
+		return nil, err
+	}
+	e.moveModes = modes
 	enrollments, err := parseEnrollments(opts.EnrollmentsJSON)
 	if err != nil {
 		return nil, err
@@ -201,6 +244,7 @@ func makeInventory(settings *settingsEndpoints, db inventoryStore, opts Inventor
 func (e *inventoryEndpoints) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/managed-migration/{id}", e.startManagedMigration)
 	mux.HandleFunc("POST /api/v1/managed-migration/{id}/preflight", e.startManagedMigration)
+	mux.HandleFunc("POST /api/v1/managed-migration/{id}/stop-waiting", e.stopWaitingForDNS)
 	mux.HandleFunc("GET /api/v1/managed-migration/{id}", e.managedMigrationStatus)
 	mux.HandleFunc("POST /api/v1/updates/apply", e.applyManagedUpgrade)
 	mux.HandleFunc("GET /api/v1/updates/apply", e.managedUpgradeStatus)
@@ -268,12 +312,19 @@ func (e *inventoryEndpoints) hosts(w http.ResponseWriter, r *http.Request) {
 			obs = observationsOfKind(saved, "preflight")
 		}
 	}
+	services := map[int64]string{}
+	for _, h := range hosts {
+		if ip := serviceAddress(h, e.enrollments); ip != "" {
+			services[h.ID] = ip
+		}
+	}
 	respondJSON(w, http.StatusOK, struct {
 		Hosts        []state.Host        `json:"hosts"`
 		Refs         []string            `json:"credentialRefs"`
+		Services     map[int64]string    `json:"serviceIpv4"`
 		Observations []state.Observation `json:"observations,omitempty"`
 		LocalHost    string              `json:"localHost,omitempty"`
-	}{hosts, refs, obs, localHostAddress(r.Context())})
+	}{hosts, refs, services, obs, localHostAddress(r.Context())})
 }
 
 func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {
@@ -286,11 +337,25 @@ func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {
 		domains = []state.Domain{}
 	}
 	hosts, hostErr := e.db.Hosts(r.Context())
+	// A records compare with the host's public service IPv4 when it has one,
+	// so an enrolled private SSH address is not flagged. Other records, such
+	// as AAAA, compare with the saved host address.
 	hostIPs := make(map[int64]string, len(hosts))
+	serviceIPs := make(map[int64]string, len(hosts))
 	if hostErr == nil {
 		for _, h := range hosts {
 			hostIPs[h.ID] = h.IP
+			if ip := serviceAddress(h, e.enrollments); ip != "" {
+				serviceIPs[h.ID] = ip
+			}
 		}
+	}
+	mismatch := func(d state.Domain) bool {
+		ip := hostIPs[d.HostID]
+		if service := serviceIPs[d.HostID]; service != "" && d.RecordType == "A" {
+			ip = service
+		}
+		return ip != "" && ip != d.ExpectedIP
 	}
 	type domainResponse struct {
 		state.Domain
@@ -299,7 +364,7 @@ func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {
 	var out any = domains
 	anyMismatch := false
 	for _, d := range domains {
-		if ip := hostIPs[d.HostID]; ip != "" && ip != d.ExpectedIP {
+		if mismatch(d) {
 			anyMismatch = true
 			break
 		}
@@ -315,7 +380,7 @@ func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {
 		for i, d := range domains {
 			annotated[i] = domainResponse{
 				Domain:         d,
-				HostIPMismatch: hostIPs[d.HostID] != "" && hostIPs[d.HostID] != d.ExpectedIP,
+				HostIPMismatch: mismatch(d),
 			}
 		}
 		out = annotated

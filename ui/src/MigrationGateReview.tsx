@@ -1,4 +1,5 @@
 import { ManagedMigration } from './ManagedMigration'
+import { isMoveMode, ManualMoveSteps, type MoveMode } from './MoveModes'
 import type { RehearsalDraft } from './hosts-dns-api'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, isRecord, isValidSha256, requestJson } from './api'
@@ -16,9 +17,11 @@ const blockers: Record<string, string> = {
   verified_restore_required: 'Attach current, verified isolated recovery evidence.',
   managed_route_checks_required: 'Ask the controller operator to configure PABU_MOVE_CHECKS for these names, Newt peers and recovery profile.',
   cutover_not_available: 'The rehearsal itself leaves traffic unchanged.',
-  manual_dns_record: 'This DNS provider is check-only. The controller will not change its records.',
+  manual_dns_record: 'This DNS provider is check-only. The controller will not change its records; an assisted or manual move works with it.',
   record_already_points_to_candidate: 'At least one selected A record already points to the candidate address.',
   sibling_address_record_not_selected: 'Check other A or AAAA records at the same name. Unselected records will stay unchanged.',
+  manual_move_selected: 'This move is set to Manual. The controller runs no move for it.',
+  move_mode_not_offered: 'This controller no longer offers the saved move mode. Save the draft again with another mode.',
 }
 const recovery = {
   'not-attached': 'No recovery evidence attached',
@@ -26,7 +29,11 @@ const recovery = {
   'isolated-only': 'Verified isolated recovery only',
 } as const
 
-type Gate = { planSha256: string; recovery: keyof typeof recovery; archiveSha256?: string; blockers: string[]; managedDashboard?: string }
+type Gate = { planSha256: string; recovery: keyof typeof recovery; archiveSha256?: string; blockers: string[]; managedDashboard?: string; sourceIpv4?: string; destinationIpv4?: string; moveMode: MoveMode }
+
+function serviceAddress(value: unknown): string | undefined {
+  return typeof value === 'string' && /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(value) ? value : undefined
+}
 
 function readGate(raw: unknown, revision: number): Gate {
   if (!isRecord(raw) || raw.revision !== revision || raw.cutoverAllowed !== false || !isValidSha256(raw.planSha256) ||
@@ -39,7 +46,9 @@ function readGate(raw: unknown, revision: number): Gate {
   const managedDashboard = raw.recovery === 'isolated-only' && !raw.blockers.includes('verified_restore_required') &&
     typeof raw.managedDashboard === 'string' ? raw.managedDashboard : undefined
   return { planSha256: raw.planSha256, recovery: raw.recovery, archiveSha256: raw.archiveSha256 as string | undefined, managedDashboard,
-    blockers: [...new Set<string>(raw.blockers)] }
+    blockers: [...new Set<string>(raw.blockers)],
+    sourceIpv4: serviceAddress(raw.sourceServiceIpv4), destinationIpv4: serviceAddress(raw.destinationServiceIpv4),
+    moveMode: isMoveMode(raw.moveMode) ? raw.moveMode : 'automatic' }
 }
 
 export function MigrationGateReview({ draft }: { draft: RehearsalDraft }) {
@@ -96,7 +105,8 @@ export function MigrationGateReview({ draft }: { draft: RehearsalDraft }) {
         </ul>
       </>}
     </div>
-    {gate && <ManagedMigration draft={draft} digest={gate.planSha256} dashboard={gate.managedDashboard} />}
+    {gate && gate.moveMode === 'manual' && <ManualMoveSteps draft={draft} />}
+    {gate && gate.moveMode !== 'manual' && <ManagedMigration draft={draft} digest={gate.planSha256} dashboard={gate.managedDashboard} sourceIpv4={gate.sourceIpv4} destinationIpv4={gate.destinationIpv4} assisted={gate.moveMode === 'assisted'} />}
   </Card>
 }
 

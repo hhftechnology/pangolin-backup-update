@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"testing/synctest"
@@ -240,6 +241,27 @@ func TestManagedLifecycle(t *testing.T) {
 type fakeMoveHost struct {
 	fail  string
 	calls []string
+	mu    sync.Mutex
+	nonce string
+}
+
+// proofNonce is the nonce the fake destination received over "SSH".
+func (f *fakeMoveHost) proofNonce() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.nonce
+}
+
+// withProofs lets a test plan's destination answer its own proof and makes
+// the source's public address go quiet once stopped.
+func withProofs(p *movePlan, dst *fakeMoveHost) {
+	p.answer = func(_ context.Context, ip string) string {
+		if ip != p.dstIP || dst.proofNonce() == "" {
+			return ""
+		}
+		return "pabu-proof " + dst.proofNonce()
+	}
+	p.listening = func(context.Context, string) bool { return false }
 }
 
 var testAccess = moveAccess{Path: "/opt/pangolin", SSHUser: "pabu", Owner: "deploy", Group: "ops", UID: 1001, GID: 1002, Mode: "0750"}
@@ -250,6 +272,14 @@ func (f *fakeMoveHost) run(cmd string, in io.Reader, out io.Writer) error {
 		return io.ErrUnexpectedEOF
 	}
 	switch cmd {
+	case proveServiceAddress:
+		b, err := io.ReadAll(in)
+		if err != nil {
+			return err
+		}
+		f.mu.Lock()
+		f.nonce = strings.TrimSpace(string(b))
+		f.mu.Unlock()
 	case readMoveAccess:
 		return json.NewEncoder(out).Encode(testAccess)
 	case checkMoveAccess:
@@ -300,12 +330,13 @@ func TestManagedMoveFailureBoundaries(t *testing.T) {
 		t.Run(tc.outcome, func(t *testing.T) {
 			src, dst := &fakeMoveHost{fail: tc.fail}, &fakeMoveHost{fail: tc.fail}
 			dns := &fakeMoveProvider{fail: tc.fail == "dns"}
-			p := movePlan{src: state.Host{IP: "1.1.1.1"}, dst: state.Host{IP: "9.9.9.9"}, records: []state.Domain{{ID: 1}}, current: func(context.Context) bool { return true }}
+			p := movePlan{src: state.Host{IP: "1.1.1.1"}, dst: state.Host{IP: "9.9.9.9"}, srcIP: "1.1.1.1", dstIP: "9.9.9.9", records: []state.Domain{{ID: 1}}, current: func(context.Context) bool { return true }}
 			p.checks.Routes = []moveRoute{{Hostname: "app.example.org"}}
 			p.access, p.dst.SSHUser = testAccess, testAccess.SSHUser
 			p.marker = func(context.Context, migration.StagedHTTPSCheck) error { return nil }
+			withProofs(&p, dst)
 			var result moveStatus
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			executeMove(ctx, p, src, dst, dns, func(string) bool { return true }, func(s moveStatus) { result = s })
 			if result.Running || result.Outcome != tc.outcome || dns.changes != tc.dns {
@@ -343,9 +374,10 @@ func TestManagedCutoverChecks(t *testing.T) {
 		t.Run(tc.fault, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				src, dst, dns := &fakeMoveHost{}, &fakeMoveHost{}, &fakeMoveProvider{}
-				p := movePlan{src: state.Host{IP: "1.1.1.1"}, dst: state.Host{IP: "9.9.9.9"}, records: []state.Domain{{ID: 1}, {ID: 2}, {ID: 3}}}
+				p := movePlan{src: state.Host{IP: "1.1.1.1"}, dst: state.Host{IP: "9.9.9.9"}, srcIP: "1.1.1.1", dstIP: "9.9.9.9", records: []state.Domain{{ID: 1}, {ID: 2}, {ID: 3}}}
 				p.checks.Routes = []moveRoute{{Hostname: "app.example.org", Path: "/ready"}, {Hostname: "second.example.org", Path: "/ready"}}
 				p.access, p.dst.SSHUser = testAccess, testAccess.SSHUser
+				withProofs(&p, dst)
 				if tc.fault != "without-guard" {
 					p.checks.DenySHA256 = strings.Repeat("d", 64)
 				}

@@ -38,7 +38,7 @@ func (e *inventoryEndpoints) runManagedMove(ctx context.Context, p movePlan, sou
 		return migration.ProbeStagedPangolin(ctx, p.dashboard, netip.AddrPortFrom(netip.MustParseAddr(ip), 443), nil) == nil
 	}
 	for _, d := range p.records {
-		observation, err := observeDNS(ctx, nil, d.Name, netip.MustParseAddr(p.src.IP))
+		observation, err := observeDNS(ctx, nil, d.Name, netip.MustParseAddr(p.srcIP))
 		if err != nil || observation.Status != "match" {
 			report(moveStatus{Stage: "Public source DNS for " + d.Name, Outcome: "unchanged"})
 			return
@@ -61,7 +61,7 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	defer func() {
 		if outcome == "restart" {
 			outcome = "check-source"
-			if src.run(restartSource, nil, nil) == nil && probe(p.src.IP) {
+			if src.run(restartSource, nil, nil) == nil && probe(p.srcIP) {
 				outcome = "restored"
 			}
 		}
@@ -79,17 +79,20 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 		return
 	}
 	step("Source Pangolin HTTPS and initial setup")
-	if !probe(p.src.IP) {
+	if !probe(p.srcIP) {
 		return
 	}
 	step("Verifying source resource markers, Newt peers and protection profile")
-	if !p.verify(ctx, p.src.IP, src) {
+	if !p.verify(ctx, p.srcIP, src) {
 		return
 	}
 	ids := map[int64]string{}
 	for _, d := range p.records {
+		if p.assisted {
+			break
+		}
 		step("Checking Cloudflare for " + d.Name)
-		ids[d.ID] = dns.lookup(ctx, d, p.src.IP)
+		ids[d.ID] = dns.lookup(ctx, d, p.srcIP)
 		if ids[d.ID] == "" {
 			return
 		}
@@ -102,9 +105,17 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	if access, ok := verifyAccess(src, dst, p.dst.SSHUser, p.stack()); !ok || access != p.access {
 		return
 	}
+	step("Proving the destination's public IPv4 reaches it")
+	if !p.proveDestination(ctx, dst) {
+		return
+	}
 	step("Stopping source services")
 	outcome = "restart"
 	if src.run(stopSource, nil, nil) != nil {
+		return
+	}
+	step("Confirming the source's public IPv4 stopped answering")
+	if !p.sourceWentDark(ctx) {
 		return
 	}
 	step("Creating, transferring and verifying the offline backup")
@@ -122,8 +133,12 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	if dst.run(startDestination, nil, nil) != nil {
 		return
 	}
+	// sourceIsStopped only reads the source; oneWriter also records the
+	// outcome. The assisted wait runs checks it may abandon, so it gets the
+	// read alone and decides the outcome itself.
+	sourceIsStopped := func() bool { return src.run(sourceStopped, nil, nil) == nil }
 	oneWriter := func() bool {
-		if src.run(sourceStopped, nil, nil) != nil {
+		if !sourceIsStopped() {
 			outcome = "check-writers"
 			return false
 		}
@@ -131,7 +146,7 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	}
 	step("Verifying destination dashboard, resource markers, Newt and CrowdSec")
 	ready := func() bool {
-		return probe(p.dst.IP) && p.verify(ctx, p.dst.IP, dst) && p.checks.verifyDenial(src, p.src.IP, p.dst.IP)
+		return probe(p.dstIP) && p.verify(ctx, p.dstIP, dst) && p.checks.verifyDenial(src, p.srcIP, p.dstIP)
 	}
 	for attempt := 0; ; attempt++ {
 		if !oneWriter() {
@@ -153,19 +168,30 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	if !p.current(ctx) {
 		return
 	}
+	if p.assisted {
+		outcome = p.awaitOperatorDNS(ctx, &status, report, sourceIsStopped, ready)
+		switch outcome {
+		case "complete":
+			status.Stage = "Public DNS shows the destination for every name"
+		case "check-writers":
+		default:
+			outcome = "check-dns"
+		}
+		return
+	}
 	for _, d := range p.records {
-		if dns.lookup(ctx, d, p.src.IP) != ids[d.ID] {
+		if dns.lookup(ctx, d, p.srcIP) != ids[d.ID] {
 			return
 		}
 	}
 	for _, d := range p.records {
 		step("Updating and verifying " + d.Name)
 		if !oneWriter() || !ready() || !p.current(ctx) || !oneWriter() ||
-			dns.lookup(ctx, d, p.src.IP) != ids[d.ID] || ctx.Err() != nil {
+			dns.lookup(ctx, d, p.srcIP) != ids[d.ID] || ctx.Err() != nil {
 			return
 		}
 		outcome = "check-dns"
-		if !dns.change(ctx, d, ids[d.ID], p.dst.IP) {
+		if !dns.change(ctx, d, ids[d.ID], p.dstIP) {
 			return
 		}
 		status.Changed++
@@ -176,4 +202,111 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	}
 	outcome = "complete"
 	status.Stage = "Destination healthy and Cloudflare records verified"
+}
+
+// assistedWait is how long an assisted move waits for the operator's DNS
+// change before it ends and leaves the rest to them.
+var assistedWait = 4 * time.Hour
+
+// assistedPoll is how often an assisted move reads public DNS.
+var assistedPoll = 30 * time.Second
+
+// awaitOperatorDNS waits until public DNS shows the destination's proven
+// public IPv4 for every name, keeping the source stopped and checking the
+// destination now and then. It returns complete, check-writers or check-dns.
+// Stop waiting also ends a host check that is still running, so a stuck SSH
+// command cannot hold the move after the operator stopped it.
+func (p movePlan) awaitOperatorDNS(ctx context.Context, status *moveStatus, report func(moveStatus), sourceIsStopped, ready func() bool) string {
+	wait := p.waitCtx
+	if wait == nil {
+		wait = ctx
+	}
+	status.Waiting, status.Changed = true, 0
+	status.Stage = "Change each record to " + p.dstIP + " at your DNS provider. The source stays stopped."
+	report(*status)
+	defer func() { status.Waiting = false }()
+	stopped := func() string {
+		status.Stage = "Stopped waiting. Finish the DNS change yourself."
+		return "check-dns"
+	}
+	// writers reports check-writers when the source no longer reads as
+	// stopped, so the operator is told to stop writes on both hosts.
+	writers := func() string {
+		ok, ended := untilStopped(wait, sourceIsStopped)
+		switch {
+		case ended:
+			return stopped()
+		case !ok:
+			status.Stage = "The source no longer reads as stopped. Stop writes on both hosts."
+			return "check-writers"
+		}
+		return ""
+	}
+	target := netip.MustParseAddr(p.dstIP)
+	deadline := time.Now().Add(assistedWait)
+	for round := 1; ; round++ {
+		if o := writers(); o != "" {
+			return o
+		}
+		changed := 0
+		for _, d := range p.records {
+			if p.observe == nil {
+				break
+			}
+			if o, err := p.observe(wait, d.Name, target); err == nil && o.Status == "match" {
+				changed++
+			}
+		}
+		if wait.Err() != nil {
+			return stopped()
+		}
+		if changed != status.Changed {
+			status.Changed = changed
+			report(*status)
+		}
+		if changed == len(p.records) || round%10 == 0 {
+			ok, ended := untilStopped(wait, ready)
+			if ended {
+				return stopped()
+			}
+			if !ok {
+				status.Stage = "The destination's checks failed while waiting for DNS"
+				if changed == len(p.records) {
+					status.Stage = "Public DNS shows the destination, but its checks failed"
+				}
+				return "check-dns"
+			}
+		}
+		if changed == len(p.records) {
+			if o := writers(); o != "" {
+				return o
+			}
+			return "complete"
+		}
+		if time.Now().After(deadline) {
+			status.Stage = "Stopped waiting after " + assistedWait.String() + ". Finish the DNS change yourself."
+			return "check-dns"
+		}
+		select {
+		case <-wait.Done():
+			return stopped()
+		case <-time.After(assistedPoll):
+		}
+	}
+}
+
+// untilStopped runs a host check but gives up when the wait ends. A check
+// left running ends when the move closes its SSH connections and context.
+func untilStopped(wait context.Context, check func() bool) (ok, ended bool) {
+	if wait.Err() != nil {
+		return false, true
+	}
+	done := make(chan bool, 1)
+	go func() { done <- check() }()
+	select {
+	case ok := <-done:
+		return ok, false
+	case <-wait.Done():
+		return false, true
+	}
 }

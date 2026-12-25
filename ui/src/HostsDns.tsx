@@ -539,6 +539,9 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
                 <Badge>{roleLabel(host.role)}</Badge><Badge>{!enrolled ? 'Not enrolled' : preflight ? observationRecent(preflight.observedAt, now) ? 'SSH observed' : 'SSH check not current' : persistedHostObs?.fresh ? 'SSH check saved' : 'SSH not checked'}</Badge>
               </div>
               <Text color="subtle" className="wrap-anywhere">{host.sshUser}@{host.ip.includes(':') ? '[' + host.ip + ']' : host.ip}:{host.sshPort} · Pangolin folder {host.stackPath || '/opt/pangolin'}</Text>
+              <Text color="subtle" className="wrap-anywhere">{data.serviceIpv4?.[host.id]
+                ? 'Public IPv4 for moves: ' + data.serviceIpv4[host.id] + (data.serviceIpv4[host.id] === host.ip ? '' : ' (from the SSH enrollment)')
+                : 'No public IPv4 for moves. A private SSH address needs serviceIPv4 in its enrollment.'}</Text>
               <div className="flex flex-wrap items-center gap-2">
                 <Text className="wrap-anywhere" size="sm">Host fingerprint: {host.hostKeyFingerprint}</Text>
                 <CopyButton value={host.hostKeyFingerprint} label="Copy fingerprint" ariaLabel={`Copy SSH fingerprint for ${host.name}`} />
