@@ -77,6 +77,10 @@ func (e *inventoryEndpoints) reviewMoveAccess(w http.ResponseWriter, r *http.Req
 		problem(w, 409, "Check non-interactive sudo, the source directory mode, matching user and group IDs, and an unused "+stack+" under a writable root-owned "+hostcheck.StackParent(stack)+".")
 		return
 	}
+	if !plan.proveDestination(ctx, &dst) {
+		problem(w, 409, "The destination's public IPv4 "+plan.dstIP+" did not answer from this destination. Check the address, its firewall for port 443 from this controller, and that nothing else uses port 443 there.")
+		return
+	}
 	if !plan.current(ctx) {
 		problem(w, 409, "The saved move or recovery evidence changed. Review again.")
 		return

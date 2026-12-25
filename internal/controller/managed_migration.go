@@ -61,6 +61,11 @@ type movePlan struct {
 	marker       func(context.Context, migration.StagedHTTPSCheck) error
 	checks       moveChecks
 	access       moveAccess
+	// answer reads what an address answers on port 443 for the destination
+	// proof, and listening reports whether the source still accepts
+	// connections. A plan without them refuses to move.
+	answer    func(context.Context, string) string
+	listening func(context.Context, string) bool
 }
 
 // stack is the source's Pangolin folder. The move installs it at the same
@@ -134,6 +139,7 @@ func (e *inventoryEndpoints) movePlan(ctx context.Context, d *state.RehearsalDra
 	}
 	p.src, p.dst, p.srcIP, p.dstIP, p.checks, p.marker = src, dst, srcIP, dstIP, checks, migration.VerifyStagedHTTPS
 	p.access = review.access
+	p.answer, p.listening = answerProof, serviceListening
 	p.current = func(ctx context.Context) bool {
 		select {
 		case e.archive.slot <- struct{}{}:

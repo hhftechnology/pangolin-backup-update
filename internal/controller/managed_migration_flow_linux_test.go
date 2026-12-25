@@ -119,6 +119,7 @@ func newMigrationFlow(t *testing.T, private ...bool) migrationFlow {
 	body := rehearsalRecoverySelection{Revision: 1, BackupID: opts.ID, Digest: challenge.ArchiveSHA256, JobID: challenge.StageJobID, Review: challenge.StageReviewSHA256, CompletedAt: receipt.CompletedAt}
 	assertStatus(t, req("POST", "/rehearsal-draft/recovery-reference", body), 204)
 	e.settings.canonicalOrigin = inventoryOrigin
+	stubProofAnswers(t)
 	return migrationFlow{h: h, e: e, src: src, dst: dst, dashboard: rec.Name, srcIP: "93.184.216.34", dstIP: "9.9.9.9"}
 }
 

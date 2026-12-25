@@ -59,6 +59,32 @@ for r in checks["routes"]:
             if res.status!=403 or not 0<len(body)<=262144 or hashlib.sha256(body).hexdigest()!=checks["crowdSecDenySHA256"]: sys.exit(1)
 '`
 
+// ProveServiceAddress answers on port 443 of every IPv4 address for 20
+// seconds with the nonce the controller sent over pinned SSH. The controller
+// connects to the destination's public IPv4 meanwhile, so reading the nonce
+// back proves that address reaches this host before anything is stopped. It
+// runs while the destination's ports are still free.
+const ProveServiceAddress = `python3 -I -c '
+import re,socket,sys,time
+nonce=sys.stdin.read(65).strip()
+if not re.fullmatch("[0-9a-f]{64}",nonce): sys.exit(2)
+s=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+s.bind(("0.0.0.0",443))
+s.listen(8)
+end=time.monotonic()+20
+while True:
+    left=end-time.monotonic()
+    if left<=0: break
+    s.settimeout(left)
+    try: c,_=s.accept()
+    except socket.timeout: break
+    with c:
+        c.settimeout(2)
+        try: c.sendall(("pabu-proof "+nonce+"\n").encode("ascii"))
+        except OSError: pass
+'`
+
 const ProbeSQLite = `python3 -I - <<'PY'
 import os,sqlite3
 p='/opt/pangolin/config/db/db.sqlite'
