@@ -18,6 +18,10 @@ const proveServiceAddress = hostops.ProveServiceAddress
 // The destination's listener stays open for 20 seconds.
 const proofWindow = 15 * time.Second
 
+// proofCleanup is how long the controller waits, after reading the nonce, for
+// the destination's 20-second listener to exit. Tests shorten it.
+var proofCleanup = 30 * time.Second
+
 // answerProof reads the line a host's address answers on port 443. Tests
 // replace it.
 var answerProof = readProof
@@ -96,7 +100,15 @@ func (p movePlan) proveDestination(ctx context.Context, dst moveHost) bool {
 	}()
 	for {
 		if p.answer(ctx, p.dstIP) == want {
-			return <-done == nil
+			// The listener exits by itself after 20 seconds. Wait a little
+			// longer than that, but no more: a session that never reports
+			// completion must not hold the move until the job's deadline.
+			select {
+			case err := <-done:
+				return err == nil
+			case <-time.After(proofCleanup):
+				return false
+			}
 		}
 		select {
 		case err := <-done:
@@ -120,7 +132,9 @@ func (p movePlan) sourceWentDark(ctx context.Context) bool {
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		if !p.listening(ctx, p.srcIP) {
-			return true
+			// A cancelled dial also reads as not listening, so only a live
+			// context proves the source went dark.
+			return ctx.Err() == nil
 		}
 		if time.Now().After(deadline) {
 			return false

@@ -133,8 +133,12 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	if dst.run(startDestination, nil, nil) != nil {
 		return
 	}
+	// sourceIsStopped only reads the source; oneWriter also records the
+	// outcome. The assisted wait runs checks it may abandon, so it gets the
+	// read alone and decides the outcome itself.
+	sourceIsStopped := func() bool { return src.run(sourceStopped, nil, nil) == nil }
 	oneWriter := func() bool {
-		if src.run(sourceStopped, nil, nil) != nil {
+		if !sourceIsStopped() {
 			outcome = "check-writers"
 			return false
 		}
@@ -165,7 +169,7 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 		return
 	}
 	if p.assisted {
-		outcome = p.awaitOperatorDNS(ctx, &status, report, oneWriter, ready)
+		outcome = p.awaitOperatorDNS(ctx, &status, report, sourceIsStopped, ready)
 		switch outcome {
 		case "complete":
 			status.Stage = "Public DNS shows the destination for every name"
@@ -210,7 +214,9 @@ var assistedPoll = 30 * time.Second
 // awaitOperatorDNS waits until public DNS shows the destination's proven
 // public IPv4 for every name, keeping the source stopped and checking the
 // destination now and then. It returns complete, check-writers or check-dns.
-func (p movePlan) awaitOperatorDNS(ctx context.Context, status *moveStatus, report func(moveStatus), oneWriter, ready func() bool) string {
+// Stop waiting also ends a host check that is still running, so a stuck SSH
+// command cannot hold the move after the operator stopped it.
+func (p movePlan) awaitOperatorDNS(ctx context.Context, status *moveStatus, report func(moveStatus), sourceIsStopped, ready func() bool) string {
 	wait := p.waitCtx
 	if wait == nil {
 		wait = ctx
@@ -219,11 +225,28 @@ func (p movePlan) awaitOperatorDNS(ctx context.Context, status *moveStatus, repo
 	status.Stage = "Change each record to " + p.dstIP + " at your DNS provider. The source stays stopped."
 	report(*status)
 	defer func() { status.Waiting = false }()
+	stopped := func() string {
+		status.Stage = "Stopped waiting. Finish the DNS change yourself."
+		return "check-dns"
+	}
+	// writers reports check-writers when the source no longer reads as
+	// stopped, so the operator is told to stop writes on both hosts.
+	writers := func() string {
+		ok, ended := untilStopped(wait, sourceIsStopped)
+		switch {
+		case ended:
+			return stopped()
+		case !ok:
+			status.Stage = "The source no longer reads as stopped. Stop writes on both hosts."
+			return "check-writers"
+		}
+		return ""
+	}
 	target := netip.MustParseAddr(p.dstIP)
 	deadline := time.Now().Add(assistedWait)
 	for round := 1; ; round++ {
-		if !oneWriter() {
-			return "check-writers"
+		if o := writers(); o != "" {
+			return o
 		}
 		changed := 0
 		for _, d := range p.records {
@@ -234,20 +257,31 @@ func (p movePlan) awaitOperatorDNS(ctx context.Context, status *moveStatus, repo
 				changed++
 			}
 		}
+		if wait.Err() != nil {
+			return stopped()
+		}
 		if changed != status.Changed {
 			status.Changed = changed
 			report(*status)
 		}
-		if changed == len(p.records) {
-			if ready() && oneWriter() {
-				return "complete"
+		if changed == len(p.records) || round%10 == 0 {
+			ok, ended := untilStopped(wait, ready)
+			if ended {
+				return stopped()
 			}
-			status.Stage = "Public DNS shows the destination, but its checks failed"
-			return "check-dns"
+			if !ok {
+				status.Stage = "The destination's checks failed while waiting for DNS"
+				if changed == len(p.records) {
+					status.Stage = "Public DNS shows the destination, but its checks failed"
+				}
+				return "check-dns"
+			}
 		}
-		if round%10 == 0 && !ready() {
-			status.Stage = "The destination's checks failed while waiting for DNS"
-			return "check-dns"
+		if changed == len(p.records) {
+			if o := writers(); o != "" {
+				return o
+			}
+			return "complete"
 		}
 		if time.Now().After(deadline) {
 			status.Stage = "Stopped waiting after " + assistedWait.String() + ". Finish the DNS change yourself."
@@ -255,9 +289,24 @@ func (p movePlan) awaitOperatorDNS(ctx context.Context, status *moveStatus, repo
 		}
 		select {
 		case <-wait.Done():
-			status.Stage = "Stopped waiting. Finish the DNS change yourself."
-			return "check-dns"
+			return stopped()
 		case <-time.After(assistedPoll):
 		}
+	}
+}
+
+// untilStopped runs a host check but gives up when the wait ends. A check
+// left running ends when the move closes its SSH connections and context.
+func untilStopped(wait context.Context, check func() bool) (ok, ended bool) {
+	if wait.Err() != nil {
+		return false, true
+	}
+	done := make(chan bool, 1)
+	go func() { done <- check() }()
+	select {
+	case ok := <-done:
+		return ok, false
+	case <-wait.Done():
+		return false, true
 	}
 }
