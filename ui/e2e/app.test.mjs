@@ -353,7 +353,7 @@ before(async () => {
         for await (const chunk of req) { assert.ok(chunk.length) }
         migrationDraftFixture = { ...migrationDraftFixture, revision: migrationDraftFixture.revision + 1 }
       }
-      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ draft: migrationDraftFixture }))
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ draft: migrationDraftFixture, moveModes: ['automatic', 'manual'] }))
       return
     }
     const gateRoute = /^\/api\/v1\/rehearsal-draft\/migration-gate\/(\d+)$/.exec(req.url)
@@ -366,6 +366,7 @@ before(async () => {
         archiveSha256: managedDashboard ? 'b'.repeat(64) : undefined,
         blockers: managedDashboard ? ['cutover_not_available'] : ['verified_restore_required', 'cutover_not_available'],
         sourceServiceIpv4: gateServiceIps[0], destinationServiceIpv4: gateServiceIps[1],
+        moveMode: migrationDraftFixture?.selection?.moveMode ?? 'automatic',
       }))
       return
     }
@@ -1641,6 +1642,27 @@ test('VPS migration over private SSH shows both addresses and confirms the publi
     await mainText(page, '1 of 1 DNS changes verified')
     assert.equal(hostRequest.confirmation, 'MOVE 9.9.9.9')
   } finally { managedDashboard = undefined; migrationDraftFixture = undefined; migrationGateRequests = []; gateServiceIps = ['1.1.1.1', '9.9.9.9'] }
+}))
+
+test('A manual move shows the steps to do by hand and asks for no keys', () => withPage(async page => {
+  const destination = { ...sampleVPS, id: 2, name: 'Next VPS', ip: '9.9.9.9', role: 'destination', hostKeyFingerprint: 'SHA256:' + 'B'.repeat(43) }
+  const record = { id: 1, name: 'dashboard.example.net', recordType: 'A', provider: 'manual', hostId: 1, expectedIp: '1.1.1.1', zoneId: '' }
+  inventoryHosts = [sampleVPS, destination]
+  inventoryDomains = [record]
+  migrationDraftFixture = { revision: 1, savedAt: '2026-12-17T00:00:00Z', stale: false, source: sampleVPS, destination,
+    selection: { sourceId: 1, destinationId: 2, destinationIpv4: '9.9.9.9', domainIds: [1], moveMode: 'manual' },
+    records: [{ ...record, sourceIp: '1.1.1.1', destinationIp: '9.9.9.9' }], blockers: ['cutover_not_available', 'manual_move_selected'] }
+  try {
+    await page.goto(origin + '/#rehearsal')
+    await mainText(page, 'How should the move run?')
+    assert.equal(await page.$eval('[data-mode="manual"]', el => el.dataset.selected), 'true')
+    await mainText(page, 'Manual move')
+    await page.locator('button::-p-text(Review saved migration)').click()
+    await mainText(page, 'Move it yourself')
+    await mainText(page, 'dashboard.example.net · 1.1.1.1 → 9.9.9.9')
+    assert.equal(await page.$('input[name="source"]'), null)
+    assert.equal(hostRequest, undefined)
+  } finally { migrationDraftFixture = undefined; migrationGateRequests = [] }
 }))
 
 test('Failed candidate startup shows supervised recovery and the retained job directory', () => withPage(async page => {

@@ -19,6 +19,8 @@ services:
       PABU_OPERATOR_TOKEN_FILE: /data/operator_token
       PABU_GENERATE_OPERATOR_TOKEN: "1"
       PABU_MOVE_CHECKS: "${PABU_MOVE_CHECKS:-}"
+      PABU_MOVE_MODES: "${PABU_MOVE_MODES:-}"
+      PABU_SSH_ENROLLMENTS: "${PABU_SSH_ENROLLMENTS:-}"
     volumes:
       - controller_state:/data
     ports:

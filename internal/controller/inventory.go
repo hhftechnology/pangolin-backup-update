@@ -50,8 +50,11 @@ type InventoryOptions struct {
 	DisableControllerReleaseCheck bool
 	// EnrollmentsJSON maps key names to operator-provisioned SSH peer identities.
 	// This environment-provided mapping cannot be extended through the UI.
-	EnrollmentsJSON        string
-	SSHSecretDirectory     string
+	EnrollmentsJSON    string
+	SSHSecretDirectory string
+	// MoveModes is PABU_MOVE_MODES: a comma-separated list of the move modes
+	// this controller offers (automatic, assisted, manual). Empty offers all.
+	MoveModes              string
 	DNSReadEnrollmentsJSON string
 	DNSSecretDirectory     string
 }
@@ -77,7 +80,10 @@ type inventoryExtendedStore interface {
 }
 
 type inventoryEndpoints struct {
-	moveChecksJSON  string
+	moveChecksJSON string
+	// moveModes are the offered move modes, in display order, by their
+	// API names: automatic, assisted and manual.
+	moveModes       []string
 	managed         *Managed
 	jobs            *operationHistory
 	provider        providerRead
@@ -222,6 +228,11 @@ func makeInventory(settings *settingsEndpoints, db inventoryStore, opts Inventor
 		return nil, err
 	}
 	e.schedule = opts.BackupSchedule
+	modes, err := parseMoveModes(opts.MoveModes)
+	if err != nil {
+		return nil, err
+	}
+	e.moveModes = modes
 	enrollments, err := parseEnrollments(opts.EnrollmentsJSON)
 	if err != nil {
 		return nil, err

@@ -252,7 +252,7 @@ export async function observeProvider(id: number): Promise<ProviderObservation> 
 
 type RehearsalPeer = { id: number; name: string; ip: string }
 type RehearsalRecord = { id: number; name: string; recordType: RecordType; provider: Provider; sourceIp: string; destinationIp?: string }
-export type RehearsalSelection = { expectedRevision: number; sourceId: number; destinationId: number; domainIds: number[]; destinationIpv4: string }
+export type RehearsalSelection = { expectedRevision: number; sourceId: number; destinationId: number; domainIds: number[]; destinationIpv4: string; moveMode?: 'automatic' | 'assisted' | 'manual' }
 export type RehearsalRecoveryReference = {
   backupId: string; ciphertextSha256: string; stageJobId: string; stageReviewSha256: string; profile: string; completedAt: number
 }
@@ -288,15 +288,26 @@ function isRehearsalDraft(v: unknown): v is RehearsalDraft {
     (v.recoveryReference === undefined || isRehearsalRecoveryReference(v.recoveryReference)) &&
     record(v.selection) && positiveId(v.selection.sourceId) && positiveId(v.selection.destinationId) &&
     (v.selection.destinationIpv4 === undefined || typeof v.selection.destinationIpv4 === 'string') &&
+    (v.selection.moveMode === undefined || v.selection.moveMode === 'automatic' || v.selection.moveMode === 'assisted' || v.selection.moveMode === 'manual') &&
     Array.isArray(v.selection.domainIds) && v.selection.domainIds.length <= 256 && v.selection.domainIds.every(positiveId) &&
     Array.isArray(v.records) && v.records.length <= 256 && v.records.every(rehearsalRecord) &&
     Array.isArray(v.blockers) && v.blockers.length <= 16 && v.blockers.every((b: unknown) => typeof b === 'string')
 }
 
 export async function readRehearsal(signal: AbortSignal): Promise<RehearsalDraft | null> {
+  return (await readRehearsalWithModes(signal)).draft
+}
+
+export type MoveModeName = 'automatic' | 'assisted' | 'manual'
+
+// readRehearsalWithModes also returns the move modes this controller offers.
+// An older controller that lists none offers only automatic moves.
+export async function readRehearsalWithModes(signal: AbortSignal): Promise<{ draft: RehearsalDraft | null; modes: MoveModeName[] }> {
   const data: unknown = await (await api('rehearsal-draft', 'GET', undefined, undefined, signal)).json()
   if (!record(data) || (data.draft !== null && !isRehearsalDraft(data.draft))) throw new Error('Invalid rehearsal draft')
-  return data.draft
+  const listed = Array.isArray(data.moveModes) ? data.moveModes.filter((m: unknown): m is MoveModeName =>
+    m === 'automatic' || m === 'assisted' || m === 'manual') : []
+  return { draft: data.draft, modes: listed.length ? [...new Set(listed)] : ['automatic'] }
 }
 
 export async function saveRehearsal(selection: RehearsalSelection): Promise<RehearsalDraft> {

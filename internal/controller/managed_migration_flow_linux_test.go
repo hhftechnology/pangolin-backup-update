@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -134,11 +135,16 @@ func (f migrationFlow) gate(t *testing.T) migrationGate {
 
 func (f migrationFlow) post(t *testing.T, suffix string, body map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
+	return f.postAt(t, 1, suffix, body)
+}
+
+func (f migrationFlow) postAt(t *testing.T, revision int64, suffix string, body map[string]any) *httptest.ResponseRecorder {
+	t.Helper()
 	data, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest("POST", inventoryOrigin+"/api/v1/managed-migration/1"+suffix, strings.NewReader(string(data)))
+	r := httptest.NewRequest("POST", inventoryOrigin+"/api/v1/managed-migration/"+strconv.FormatInt(revision, 10)+suffix, strings.NewReader(string(data)))
 	r.RemoteAddr = "127.0.0.1:4321"
 	r.Header.Set("Origin", inventoryOrigin)
 	r.Header.Set("Content-Type", "application/json")
