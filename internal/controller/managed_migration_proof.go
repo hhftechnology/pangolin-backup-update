@@ -94,11 +94,9 @@ func (p movePlan) proveDestination(ctx context.Context, dst moveHost) bool {
 		var out moveBuffer
 		done <- dst.run(proveServiceAddress, strings.NewReader(nonce+"\n"), &out)
 	}()
-	proved := false
-	for !proved {
+	for {
 		if p.answer(ctx, p.dstIP) == want {
-			proved = true
-			break
+			return <-done == nil
 		}
 		select {
 		case err := <-done:
@@ -109,7 +107,6 @@ func (p movePlan) proveDestination(ctx context.Context, dst moveHost) bool {
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	return <-done == nil
 }
 
 // sourceWentDark checks that the source's public IPv4 stopped accepting
