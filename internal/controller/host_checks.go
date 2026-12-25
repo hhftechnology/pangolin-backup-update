@@ -284,11 +284,17 @@ func (e *inventoryEndpoints) storedKeyFor(h state.Host) string {
 }
 
 // watchBackupHost refreshes the backup source's report so the dashboard shows
-// a missing prerequisite before a scheduled backup fails on it.
+// a missing prerequisite before a scheduled backup fails on it. Like a
+// capture, it signs in only while the saved host and its enrollment still
+// match the activated source.
 func watchBackupHost(ctx context.Context, b *remoteSource, jobs *operationHistory, every time.Duration, db any) {
 	check := func() {
 		probe, cancel := context.WithTimeout(ctx, hostCheckTimeout)
 		defer cancel()
+		if !b.currentSource(probe, db) {
+			slog.Warn("backup host no longer matches its saved profile or enrollment; prerequisite check skipped")
+			return
+		}
 		if _, err := b.checkBackupHost(probe, jobs, db); err != nil {
 			slog.Warn("backup host prerequisite check failed")
 		}
@@ -416,4 +422,21 @@ func (e *inventoryEndpoints) hostCheckSummaries(ctx context.Context) []hostCheck
 		out = append(out, s)
 	}
 	return out
+}
+
+// currentSource reports whether the activated backup source still matches the
+// saved host row and the controller's current enrollments. Without a store to
+// read the host from, it fails closed.
+func (b *remoteSource) currentSource(ctx context.Context, db any) bool {
+	if !enrolledSource(b.Host, b.enrollments) {
+		return false
+	}
+	store, ok := db.(interface {
+		Host(context.Context, int64) (state.Host, error)
+	})
+	if !ok {
+		return false
+	}
+	h, err := store.Host(ctx, b.Host.ID)
+	return err == nil && h == b.Host
 }
