@@ -75,6 +75,7 @@ var operations = map[string]operation{
 	"move-start-destination": {move, StartDestination},
 	"move-restart-source":    {move, RestartSource},
 	"move-prove-address":     {move, ProveServiceAddress},
+	"move-peer-proof":        {move, ReadPeerProof},
 }
 
 // StackFilesScript streams the Compose file, its optional override and .env,
