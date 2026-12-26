@@ -5,6 +5,7 @@ Each successful main release publishes [its release notes](https://github.com/hh
 ## Unreleased (`dev`)
 
 ### v1.0.3 audit fixes
+- Notices now say what happened and what to do. Each of the 19 notified events has a fixed title and next step; a failed backup's next step follows its reason; `pangolin_upgrade_finished` and `migration_finished` carry a typed `result` (`succeeded`, `failed`, `rolled_back`, `unknown`) and their allowlisted `outcome`, so a finished update or move is never read as a success. Nothing else from an audit subject is sent. Slack and Discord show it in one line, the standard payload adds a `details` object, and ntfy and Healthchecks add `result` and `outcome`. Every preset's payload for every event is snapshot-tested (audit N03).
 - Notification status and catch-up now cover all 19 notified events. The status query and the catch-up of events with no queue row each had their own list of 15 events, so after `host_prerequisites_missing`, `pangolin_upgrade_finished`, `migration_started` or `migration_finished` was delivered, Settings showed `delivered` with no event or time, and those four were missing from catch-up. The queue, catch-up, the legacy single-event path and the status now read one registry; a test sends each of the 19 once, checks the status names it with its time, and checks it is not sent twice (audit N02).
 
 ### v1.0.3 audit fixes

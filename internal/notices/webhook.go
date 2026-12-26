@@ -411,28 +411,40 @@ func (w *Webhook) take(ctx context.Context) error {
 
 func (w *Webhook) encodePayload(entry state.Entry) ([]byte, error) {
 	// Audit subjects are local operator context, not notification payloads.
-	// The one exception is the fixed reason code of a failed backup, which
-	// holds nothing from the VPS and tells the reader what to check.
+	// The text comes from fixed tables; only allowlisted codes (a failed
+	// backup's reason, an update's final state, a move's outcome) are read
+	// from the subject, and only the backup reason is sent as "reason".
+	n := describe(entry)
 	reason := ""
-	if (entry.Action == "backup_unconfirmed" || entry.Action == "scheduled_backup_unconfirmed") && state.ValidCaptureFailure(entry.Subject) {
-		reason = entry.Subject
+	if entry.Action == "backup_unconfirmed" || entry.Action == "scheduled_backup_unconfirmed" {
+		reason = n.Outcome
 	}
 	entry.Subject = reason
-	summary := fmt.Sprintf("Pangolin Backup event: %s (%s)", entry.Action, entry.At)
-	if reason != "" {
-		summary = fmt.Sprintf("Pangolin Backup event: %s, reason %s (%s)", entry.Action, reason, entry.At)
+	summary := n.text(entry.Action, entry.At)
+	type details struct {
+		Title   string `json:"title"`
+		Result  string `json:"result,omitempty"`
+		Outcome string `json:"outcome,omitempty"`
+		Detail  string `json:"detail,omitempty"`
+		Next    string `json:"nextStep"`
+	}
+	d := details{Title: n.Title, Result: n.Result, Detail: n.Detail, Next: n.Next}
+	if reason == "" {
+		d.Outcome = n.Outcome
 	}
 	switch w.preset {
 	case "slack":
 		return json.Marshal(struct {
-			Text  string      `json:"text"`
-			Event state.Entry `json:"event"`
-		}{Text: summary, Event: entry})
+			Text    string      `json:"text"`
+			Event   state.Entry `json:"event"`
+			Details details     `json:"details"`
+		}{Text: summary, Event: entry, Details: d})
 	case "discord":
 		return json.Marshal(struct {
 			Content string      `json:"content"`
 			Event   state.Entry `json:"event"`
-		}{Content: summary, Event: entry})
+			Details details     `json:"details"`
+		}{Content: summary, Event: entry, Details: d})
 	case "ntfy":
 		return json.Marshal(struct {
 			Topic   string `json:"topic,omitempty"`
@@ -440,17 +452,24 @@ func (w *Webhook) encodePayload(entry state.Entry) ([]byte, error) {
 			Message string `json:"message"`
 			Action  string `json:"action"`
 			Reason  string `json:"reason,omitempty"`
+			Result  string `json:"result,omitempty"`
+			Outcome string `json:"outcome,omitempty"`
 			At      string `json:"at"`
-		}{Title: "Pangolin Backup", Message: summary, Action: entry.Action, Reason: reason, At: entry.At})
+		}{Title: "Pangolin Backup", Message: summary, Action: entry.Action, Reason: reason, Result: n.Result, Outcome: d.Outcome, At: entry.At})
 	case "healthchecks":
 		return json.Marshal(struct {
-			Status string `json:"status"`
-			Action string `json:"action"`
-			Reason string `json:"reason,omitempty"`
-			At     string `json:"at"`
-		}{Status: entry.Action, Action: entry.Action, Reason: reason, At: entry.At})
+			Status  string `json:"status"`
+			Action  string `json:"action"`
+			Reason  string `json:"reason,omitempty"`
+			Result  string `json:"result,omitempty"`
+			Outcome string `json:"outcome,omitempty"`
+			At      string `json:"at"`
+		}{Status: entry.Action, Action: entry.Action, Reason: reason, Result: n.Result, Outcome: d.Outcome, At: entry.At})
 	default:
-		return json.Marshal(entry)
+		return json.Marshal(struct {
+			state.Entry
+			Details details `json:"details"`
+		}{entry, d})
 	}
 }
 
