@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -149,6 +151,33 @@ var webhookNotifyActions = map[string]bool{
 	"migration_finished":           true,
 	"host_prerequisites_missing":   true,
 }
+
+// NotifyActions lists, in a stable order, the audit events the notification
+// worker sends. webhookNotifyActions is the one registry: the outbox, the
+// catch-up after a missing queue and the delivery status all read it.
+func NotifyActions() []string {
+	actions := make([]string, 0, len(webhookNotifyActions))
+	for action := range webhookNotifyActions {
+		actions = append(actions, action)
+	}
+	slices.Sort(actions)
+	return actions
+}
+
+// notifyActionSQL is NotifyActions as a SQL list of literals. Every action
+// is a fixed lowercase identifier, checked below, so it cannot carry quotes.
+var notifyActionSQL = func() string {
+	quoted := make([]string, 0, len(webhookNotifyActions))
+	for _, action := range NotifyActions() {
+		for _, r := range action {
+			if (r < 'a' || r > 'z') && r != '_' {
+				panic("notification action is not a plain identifier: " + action)
+			}
+		}
+		quoted = append(quoted, "'"+action+"'")
+	}
+	return strings.Join(quoted, ",")
+}()
 
 func ValidAuditAction(action string) bool { return allowedAuditActions[action] }
 

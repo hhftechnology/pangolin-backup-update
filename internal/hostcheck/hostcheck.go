@@ -73,7 +73,10 @@ if $R bash -c 'exit 0' >/dev/null 2>&1; then v bash ok; else v bash missing; fi
 if $R sh -c 'for cmd in df du mv cut tail sort sha256sum find; do "$cmd" --version 2>/dev/null | grep -q GNU || exit 1; done'; then v tools ok; else v tools missing; fi
 if [ -n "$R" ] && $R python3 -I -c 'import sqlite3,sys; sys.exit(sys.version_info < (3,8))' >/dev/null 2>&1; then v sudo_sqlite ok; fi
 if $R python3 -I -c 'import grp,hashlib,json,pwd,ssl,sys; sys.exit(sys.version_info < (3,8))' >/dev/null 2>&1; then v move_python ok; else v move_python missing; fi
-if $R docker info >/dev/null 2>&1 && $R docker compose start --help 2>/dev/null | grep -q -- '--wait-timeout'; then v move_docker ok; else v move_docker missing; fi
+if $R docker info >/dev/null 2>&1 && $R docker compose start --help >/dev/null 2>&1; then
+  v move_docker ok
+  if $R docker compose start --help 2>/dev/null | grep -q -- '--wait-timeout'; then v compose_wait native; else v compose_wait poll; fi
+else v move_docker missing; fi
 if ports=$($R ss -Hlnut 'sport = :80 or sport = :443 or sport = :51820 or sport = :21820' 2>/dev/null); then
   v ss ok
   if [ -z "$ports" ]; then v ports free; else v ports busy; fi
@@ -444,16 +447,14 @@ func Evaluate(f Facts, user string) Result {
 	moveCompose := compose
 	if docker.OK && compose.OK && f["move_docker"] != "ok" {
 		moveCompose.OK = false
-		moveCompose.Detail = "Check Docker access under sudo and Compose support for start --wait-timeout."
+		moveCompose.Detail = "Docker or Docker Compose did not answer under sudo."
 		moveCompose.Fix = "Check the administrator's Docker and Compose installation with sudo -n docker compose start --help."
-		if version := f["compose_version"]; version != "" {
-			moveCompose.Detail = "Docker Compose " + version + " has no start --wait-timeout, which moves use to confirm each service started. Some distribution packages, such as Ubuntu's docker-compose-v2, lag behind Docker's own plugin."
-			if family == "debian" {
-				moveCompose.Fix = "With Docker's apt repository enabled, install its Compose plugin: sudo apt-get install docker-compose-plugin (to go back: sudo apt-get install docker-compose-v2). Then check again; the check passes once docker compose start --help lists --wait-timeout."
-			} else {
-				moveCompose.Fix = "Install Docker's own Compose plugin: " + install(family, "compose") + " Then check again; the check passes once docker compose start --help lists --wait-timeout."
-			}
+	} else if moveCompose.OK && f["compose_wait"] == "poll" {
+		version := f["compose_version"]
+		if version == "" {
+			version = "on this VPS"
 		}
+		moveCompose.Detail = "Docker Compose " + version + " can't wait for services itself, so moves start the existing containers and then check, for up to 3 minutes, that the same containers are running and healthy where they have a health check. Installing Docker's own Compose plugin is not needed."
 	}
 	ports := Check{ID: "ports", Label: "Ports 80, 443, 51820 and 21820 available", OK: f["ports"] == "free"}
 	if !ports.OK {
