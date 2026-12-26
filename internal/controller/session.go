@@ -277,7 +277,7 @@ func (a *sessionAuth) setCookie(w http.ResponseWriter, r *http.Request, value st
 }
 
 func (a *sessionAuth) login(w http.ResponseWriter, r *http.Request) {
-	address := clientAddress(r, a.settings.trustedProxies)
+	address := limiterIdentity(r, a.settings.trustedProxies)
 	now := a.now()
 	if a.limiter.exhausted(address, now) {
 		w.Header().Set("Retry-After", "3")
