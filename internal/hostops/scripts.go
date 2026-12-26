@@ -64,25 +64,73 @@ for r in checks["routes"]:
 // connects to the destination's public IPv4 meanwhile, so reading the nonce
 // back proves that address reaches this host before anything is stopped. It
 // runs while the destination's ports are still free.
+//
+// A connection from this host itself (its own address, loopback, or a
+// container on it reaching the host through a private bridge) proves only
+// that the host owns the address, not that the Internet reaches it (F13).
+// So the listener prints "outside" when it answered at least one connection
+// from a public address that is not its own, and "local" otherwise.
 const ProveServiceAddress = `python3 -I -c '
-import re,socket,sys,time
+import ipaddress,re,socket,sys,time
 nonce=sys.stdin.read(65).strip()
 if not re.fullmatch("[0-9a-f]{64}",nonce): sys.exit(2)
+def outside(ip):
+    try: a=ipaddress.ip_address(ip)
+    except ValueError: return False
+    if not a.is_global: return False
+    t=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+    try:
+        t.bind((ip,0))
+        return False
+    except OSError: return True
+    finally: t.close()
 s=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
 s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
 s.bind(("0.0.0.0",443))
 s.listen(8)
+seen=False
 end=time.monotonic()+20
 while True:
     left=end-time.monotonic()
     if left<=0: break
     s.settimeout(left)
-    try: c,_=s.accept()
+    try: c,peer=s.accept()
     except socket.timeout: break
     with c:
         c.settimeout(2)
-        try: c.sendall(("pabu-proof "+nonce+"\n").encode("ascii"))
+        try:
+            c.sendall(("pabu-proof "+nonce+"\n").encode("ascii"))
+            seen=seen or outside(peer[0])
         except OSError: pass
+print("outside" if seen else "local")
+'`
+
+// ReadPeerProof runs on the source while the destination's proof listener
+// is open. It reads the destination's public IPv4 from stdin, connects to its
+// port 443 for up to 15 seconds and prints the first proof line it reads. The
+// source is another machine, so its read shows the public address reaches the
+// destination even when the controller runs on the destination itself.
+const ReadPeerProof = `python3 -I -c '
+import ipaddress,socket,sys,time
+ip=ipaddress.IPv4Address(sys.stdin.read(16).strip())
+if not ip.is_global: sys.exit(2)
+end=time.monotonic()+15
+while time.monotonic()<end:
+    try:
+        with socket.create_connection((str(ip),443),timeout=3) as c:
+            c.settimeout(3)
+            line=b""
+            while b"\n" not in line and len(line)<128:
+                chunk=c.recv(128-len(line))
+                if not chunk: break
+                line+=chunk
+        line=line.split(b"\n")[0]
+        if line.startswith(b"pabu-proof "):
+            print(line.decode("ascii"))
+            sys.exit(0)
+    except (OSError,UnicodeDecodeError): pass
+    time.sleep(0.5)
+sys.exit(1)
 '`
 
 const ProbeSQLite = `python3 -I - <<'PY'

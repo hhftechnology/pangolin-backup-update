@@ -120,10 +120,10 @@ func TestProofDoesNotWaitForeverForTheListener(t *testing.T) {
 		p := proofPlan(dst)
 		host := hungProofHost{fakeMoveHost: dst, release: make(chan struct{})}
 		start := time.Now()
-		ok := p.proveDestination(t.Context(), host)
+		ok := p.proveDestination(t.Context(), nil, host)
 		took := time.Since(start)
 		close(host.release)
-		if ok || took < proofCleanup || took > proofCleanup+time.Second {
+		if ok != proofFailed || took < proofCleanup || took > proofCleanup+time.Second {
 			t.Fatalf("proved %v after %v", ok, took)
 		}
 	})

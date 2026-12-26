@@ -154,3 +154,55 @@ func TestPreflightNeedsDestinationProof(t *testing.T) {
 		t.Fatalf("preflight returned %d %s", w.Code, w.Body.String())
 	}
 }
+
+// F13: a nonce read only by the destination itself proves the host owns the
+// address, not that anything else reaches it. The proof is independent only
+// when the destination saw an outside reader or the source read it too.
+func TestDestinationProofNeedsAnIndependentReader(t *testing.T) {
+	wrongPeer := &fakeMoveHost{nonce: strings.Repeat("0", 64)}
+	for name, tc := range map[string]struct {
+		local bool
+		peer  func(dst *fakeMoveHost) *fakeMoveHost
+		want  proofResult
+	}{
+		"outside reader":             {local: false, want: proofIndependent},
+		"local, source reads it":     {local: true, peer: func(dst *fakeMoveHost) *fakeMoveHost { return dst }, want: proofIndependent},
+		"local, source can't reach":  {local: true, want: proofLocalOnly},
+		"local, source reads others": {local: true, peer: func(*fakeMoveHost) *fakeMoveHost { return wrongPeer }, want: proofLocalOnly},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				dst := &fakeMoveHost{local: tc.local, hold: 20 * time.Second}
+				src := &fakeMoveHost{}
+				if tc.peer != nil {
+					src.peerOf = tc.peer(dst)
+				}
+				p := proofPlan(dst)
+				if got := p.proveDestination(t.Context(), src, dst); got != tc.want {
+					t.Fatalf("proof %v, want %v", got, tc.want)
+				}
+			})
+		})
+	}
+}
+
+// A move whose destination proof is local only stops before anything stops,
+// says why, and never touches DNS.
+func TestMoveStopsOnALocalOnlyProof(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src, dst, dns := &fakeMoveHost{}, &fakeMoveHost{local: true, hold: 20 * time.Second}, &fakeMoveProvider{}
+		p := proofPlan(dst)
+		var stages []string
+		var result moveStatus
+		executeMove(t.Context(), p, src, dst, dns, func(string) bool { return true }, func(s moveStatus) {
+			stages = append(stages, s.Stage)
+			result = s
+		})
+		if result.Outcome != "unchanged" || result.Stage != localProofStage || slices.Contains(src.calls, stopSource) || dns.changes != 0 {
+			t.Fatalf("%+v stages %q", result, stages)
+		}
+		if !slices.Contains(src.calls, readPeerProof) {
+			t.Fatal("never asked the source to read the nonce")
+		}
+	})
+}

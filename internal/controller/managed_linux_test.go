@@ -243,6 +243,14 @@ type fakeMoveHost struct {
 	calls []string
 	mu    sync.Mutex
 	nonce string
+	// local makes the proof listener report that only this host read it.
+	local bool
+	// hold keeps the proof listener open this long, as the real one stays
+	// open for 20 seconds.
+	hold time.Duration
+	// peerOf, on a source, is the destination whose nonce its peer read
+	// returns; nil means the source can't reach the destination.
+	peerOf *fakeMoveHost
 }
 
 // proofNonce is the nonce the fake destination received over "SSH".
@@ -280,6 +288,19 @@ func (f *fakeMoveHost) run(cmd string, in io.Reader, out io.Writer) error {
 		f.mu.Lock()
 		f.nonce = strings.TrimSpace(string(b))
 		f.mu.Unlock()
+		time.Sleep(f.hold)
+		if f.local {
+			_, err = io.WriteString(out, "local\n")
+		} else {
+			_, err = io.WriteString(out, "outside\n")
+		}
+		return err
+	case readPeerProof:
+		if f.peerOf == nil || f.peerOf.proofNonce() == "" {
+			return io.ErrUnexpectedEOF
+		}
+		_, err := io.WriteString(out, "pabu-proof "+f.peerOf.proofNonce()+"\n")
+		return err
 	case readMoveAccess:
 		return json.NewEncoder(out).Encode(testAccess)
 	case checkMoveAccess:
