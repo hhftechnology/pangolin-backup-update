@@ -5,6 +5,7 @@ Each successful main release publishes [its release notes](https://github.com/hh
 ## Unreleased (`dev`)
 
 ### v1.0.3 audit fixes
+- `PABU_TRUSTED_PROXIES` now refuses unbounded trust: `0.0.0.0/0`, `::/0`, multicast, unspecified and any range wider than `/8` (IPv4) or `/32` (IPv6), and more than 16 entries. The sign-in limit reads every `X-Forwarded-For` line from right to left and stops at the first address that isn't a listed proxy, so a client can no longer get a fresh allowance by forging the header or by sending a second header line; a chain that can't be read in full counts as the proxy. IPv6 clients are limited per /64 (audit F02).
 - The Newt recovery rehearsal (`rehearse-https-rescue --newt-fixture-file`) now accepts the unchanged standard origin, such as `https://pangolin.example.com` or `https://pangolin.example.com:443`, not only `:8443`, so a normal port-443 deployment can earn the signed recovery receipt a native move needs. The private rehearsal listener stays on 8443; the isolated edge also listens on the origin's own port inside the internal network only, with the `net.ipv4.ip_unprivileged_port_start` sysctl scoped to its own network namespace for ports below 1024. Hostname, SNI, certificate pin, server secret and Newt identity are unchanged, no capability is added, no port is published, and the CrowdSec guard probe follows the origin's port. A real 443 rehearsal on Docker is still part of the live retest (audit F10).
 
 ### Moves

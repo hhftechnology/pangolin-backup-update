@@ -96,6 +96,9 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 		settings.readOnly = opt.ReadOnly
 		settings.draining = opt.Draining
 		settings.trustedProxies = opt.TrustedProxies
+		if !validTrustedProxies(settings.trustedProxies) {
+			return nil, errors.New("PABU_TRUSTED_PROXIES must name bounded proxy ranges: no wider than /8 for IPv4 or /32 for IPv6, at most 16 entries")
+		}
 		settings.release.disabled = opt.DisableControllerReleaseCheck
 		if settings.updateSnapshot != "" && !upstream.ValidSnapshotPath(settings.updateSnapshot) {
 			return nil, errors.New("PABU_UPDATE_SNAPSHOT must be an absolute canonical observation file path")
