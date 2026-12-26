@@ -123,7 +123,9 @@ if [ -d "$d" ] && [ -w "$d" ]; then v stack_write ok
 elif [ -n "$R" ] && $R test -d "$d" && $R test -w "$d"; then v stack_write sudo
 else v stack_write no; fi
 if ! $R test -L "$d" && $R test -d "$d/config"; then
-  if links=$($R find "$d/config" -type l -print -quit 2>/dev/null); then
+  if links=$($R python3 -I -c '` + StockConfigLinksProgram + `' "$d" 2>/dev/null); then
+    v config_links "$links"
+  elif links=$($R find "$d/config" -type l -print -quit 2>/dev/null); then
     if [ -n "$links" ]; then v config_links yes; else v config_links no; fi
   fi
   if size=$($R du -sk "$d/config" 2>/dev/null); then
@@ -535,14 +537,17 @@ func Evaluate(f Facts, user string) Result {
 	if !write.OK {
 		write.Fix = fix
 	}
-	links := Check{ID: "config_links", Label: "No symbolic links in " + dir + "/config", OK: f["config_links"] == "no"}
-	if f["config_links"] == "yes" && f["stack_links"] == "crowdsec" {
-		links.Detail = "These are CrowdSec's own hub and data links. Moves keep them, but backups and the pre-update snapshot can't copy links yet."
-		links.Fix = "List them with: sudo find " + dir + "/config -type l   Moves still work. Back up CrowdSec's folders separately until backups support its links."
-	} else if f["config_links"] == "yes" {
-		links.Detail = "The pre-update snapshot cannot copy symbolic links safely"
-		links.Fix = "List them with: sudo find " + dir + "/config -type l   then replace each with the real file or folder."
-	} else if !links.OK {
+	// Backups and the pre-update snapshot keep CrowdSec's stock links in
+	// config/crowdsec and refuse every other link, device, pipe or socket.
+	links := Check{ID: "config_links", Label: "Only CrowdSec's own links in " + dir + "/config", OK: f["config_links"] == "no" || f["config_links"] == "crowdsec"}
+	switch f["config_links"] {
+	case "no":
+	case "crowdsec":
+		links.Detail = "CrowdSec's own hub and data links are kept as they are"
+	case "yes":
+		links.Detail = dir + "/config holds a link, device, pipe or socket that backups and the pre-update snapshot can't copy safely. They keep only the links CrowdSec's stock image makes in config/crowdsec."
+		links.Fix = "List them with: sudo find " + dir + "/config ! -type d ! -type f   then replace each with the real file or folder."
+	default:
 		links.Detail = "Could not inspect " + dir + "/config"
 		links.Fix = fix
 	}
@@ -550,7 +555,7 @@ func Evaluate(f Facts, user string) Result {
 	// since a backup that cannot inspect the folder still tries and reports.
 	backupLinks := links
 	backupLinks.OK = f["config_links"] != "yes"
-	if backupLinks.OK {
+	if backupLinks.OK && f["config_links"] != "crowdsec" {
 		backupLinks.Detail, backupLinks.Fix = "", ""
 	}
 	free, freeOK := number(f, "opt_free")

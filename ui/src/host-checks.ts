@@ -110,7 +110,7 @@ export function missingChecks(check: HostCheck, features: readonly FeatureName[]
   return out
 }
 
-const noteIDs = new Set(['stack_mounts', 'stack_links'])
+const noteIDs = new Set(['stack_mounts', 'stack_links', 'config_links'])
 
 /** Checks that pass but carry a note the operator should read, such as data
  * a backup leaves out or CrowdSec links a move keeps. */

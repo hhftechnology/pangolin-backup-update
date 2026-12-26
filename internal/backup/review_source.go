@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -84,7 +85,12 @@ func ReviewStagedSource(ctx context.Context, directory string, limits Limits, bu
 				newest = info.ModTime().UTC()
 			}
 			entry := Entry{Path: name, Directory: info.IsDir()}
-			if entry.Directory {
+			if info.Mode()&fs.ModeSymlink != 0 {
+				// CrowdSec's stock links are checked with the whole tree.
+				if entry.Link, err = root.Readlink(native); err != nil {
+					return StagedReview{}, err
+				}
+			} else if entry.Directory {
 				dirs = append(dirs, name)
 			} else {
 				if !info.Mode().IsRegular() || checkLinkCount(info) != nil ||
@@ -99,6 +105,9 @@ func ReviewStagedSource(ctx context.Context, directory string, limits Limits, bu
 	}
 	if len(manifest.Entries) == 0 {
 		return StagedReview{}, errors.New("staging tree has no entries")
+	}
+	if err := checkStockLinks(manifest.Entries); err != nil {
+		return StagedReview{}, err
 	}
 	if bundle {
 		if err := checkPreparedManifest(manifest); err != nil {
