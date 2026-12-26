@@ -5,6 +5,7 @@ Each successful main release publishes [its release notes](https://github.com/hh
 ## Unreleased (`dev`)
 
 ### v1.0.3 audit fixes
+- Request contract made exact and tested (audit F04, F05, F06). **Cookies:** a controller on a non-default port names its session cookie with the port (`__Host-pabu_session_8443`), so two controllers on one hostname no longer sign each other out; the default-port name is unchanged, so nobody signs in again. **Origin:** sign-in and every change must send exactly one `Origin` in the form browsers send; normalized variants such as `HTTPS://Host`, `https://host/` or `https://host:443` are now refused instead of rewritten. **Dashboard header:** a change made with a session cookie now also needs `X-Requested-With: pabu-ui`, which the dashboard always sends. Scripts keep using HTTP Basic with the exact `Origin` on changes, as before.
 - `PABU_TRUSTED_PROXIES` now refuses unbounded trust: `0.0.0.0/0`, `::/0`, multicast, unspecified and any range wider than `/8` (IPv4) or `/32` (IPv6), and more than 16 entries. The sign-in limit reads every `X-Forwarded-For` line from right to left and stops at the first address that isn't a listed proxy, so a client can no longer get a fresh allowance by forging the header or by sending a second header line; a chain that can't be read in full counts as the proxy. IPv6 clients are limited per /64 (audit F02).
 
 ### Moves

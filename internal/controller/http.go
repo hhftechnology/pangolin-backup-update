@@ -354,9 +354,14 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 			problem(w, http.StatusUnauthorized, "Operator sign-in required")
 			return
 		}
-		// A change made with a browser session must come from the controller's own page (CSRF).
+		// A change made with a browser session must come from the controller's
+		// own page (CSRF): its exact Origin and the dashboard's own header (F06).
 		if current.method == authSession && isMutationMethod(r.Method) && !auth.sameOrigin(r) {
 			problemWithHint(w, http.StatusForbidden, "Request origin is not allowed", settings.expectedOriginHint())
+			return
+		}
+		if current.method == authSession && isMutationMethod(r.Method) && !fromDashboard(r) {
+			problem(w, http.StatusForbidden, "Make changes from the dashboard, or use HTTP Basic credentials in a script")
 			return
 		}
 		// Reject mutations cleanly during graceful shutdown drain (M-3) or read-only mode (§7.2).
