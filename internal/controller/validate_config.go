@@ -26,7 +26,16 @@ func ValidateManagedOptions(web fs.FS, defaults Overview, token, origin string, 
 	if opts.Inventory.MoveChecksJSON != "" && !validMoveChecksShape(opts.Inventory.MoveChecksJSON) {
 		return errors.New("PABU_MOVE_CHECKS must be the JSON route roster with a dashboard and 1 to 8 routes")
 	}
-	dir, err := os.MkdirTemp("", "pabu-config-check-")
+	// Next to the real state: the controller image has a read-only root
+	// and no writable /tmp, but its state folder is writable.
+	parent := ""
+	if opts.StatePath != "" {
+		parent = filepath.Dir(opts.StatePath)
+	}
+	dir, err := os.MkdirTemp(parent, ".pabu-config-check-")
+	if err != nil && parent != "" {
+		dir, err = os.MkdirTemp("", ".pabu-config-check-")
+	}
 	if err != nil {
 		return errors.New("could not create a temporary directory to check the configuration")
 	}
