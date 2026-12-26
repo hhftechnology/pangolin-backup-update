@@ -149,10 +149,39 @@ func validateHTTPSRescueProfile(profile HTTPSRescueProfile) (string, error) {
 		return "", errors.New("HTTP enforcement rehearsal requires both CrowdSec and the isolated Newt fixture")
 	}
 	if profile.FixtureMarker != "" && (!rescueMarkerPattern.MatchString(profile.FixtureMarker) ||
-		profile.Relay == nil || profile.Roots == nil || origin.Port() != "8443") {
-		return "", errors.New("the Newt marker rehearsal requires the isolated :8443 HTTPS profile, trusted CA, and original relay")
+		profile.Relay == nil || profile.Roots == nil) {
+		return "", errors.New("the Newt marker rehearsal requires a trusted CA and the original relay")
 	}
 	return origin.Hostname(), nil
+}
+
+// rescuePrivatePort is the isolated rehearsal listener. Every verifier
+// client reaches it with an explicit connection override, never through
+// DNS or a published port.
+const rescuePrivatePort = "8443"
+
+// RescueOriginPort is the external port of an HTTPS origin: its explicit
+// port, or 443 when it names none. The rehearsal keeps that origin, its
+// hostname, SNI and port unchanged: Newt, which dials the origin itself,
+// reaches the isolated edge on this port inside the internal network.
+func RescueOriginPort(origin string) string {
+	u, err := url.Parse(origin)
+	if err != nil || u.Port() == "" {
+		return "443"
+	}
+	return u.Port()
+}
+
+// originEntryPoint returns the extra Traefik listener the rehearsal edge
+// needs for an origin whose external port is not the private one, and
+// whether that port is below 1024.
+func originEntryPoint(origin string) (port string, extra, privileged bool) {
+	port = RescueOriginPort(origin)
+	if port == rescuePrivatePort {
+		return port, false, false
+	}
+	n, err := strconv.Atoi(port)
+	return port, true, err == nil && n < 1024
 }
 
 func validRescueDNSName(name string) bool {
@@ -263,18 +292,22 @@ flags:
 	if profile.FixtureMarker != "" {
 		pangolin += "  allow_raw_resources: true\n"
 	}
+	entryPoints := `["secure"]`
+	if _, extra, _ := originEntryPoint(profile.Origin); extra {
+		entryPoints = `["secure", "origin"]`
+	}
 	apiRule := fmt.Sprintf("Host(\x60%s\x60) && PathPrefix(\x60/api/v1\x60)", hostname)
 	uiRule := fmt.Sprintf("Host(\x60%s\x60)", hostname)
 	edge := fmt.Sprintf(`http:
   routers:
     api:
       rule: %q
-      entryPoints: ["secure"]
+      entryPoints: %s
       service: api
       tls: {}
     dashboard:
       rule: %q
-      entryPoints: ["secure"]
+      entryPoints: %s
       service: dashboard
       tls: {}
   services:
@@ -290,7 +323,7 @@ tls:
   certificates:
     - certFile: "/rehearsal/tls/server.pem"
       keyFile: "/rehearsal/tls/server.key"
-`, apiRule, uiRule)
+`, apiRule, entryPoints, uiRule, entryPoints)
 	layout, err := httpsRescueCompose(hostname, fmt.Sprintf("%d:%d", os.Geteuid(), os.Getegid()), profile)
 	if err != nil {
 		return err
@@ -332,7 +365,17 @@ func httpsRescueCompose(hostname, uid string, profile HTTPSRescueProfile) ([]byt
 	app := service(PangolinRescueImage, "./pangolin/config:/app/config", []string{"pangolin"})
 	app["environment"] = map[string]string{"HOME": "/tmp", "NEXT_TELEMETRY_DISABLED": "1"}
 	edge := service(TraefikRescueImage, "./edge:/rehearsal:ro", []string{hostname})
-	edge["command"] = []string{"--entrypoints.secure.address=:8443", "--providers.file.filename=/rehearsal/dynamic.yml"}
+	edge["command"] = []string{"--entrypoints.secure.address=:" + rescuePrivatePort, "--providers.file.filename=/rehearsal/dynamic.yml"}
+	// The origin's own port inside the internal network only. A port below
+	// 1024 needs the unprivileged-port sysctl, which is scoped to this
+	// container's network namespace; no capability is added and no host
+	// port is published.
+	if port, extra, privileged := originEntryPoint(profile.Origin); extra {
+		edge["command"] = append(edge["command"].([]string), "--entrypoints.origin.address=:"+port)
+		if privileged {
+			edge["sysctls"] = map[string]string{"net.ipv4.ip_unprivileged_port_start": port}
+		}
+	}
 	services := map[string]any{"pangolin": app, "traefik": edge}
 	if profile.Relay != nil {
 		app["healthcheck"] = map[string]any{

@@ -4,6 +4,9 @@ Each successful main release publishes [its release notes](https://github.com/hh
 
 ## Unreleased (`dev`)
 
+### v1.0.3 audit fixes
+- The Newt recovery rehearsal (`rehearse-https-rescue --newt-fixture-file`) now accepts the unchanged standard origin, such as `https://pangolin.example.com` or `https://pangolin.example.com:443`, not only `:8443`, so a normal port-443 deployment can earn the signed recovery receipt a native move needs. The private rehearsal listener stays on 8443; the isolated edge also listens on the origin's own port inside the internal network only, with the `net.ipv4.ip_unprivileged_port_start` sysctl scoped to its own network namespace for ports below 1024. Hostname, SNI, certificate pin, server secret and Newt identity are unchanged, no capability is added, no port is published, and the CrowdSec guard probe follows the origin's port. A real 443 rehearsal on Docker is still part of the live retest (audit F10).
+
 ### Moves
 - Added the **Assisted** move mode: the controller moves the stack and checks the destination as an automatic move does, then shows the exact records to change and waits up to 4 hours until public DNS shows the destination's proven public IPv4 for every name. It works with any DNS provider, takes no DNS token and never writes DNS. The source stays stopped throughout; **Stop waiting** (`POST /api/v1/managed-migration/{id}/stop-waiting`) ends the wait without touching either host. Move status reports `mode` and `waiting`.
 - Each move now has a mode, picked on **VPS migration** with what it does and what it means shown before you pick: **Automatic** (the existing move, the default) or **Manual** (native move off: the review lists the steps to stop, back up, restore and switch DNS yourself, and the controller refuses to run it). `PABU_MOVE_MODES` lets the controller's owner limit the offered modes, and `manual` alone keeps native moves off. Drafts saved before this release stay automatic.
