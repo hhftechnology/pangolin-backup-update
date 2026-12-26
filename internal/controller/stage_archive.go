@@ -441,7 +441,7 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 	var failed captureFailure
 	if err != nil {
 		digest = ""
-		failed = logCaptureFailure(stageID, err)
+		failed = logCaptureFailure(stageID, err).withLimit(e.maxArchiveBytes())
 	}
 	// Preserve the result of an accepted attempt even if the browser closed.
 	// A crash leaves reserved (unconfirmed); we never infer the file's state
@@ -488,7 +488,7 @@ func (e *stagedArchiveEndpoints) publishDetailed(ctx context.Context, id string)
 			stage, err = backup.StagePangolinBundle(ctx, e.config.SQLiteSourceDirectory, e.config.StackStageDirectory, workspace, limits)
 		} else {
 			stage = filepath.Join(workspace, "snapshot")
-			err = backup.StagePangolinSQLite(ctx, e.config.SQLiteSourceDirectory, stage)
+			err = backup.StagePangolinSQLiteWithLimit(ctx, e.config.SQLiteSourceDirectory, stage, limits.MaxBytes)
 		}
 		if err != nil {
 			return "", "", err
