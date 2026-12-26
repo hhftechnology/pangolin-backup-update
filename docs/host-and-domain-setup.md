@@ -83,7 +83,7 @@ credentials. Map the names in the environment:
 `serviceIPv4` is optional. Set it when the enrolled SSH address is private (VPC or
 tailnet) and the host serves Pangolin on a public IPv4: native moves use that
 address for HTTPS checks and DNS, and SSH stays on the private address. Each
-`serviceIPv4` must be a public IPv4 and different in every entry. A controller
+`serviceIPv4` must be a public IPv4, different in every entry, and different from the entry's own SSH address: when SSH already uses the public address, leave `serviceIPv4` out. A controller
 older than the release that added `serviceIPv4` refuses to start while any entry
 has it, so before rolling the controller back, keep a copy of the enrollments
 and remove `serviceIPv4` from each entry without changing anything else.

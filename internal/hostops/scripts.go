@@ -183,8 +183,68 @@ mv -nT "$N" "$S"
 test ! -e "$N"
 cd "$S"
 docker compose config -q`
+	// StartDestination starts the received stack. Compose versions that
+	// can wait for services do; others start them and the bounded
+	// readiness check below waits instead.
 	StartDestination = `cd "$S"
-docker compose up -d --wait --wait-timeout 180`
+help=$(docker compose up --help 2>/dev/null || true)
+case "$help" in
+*--wait-timeout*) docker compose up -d --wait --wait-timeout 180 ;;
+*) docker compose up -d ;;
+esac
+python3 -I - 180 - <<'PY'
+` + composeReady + `
+PY`
+	// RestartSource starts the source's own stopped containers again. It
+	// records them first and requires the very same containers afterwards,
+	// so a rollback never recreates one. It never runs compose up.
 	RestartSource = `cd "$S"
-docker compose start --wait --wait-timeout 180`
+before=$(docker compose ps -aq | sort | tr '\n' ' ')
+test -n "$before"
+help=$(docker compose start --help 2>/dev/null || true)
+case "$help" in
+*--wait-timeout*) docker compose start --wait --wait-timeout 180 ;;
+*) docker compose start ;;
+esac
+python3 -I - 180 "$before" <<'PY'
+` + composeReady + `
+PY`
 )
+
+// composeReady is a Python program for python3 -I - SECONDS IDS. It waits
+// at most SECONDS until every service of the stack in the working folder has
+// a container that is running and, where the service has a Docker health
+// check, healthy. When IDS is not "-", the stack must still have exactly
+// those containers. It fails at once on an exited, dead, paused or
+// restarting container, a failing health check, a container of an unknown
+// service or a changed container set, and on timeout. It only reads
+// Docker's state.
+const composeReady = `import json,subprocess,sys,time
+def docker(*a):
+    return subprocess.check_output(["docker",*a],text=True,timeout=30)
+def stop(why):
+    sys.stderr.write("compose readiness: "+why+"\n")
+    sys.exit(1)
+limit=float(sys.argv[1])
+pinned=sorted(sys.argv[2].split()) if sys.argv[2]!="-" else None
+expected=set(docker("compose","config","--services").split())
+if not expected: stop("no services")
+end=time.monotonic()+limit
+while True:
+    ids=sorted(docker("compose","ps","-aq").split())
+    if pinned is not None and ids!=pinned: stop("containers changed")
+    ready,waiting=set(),set()
+    for c in (json.loads(docker("inspect",*ids)) if ids else []):
+        service=((c.get("Config") or {}).get("Labels") or {}).get("com.docker.compose.service")
+        state=c.get("State") or {}
+        status=state.get("Status")
+        health=(state.get("Health") or {}).get("Status")
+        if service not in expected: stop("unexpected service")
+        if status in ("exited","dead","removing","restarting","paused") or state.get("Restarting"): stop(service+" is "+str(status))
+        if health=="unhealthy": stop(service+" is unhealthy")
+        if status=="running" and health in (None,"healthy"): ready.add(service)
+        else: waiting.add(service)
+    if pinned is not None and not expected<=ready|waiting: stop("a service has no container")
+    if ready>=expected and not waiting: break
+    if time.monotonic()>=end: stop("timed out")
+    time.sleep(1)`

@@ -50,7 +50,7 @@ func (s *Store) TakeWebhookNotice(ctx context.Context, receiver string) (_ *Entr
 	err = tx.QueryRowContext(ctx, `
  SELECT id,occurred_at,action FROM audit_history
  WHERE id > (SELECT cursor FROM webhook_cursor WHERE id=1 AND receiver=?)
- AND action IN ('backup_sealed','backup_unconfirmed','scheduled_backup_sealed','scheduled_backup_unconfirmed','release_update_available','release_check_unavailable')
+ AND action IN (`+notifyActionSQL+`)
  ORDER BY id LIMIT 1
  `, receiver).Scan(&notice.ID, &notice.At, &notice.Action)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -110,12 +110,7 @@ func (s *Store) TakeWebhookBatch(ctx context.Context, receiver string, nowUnix i
 	 SELECT a.id, ?, a.occurred_at, a.action, a.subject, 0, 0, 'pending'
 	 FROM audit_history a
 	 JOIN webhook_cursor w ON w.id = 1 AND w.receiver = ?
-	 WHERE a.id > w.cursor AND a.action IN (
-	  'backup_sealed','backup_unconfirmed','backup_interrupted',
-	  'scheduled_backup_sealed','scheduled_backup_unconfirmed','scheduled_backup_skipped','backup_stale',
-	  'archive_quarantined','quarantine_deleted','recovery_receipt_recorded','rescue_stage_approved',
-	  'schedule_paused','schedule_resumed','release_update_available','release_check_unavailable'
-	 )
+	 WHERE a.id > w.cursor AND a.action IN (`+notifyActionSQL+`)
 	`, receiver, receiver); err != nil {
 		return nil, fmt.Errorf("sync webhook outbox: %w", err)
 	}
@@ -233,12 +228,7 @@ func (s *Store) ReadWebhookStatus(ctx context.Context, receiver string) (Webhook
 	  (SELECT count(*) FROM webhook_outbox o WHERE o.receiver = w.receiver AND o.status IN ('pending', 'inflight'))
 	 FROM webhook_cursor w
 	 LEFT JOIN audit_history a ON w.last_outcome != 'none' AND a.id=w.cursor
-	   AND a.action IN (
-	    'backup_sealed','backup_unconfirmed','backup_interrupted',
-	    'scheduled_backup_sealed','scheduled_backup_unconfirmed','scheduled_backup_skipped','backup_stale',
-	    'archive_quarantined','quarantine_deleted','recovery_receipt_recorded','rescue_stage_approved',
-	    'schedule_paused','schedule_resumed','release_update_available','release_check_unavailable'
-	   )
+	   AND a.action IN (`+notifyActionSQL+`)
 	 WHERE w.id=1 AND w.receiver=?
 	`, receiver).Scan(&status.Outcome, &event, &at, &status.Pending)
 	if err != nil {

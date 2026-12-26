@@ -27,6 +27,14 @@ func TestHTTPSRescueProfileValidation(t *testing.T) {
 	if _, err := validateHTTPSRescueProfile(marker); err != nil {
 		t.Fatalf("marker profile: %v", err)
 	}
+	// F10: the Newt rehearsal keeps a standard origin, default or explicit 443.
+	for _, origin := range []string{"https://pangolin.fixture.test", "https://pangolin.fixture.test:443", "https://pangolin.fixture.test:9443"} {
+		m := marker
+		m.Origin = origin
+		if _, err := validateHTTPSRescueProfile(m); err != nil {
+			t.Fatalf("marker profile on %s: %v", origin, err)
+		}
+	}
 	cases := map[string]func(*HTTPSRescueProfile){
 		"short secret":     func(p *HTTPSRescueProfile) { p.ServerSecret = "short" },
 		"long origin":      func(p *HTTPSRescueProfile) { p.Origin = "https://" + strings.Repeat("a", 270) + ".test" },
@@ -45,8 +53,11 @@ func TestHTTPSRescueProfileValidation(t *testing.T) {
 			p.Relay = &RescueRelay{Hostname: "relay.fixture.test", PublicKey: "bm9wZQ=="}
 		},
 		"enforcement alone": func(p *HTTPSRescueProfile) { p.Enforcement = true },
-		"marker without port": func(p *HTTPSRescueProfile) {
-			p.FixtureMarker, p.Relay, p.Roots = strings.Repeat("a", 26), relay, x509.NewCertPool()
+		"marker without CA": func(p *HTTPSRescueProfile) {
+			p.FixtureMarker, p.Relay = strings.Repeat("a", 26), relay
+		},
+		"marker without relay": func(p *HTTPSRescueProfile) {
+			p.FixtureMarker, p.Roots = strings.Repeat("a", 26), x509.NewCertPool()
 		},
 		"marker bad format": func(p *HTTPSRescueProfile) {
 			p.Origin = "https://pangolin.fixture.test:8443"
