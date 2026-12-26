@@ -178,30 +178,7 @@ func warnUnknownEnvVars() {
 }
 
 func parseTrustedProxies(raw string) ([]netip.Prefix, error) {
-	if strings.TrimSpace(raw) == "" {
-		return nil, nil
-	}
-	var out []netip.Prefix
-	for _, item := range strings.Split(raw, ",") {
-		part := strings.TrimSpace(item)
-		if part == "" {
-			continue
-		}
-		if strings.Contains(part, "/") {
-			p, err := netip.ParsePrefix(part)
-			if err != nil {
-				return nil, fmt.Errorf("invalid PABU_TRUSTED_PROXIES entry %q", part)
-			}
-			out = append(out, p)
-			continue
-		}
-		addr, err := netip.ParseAddr(part)
-		if err != nil {
-			return nil, fmt.Errorf("invalid PABU_TRUSTED_PROXIES address %q", part)
-		}
-		out = append(out, netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen()))
-	}
-	return out, nil
+	return controller.ParseTrustedProxies(raw)
 }
 
 func parseOptionalIntEnv(name string, fallback int) (int, error) {

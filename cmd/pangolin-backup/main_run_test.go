@@ -126,6 +126,9 @@ func TestRunRefusesBadOptionalSettings(t *testing.T) {
 
 func TestParseTrustedProxiesAndIntegers(t *testing.T) {
 	got, err := parseTrustedProxies(" 10.0.0.0/8, ,::ffff:192.0.2.7 ,2001:db8::/32")
+	if _, wide := parseTrustedProxies("0.0.0.0/0"); wide == nil {
+		t.Fatal("unbounded proxy trust accepted")
+	}
 	if err != nil || len(got) != 3 || got[1].String() != "192.0.2.7/32" {
 		t.Fatalf("got %v %v", got, err)
 	}

@@ -108,26 +108,6 @@ func (l *authFailureLimiter) exhausted(ip string, now time.Time) bool {
 	return tokens < 1
 }
 
-func clientAddress(r *http.Request, trustedProxies []netip.Prefix) string {
-	remote := remoteAddrIP(r.RemoteAddr)
-	if len(trustedProxies) > 0 && remote.IsValid() && ipInPrefixes(remote, trustedProxies) {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			parts := strings.Split(xff, ",")
-			for i := len(parts) - 1; i >= 0; i-- {
-				if addr, err := netip.ParseAddr(strings.TrimSpace(parts[i])); err == nil {
-					if i == 0 || !ipInPrefixes(addr, trustedProxies) {
-						return addr.String()
-					}
-				}
-			}
-		}
-	}
-	if remote.IsValid() {
-		return remote.String()
-	}
-	return "unknown"
-}
-
 func remoteAddrIP(remoteAddr string) netip.Addr {
 	host, _, err := net.SplitHostPort(remoteAddr)
 	if err != nil {
@@ -357,9 +337,10 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 		current, ok, basicTried := auth.authenticate(r)
 		if !ok {
 			if basicTried || r.Header.Get("Authorization") != "" {
-				allowed, warn := limiter.allowAttempt(clientAddress(r, settings.trustedProxies), time.Now())
+				identity := limiterIdentity(r, settings.trustedProxies)
+				allowed, warn := limiter.allowAttempt(identity, time.Now())
 				if warn {
-					slog.Warn("operator authentication failed", "remote", clientAddress(r, settings.trustedProxies), "path", r.URL.Path)
+					slog.Warn("operator authentication failed", "remote", identity, "path", r.URL.Path)
 				}
 				if !allowed {
 					w.Header().Set("Retry-After", "3")

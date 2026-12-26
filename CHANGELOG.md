@@ -5,6 +5,7 @@ Each successful main release publishes [its release notes](https://github.com/hh
 ## Unreleased (`dev`)
 
 ### v1.0.3 audit fixes
+- `PABU_TRUSTED_PROXIES` now refuses unbounded trust: `0.0.0.0/0`, `::/0`, multicast, unspecified and any range wider than `/8` (IPv4) or `/32` (IPv6), and more than 16 entries. The sign-in limit reads every `X-Forwarded-For` line from right to left and stops at the first address that isn't a listed proxy, so a client can no longer get a fresh allowance by forging the header or by sending a second header line; a chain that can't be read in full counts as the proxy. IPv6 clients are limited per /64 (audit F02).
 - `check-config` and controller startup now share one typed configuration loader and the same checks, run against a throwaway state store before any worker starts, so `check-config` can no longer pass a setting the controller refuses. On/off switches (`PABU_READ_ONLY`, `PABU_ALLOW_PRIVATE_BIND`, `PABU_BACKUP_CATCHUP` and the others) accept only `1`, `0` or unset; a value such as `PABU_READ_ONLY=true` now stops the controller instead of starting it writable. `check-config` also checks move modes, SSH and DNS enrollments, `PABU_MOVE_CHECKS`, archive and capture settings and the notification receiver, and prints `Mode: read-only` or `Mode: writable` (audit F01).
 
 ### Moves
