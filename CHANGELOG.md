@@ -4,6 +4,9 @@ Each successful main release publishes [its release notes](https://github.com/hh
 
 ## Unreleased (`dev`)
 
+### v1.0.3 audit fixes
+- `check-config` and controller startup now share one typed configuration loader and the same checks, run against a throwaway state store before any worker starts, so `check-config` can no longer pass a setting the controller refuses. On/off switches (`PABU_READ_ONLY`, `PABU_ALLOW_PRIVATE_BIND`, `PABU_BACKUP_CATCHUP` and the others) accept only `1`, `0` or unset; a value such as `PABU_READ_ONLY=true` now stops the controller instead of starting it writable. `check-config` also checks move modes, SSH and DNS enrollments, `PABU_MOVE_CHECKS`, archive and capture settings and the notification receiver, and prints `Mode: read-only` or `Mode: writable` (audit F01).
+
 ### Moves
 - Added the **Assisted** move mode: the controller moves the stack and checks the destination as an automatic move does, then shows the exact records to change and waits up to 4 hours until public DNS shows the destination's proven public IPv4 for every name. It works with any DNS provider, takes no DNS token and never writes DNS. The source stays stopped throughout; **Stop waiting** (`POST /api/v1/managed-migration/{id}/stop-waiting`) ends the wait without touching either host. Move status reports `mode` and `waiting`.
 - Each move now has a mode, picked on **VPS migration** with what it does and what it means shown before you pick: **Automatic** (the existing move, the default) or **Manual** (native move off: the review lists the steps to stop, back up, restore and switch DNS yourself, and the controller refuses to run it). `PABU_MOVE_MODES` lets the controller's owner limit the offered modes, and `manual` alone keeps native moves off. Drafts saved before this release stay automatic.

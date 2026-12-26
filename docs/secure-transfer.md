@@ -46,9 +46,9 @@ The opt-in **Backups** screen can seal one operator-staged copy (up to 64 MiB ac
 - `PABU_ARCHIVE_PUBLIC_RECIPIENT`: 1 to 3 comma-separated public hybrid age recipient lines. Never set a recovery identity on the controller.
 
 Additional controller controls:
-- `pangolin-backup check-config` validates controller environment variables before starting.
+- `pangolin-backup check-config` runs the same checks as controller startup and exits non-zero on any setting the controller would refuse.
 - `pangolin-backup doctor` checks existing state SQLite offline without creating or migrating it, verifies configured paths, and checks whether an optional rescue worker heartbeat matches the enrolled profile. Stop the controller for a reliable SQLite inspection; sidecar files cause a hold.
-- `PABU_READ_ONLY=1` disables mutating UI/API actions while allowing read-only inspection and encrypted exports.
+- `PABU_READ_ONLY=1` disables mutating UI/API actions while allowing read-only inspection and encrypted exports. Any value other than `1`, `0` or unset stops the controller.
 - `PABU_ALLOW_QUARANTINE_DELETE=1` opts in to operator-triggered deletion of quarantined copies after closeout.
 
 Review the stage and select **Create encrypted archive**. It attempts to produce `<stage-id>.age` without overwriting anything. Concurrent or repeated requests for the same stage cannot start another attempt. The ledger records the reservation before file publication and completion only after publication and sync. An interrupted or unconfirmed result is not safe to retry blindly: inspect the vault separately. Keep the same SQLite state on restart. The schema is v9; preserve an earlier controller-state backup if you may need to run an earlier binary.

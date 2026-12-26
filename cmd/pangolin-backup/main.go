@@ -165,6 +165,7 @@ var knownEnvVars = map[string]bool{
 	"PABU_DNS_SECRET_DIR":                  true,
 	"PABU_SSH_ENROLLMENTS":                 true,
 	"PABU_SSH_SECRET_DIR":                  true,
+	"PABU_CONTROLLER_RELEASE_CHECK":        true,
 }
 
 func warnUnknownEnvVars() {
@@ -217,41 +218,20 @@ func parseOptionalIntEnv(name string, fallback int) (int, error) {
 
 func run(ctx context.Context) (result error) {
 	warnUnknownEnvVars()
-	origin := env("PABU_PUBLIC_ORIGIN", "")
-	addr, err := controllerListen(env("PABU_LISTEN", "127.0.0.1:8080"), origin, env("PABU_ALLOW_PRIVATE_BIND", "") == "1")
+	cfg, err := loadControllerConfig()
 	if err != nil {
 		return err
 	}
-	trustedProxies, err := parseTrustedProxies(env("PABU_TRUSTED_PROXIES", ""))
-	if err != nil {
-		return err
-	}
-
-	project := env("PABU_PROJECT", "pangolin")
-	_, projectLocked := os.LookupEnv("PABU_PROJECT")
-	if !controller.ValidProject(project) {
-		return errors.New("PABU_PROJECT must be a valid lowercase Compose project name")
-	}
-	directory := env("PABU_BACKUP_DIRECTORY", "/data/backups")
-	_, backupDirectoryLocked := os.LookupEnv("PABU_BACKUP_DIRECTORY")
-	if !controller.ValidBackupDirectory(directory) {
-		return errors.New("PABU_BACKUP_DIRECTORY must be a normalized absolute subdirectory")
-	}
-	statePath := env("PABU_STATE_PATH", "/data/controller.sqlite")
-	tokenPath := env("PABU_OPERATOR_TOKEN_FILE", "/run/secrets/operator_token")
-	if env("PABU_GENERATE_OPERATOR_TOKEN", "") == "1" {
-		if tokenPath != "/data/operator_token" || statePath != "/data/controller.sqlite" {
-			return errors.New("generated credentials require the standard Compose data paths")
-		}
-		if err := bootstrapOperator(tokenPath, statePath); err != nil {
+	if cfg.generateToken {
+		if err := bootstrapOperator(cfg.tokenPath, cfg.statePath); err != nil {
 			return err
 		}
 	}
-	token, err := readCredential(tokenPath)
+	token, err := readCredential(cfg.tokenPath)
 	if err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(env("PABU_UI_DIRECTORY", "/app/ui"))
+	root, err := os.OpenRoot(cfg.uiDirectory)
 	if err != nil {
 		return errors.New("could not open the UI build directory")
 	}
@@ -260,7 +240,7 @@ func run(ctx context.Context) (result error) {
 			result = errors.Join(result, errors.New("could not close UI directory"))
 		}
 	}()
-	db, err := state.Open(statePath)
+	db, err := state.Open(cfg.statePath)
 	if err != nil {
 		return fmt.Errorf("open controller state: %w", err)
 	}
@@ -269,10 +249,8 @@ func run(ctx context.Context) (result error) {
 			result = errors.Join(result, errors.New("could not close SQLite state"))
 		}
 	}()
-	if auditRetention, err := parseOptionalIntEnv("PABU_AUDIT_RETENTION", 0); err != nil {
-		return err
-	} else if auditRetention > 0 {
-		if err := db.SetAuditRetention(auditRetention); err != nil {
+	if cfg.auditKeep > 0 {
+		if err := db.SetAuditRetention(cfg.auditKeep); err != nil {
 			return err
 		}
 	}
@@ -283,51 +261,15 @@ func run(ctx context.Context) (result error) {
 	} else if swept > 0 {
 		slog.Warn("marked interrupted archive reservations as unconfirmed at startup", "count", swept)
 	}
-	if stageDir := env("PABU_ARCHIVE_STAGE_DIRECTORY", ""); stageDir != "" {
-		_, _ = backup.SweepStageWorkspaces(stageDir)
+	if cfg.stageDir != "" {
+		_, _ = backup.SweepStageWorkspaces(cfg.stageDir)
 	}
-
-	autoQuarantine := env("PABU_ARCHIVE_AUTO_QUARANTINE", "")
-	if autoQuarantine != "" && autoQuarantine != "1" {
-		return errors.New("PABU_ARCHIVE_AUTO_QUARANTINE must be empty or 1")
+	// Check the whole configuration exactly as check-config does, before any
+	// worker or listener starts, so a bad setting never serves a controller.
+	if err := cfg.validate(token); err != nil {
+		return fmt.Errorf("web controller: %w", err)
 	}
-	maxRetries, err := parseOptionalIntEnv("PABU_BACKUP_MAX_RETRIES", 0)
-	if err != nil {
-		return err
-	}
-	freshnessHours, err := parseOptionalIntEnv("PABU_BACKUP_FRESHNESS_HOURS", 0)
-	if err != nil {
-		return err
-	}
-	schedule := controller.BackupScheduleOptions{
-		AutoQuarantine:   autoQuarantine == "1",
-		MaxRetries:       maxRetries,
-		CatchUp:          env("PABU_BACKUP_CATCHUP", "") == "1",
-		FreshnessHours:   freshnessHours,
-		ReplicaDirectory: env("PABU_ARCHIVE_SECONDARY_DIRECTORY", ""),
-		ReplicaMarker:    env("PABU_ARCHIVE_SECONDARY_MARKER", ""),
-		AllowPause:       env("PABU_BACKUP_ALLOW_OPERATOR_PAUSE", "") == "1",
-		AllowEdit:        env("PABU_BACKUP_ALLOW_OPERATOR_SCHEDULE", "") == "1",
-		LegacyDailyUTC:   env("PABU_BACKUP_DAILY_UTC", ""),
-		Time:             env("PABU_BACKUP_TIME", ""),
-		Timezone:         env("PABU_BACKUP_TIMEZONE", ""),
-		Weekday:          env("PABU_BACKUP_WEEKDAY", ""),
-		Weekdays:         env("PABU_BACKUP_WEEKDAYS", ""),
-	}
-	pinnedIP := env("PABU_NOTIFICATION_PINNED_IP", "")
-	if pinnedIP == "" {
-		pinnedIP = env("PABU_NOTIFICATION_PUBLIC_IPV4", "")
-	}
-	receiver := notices.Options{
-		Endpoint:     env("PABU_NOTIFICATION_HTTPS_URL", ""),
-		EndpointFile: env("PABU_NOTIFICATION_HTTPS_URL_FILE", ""),
-		Address:      pinnedIP,
-		SecretFile:   env("PABU_NOTIFICATION_SECRET_FILE", ""),
-		Preset:       env("PABU_NOTIFICATION_PRESET", ""),
-		AllowDNS:     env("PABU_NOTIFICATION_ALLOW_DNS", "") == "1",
-		EgressProxy:  env("PABU_EGRESS_PROXY", ""),
-	}
-	drafts, draftErr := notices.OpenNotificationDrafts(statePath)
+	drafts, draftErr := notices.OpenNotificationDrafts(cfg.statePath)
 	if draftErr == nil {
 		defer func() {
 			if err := drafts.Close(); err != nil {
@@ -336,50 +278,16 @@ func run(ctx context.Context) (result error) {
 		}()
 	}
 	draining := controller.NewDrainGate()
-	handler, err := controller.NewManaged(ctx, root.FS(), controller.Overview{
-		Version: version, Project: project, BackupDirectory: directory,
-		ProjectLocked: projectLocked, BackupDirectoryLocked: backupDirectoryLocked,
-	}, token, origin, db, controller.ManagedOptions{LoopbackBridge: env("PABU_ALLOW_PRIVATE_BIND", "") == "1", Schedule: schedule, Version: env("PABU_AUTO_UPDATE_INSTALLED_VERSION", ""), StatePath: statePath, Receiver: receiver, Inventory: controller.InventoryOptions{
-		NotificationDrafts:            drafts,
-		UpdateSnapshotPath:            env("PABU_UPDATE_SNAPSHOT", ""),
-		MoveChecksJSON:                env("PABU_MOVE_CHECKS", ""),
-		ReadOnly:                      env("PABU_READ_ONLY", "") == "1",
-		Draining:                      draining,
-		TrustedProxies:                trustedProxies,
-		DisableControllerReleaseCheck: env("PABU_CONTROLLER_RELEASE_CHECK", "") == "off",
-		StageArchive: controller.StageArchiveOptions{
-			ID:                     env("PABU_ARCHIVE_STAGE_ID", ""),
-			StageDirectory:         env("PABU_ARCHIVE_STAGE_DIRECTORY", ""),
-			SQLiteSourceDirectory:  env("PABU_ARCHIVE_SQLITE_SOURCE_DIRECTORY", ""),
-			StackStageDirectory:    env("PABU_ARCHIVE_STACK_STAGE_DIRECTORY", ""),
-			StackStageMaxAge:       env("PABU_ARCHIVE_STACK_STAGE_MAX_AGE", ""),
-			RetentionScopeID:       env("PABU_ARCHIVE_RETENTION_SCOPE", ""),
-			RetiredRetentionScopes: env("PABU_ARCHIVE_RETIRED_SCOPES", ""),
-			RetentionKeep:          env("PABU_ARCHIVE_KEEP_RECENT", ""),
-			RecoveryVerifier:       env("PABU_ARCHIVE_RECOVERY_VERIFIER", ""),
-			RecoveryProfile:        env("PABU_ARCHIVE_RECOVERY_PROFILE", ""),
-			RescueMailbox:          env("PABU_ARCHIVE_RESCUE_MAILBOX", ""),
-			RetentionQuarantine:    env("PABU_ARCHIVE_RETENTION_QUARANTINE", ""),
-			AllowEncryptedExport:   env("PABU_ARCHIVE_ALLOW_ENCRYPTED_EXPORT", ""),
-			AllowQuarantineDelete:  env("PABU_ALLOW_QUARANTINE_DELETE", ""),
-			VaultDirectory:         env("PABU_ARCHIVE_VAULT_DIRECTORY", ""),
-			Recipient:              env("PABU_ARCHIVE_PUBLIC_RECIPIENT", ""),
-			MaxArchiveMB:           env("PABU_MAX_ARCHIVE_MB", ""),
-			CaptureTimeout:         env("PABU_CAPTURE_TIMEOUT", ""),
-			LedgerExport:           env("PABU_ARCHIVE_LEDGER_EXPORT", ""),
-		},
-		DNSReadEnrollmentsJSON: env("PABU_DNS_READ_ENROLLMENTS", ""),
-		DNSSecretDirectory:     env("PABU_DNS_SECRET_DIR", "/run/secrets"),
-		EnrollmentsJSON:        env("PABU_SSH_ENROLLMENTS", ""),
-		SSHSecretDirectory:     env("PABU_SSH_SECRET_DIR", ""),
-		MoveModes:              env("PABU_MOVE_MODES", ""),
-	}})
+	opts := cfg.managed
+	opts.Inventory.NotificationDrafts = drafts
+	opts.Inventory.Draining = draining
+	handler, err := controller.NewManaged(ctx, root.FS(), cfg.defaults, token, cfg.origin, db, opts)
 	if err != nil {
 		return fmt.Errorf("web controller: %w", err)
 	}
 	defer handler.Close()
 	server := &http.Server{
-		Addr:              addr.String(),
+		Addr:              cfg.addr.String(),
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
@@ -387,11 +295,11 @@ func run(ctx context.Context) (result error) {
 		IdleTimeout:       30 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
-	listener, err := net.ListenTCP("tcp", addr)
+	listener, err := net.ListenTCP("tcp", cfg.addr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	slog.Info("controller listening", "address", listener.Addr().String(), "origin_configured", origin != "", "version", version)
+	slog.Info("controller listening", "address", listener.Addr().String(), "origin_configured", cfg.origin != "", "read_only", opts.Inventory.ReadOnly, "version", version)
 	exit := make(chan error, 1)
 	go func() {
 		err := server.Serve(listener)
@@ -448,48 +356,22 @@ func healthcheckCommand(args []string, out io.Writer) error {
 }
 
 func checkConfigCommand(out io.Writer) error {
-	origin := env("PABU_PUBLIC_ORIGIN", "")
-	if _, err := controllerListen(env("PABU_LISTEN", "127.0.0.1:8080"), origin, env("PABU_ALLOW_PRIVATE_BIND", "") == "1"); err != nil {
-		return err
-	}
-	if !controller.ValidProject(env("PABU_PROJECT", "pangolin")) {
-		return errors.New("PABU_PROJECT must be a valid lowercase Compose project name")
-	}
-	if !controller.ValidBackupDirectory(env("PABU_BACKUP_DIRECTORY", "/data/backups")) {
-		return errors.New("PABU_BACKUP_DIRECTORY must be a normalized absolute subdirectory")
-	}
-	if _, err := parseTrustedProxies(env("PABU_TRUSTED_PROXIES", "")); err != nil {
-		return err
-	}
-	maxRetries, err := parseOptionalIntEnv("PABU_BACKUP_MAX_RETRIES", 0)
+	cfg, err := loadControllerConfig()
 	if err != nil {
 		return err
 	}
-	freshnessHours, err := parseOptionalIntEnv("PABU_BACKUP_FRESHNESS_HOURS", 0)
+	token, err := readCredential(cfg.tokenPath)
 	if err != nil {
 		return err
 	}
-	if _, err := controller.NewBackupSchedule(controller.BackupScheduleOptions{
-		AutoQuarantine:   env("PABU_ARCHIVE_AUTO_QUARANTINE", "") == "1",
-		MaxRetries:       maxRetries,
-		CatchUp:          env("PABU_BACKUP_CATCHUP", "") == "1",
-		FreshnessHours:   freshnessHours,
-		ReplicaDirectory: env("PABU_ARCHIVE_SECONDARY_DIRECTORY", ""),
-		ReplicaMarker:    env("PABU_ARCHIVE_SECONDARY_MARKER", ""),
-		AllowPause:       env("PABU_BACKUP_ALLOW_OPERATOR_PAUSE", "") == "1",
-		AllowEdit:        env("PABU_BACKUP_ALLOW_OPERATOR_SCHEDULE", "") == "1",
-		LegacyDailyUTC:   env("PABU_BACKUP_DAILY_UTC", ""),
-		Time:             env("PABU_BACKUP_TIME", ""),
-		Timezone:         env("PABU_BACKUP_TIMEZONE", ""),
-		Weekday:          env("PABU_BACKUP_WEEKDAY", ""),
-		Weekdays:         env("PABU_BACKUP_WEEKDAYS", ""),
-	}); err != nil {
+	if err := cfg.validate(token); err != nil {
 		return err
 	}
-	if _, err := readCredential(env("PABU_OPERATOR_TOKEN_FILE", "/run/secrets/operator_token")); err != nil {
-		return err
+	mode := "writable"
+	if cfg.managed.Inventory.ReadOnly {
+		mode = "read-only"
 	}
-	_, _ = fmt.Fprintln(out, "Configuration valid")
+	_, _ = fmt.Fprintf(out, "Configuration valid\nMode: %s\n", mode)
 	return nil
 }
 
