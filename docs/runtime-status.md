@@ -222,6 +222,19 @@ retried; check the controller log and Activity history. A backlog can age out
 of bounded Activity history. A new receiver or re-enrollment after disable
 starts at the then-current Activity tail. Use one controller per state database.
 
+#### What a notice says
+
+Each notice names the event code (`action`), its time and a fixed title, and
+carries a fixed next step (`details.nextStep`). Nothing is copied from the
+audit subject except allowlisted codes: a failed backup's reason (`reason`, such
+as `size_limit`), and for `pangolin_upgrade_finished` and `migration_finished`
+the final state (`details.outcome`, such as `rolled_back` or `check-writers`)
+with a `details.result` of `succeeded`, `failed`, `rolled_back` or `unknown`, so
+"finished" is never read as success. Slack and Discord get the same in one line
+of text; ntfy and Healthchecks get `result` and `outcome` fields. The exact
+payload of every preset and event is kept in
+`internal/notices/testdata/notifications.golden.json`.
+
 #### Notification setup drafts
 
 The private controller Settings can save a draft for a direct HTTPS receiver
