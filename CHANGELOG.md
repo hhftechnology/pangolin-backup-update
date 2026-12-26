@@ -4,6 +4,9 @@ Each successful main release publishes [its release notes](https://github.com/hh
 
 ## Unreleased (`dev`)
 
+### v1.0.3 audit fixes
+- `PABU_TRUSTED_PROXIES` now refuses unbounded trust: `0.0.0.0/0`, `::/0`, multicast, unspecified and any range wider than `/8` (IPv4) or `/32` (IPv6), and more than 16 entries. The sign-in limit reads every `X-Forwarded-For` line from right to left and stops at the first address that isn't a listed proxy, so a client can no longer get a fresh allowance by forging the header or by sending a second header line; a chain that can't be read in full counts as the proxy. IPv6 clients are limited per /64 (audit F02).
+
 ### Moves
 - Added the **Assisted** move mode: the controller moves the stack and checks the destination as an automatic move does, then shows the exact records to change and waits up to 4 hours until public DNS shows the destination's proven public IPv4 for every name. It works with any DNS provider, takes no DNS token and never writes DNS. The source stays stopped throughout; **Stop waiting** (`POST /api/v1/managed-migration/{id}/stop-waiting`) ends the wait without touching either host. Move status reports `mode` and `waiting`.
 - Each move now has a mode, picked on **VPS migration** with what it does and what it means shown before you pick: **Automatic** (the existing move, the default) or **Manual** (native move off: the review lists the steps to stop, back up, restore and switch DNS yourself, and the controller refuses to run it). `PABU_MOVE_MODES` lets the controller's owner limit the offered modes, and `manual` alone keeps native moves off. Drafts saved before this release stay automatic.
