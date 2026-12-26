@@ -35,7 +35,7 @@ func TestEveryNotifyActionIsQueuedReportedAndCaughtUp(t *testing.T) {
 	deliver := func(want string) {
 		t.Helper()
 		batch, err := s.TakeWebhookBatch(ctx, receiver, base.Add(time.Hour).Unix(), 10)
-		if err != nil || len(batch) != 1 || batch[0].Entry.Action != want {
+		if err != nil || len(batch) != 1 || batch[0].Action != want {
 			t.Fatalf("%s: batch %+v %v", want, batch, err)
 		}
 		if err := s.ConfirmWebhookOutbox(ctx, receiver, batch[0].ID); err != nil {

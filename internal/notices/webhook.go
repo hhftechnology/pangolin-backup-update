@@ -186,10 +186,33 @@ func Configure(ctx context.Context, endpoint, address string, store Store) (*Web
 	return ConfigureWithOptions(ctx, Options{Endpoint: endpoint, Address: address}, store)
 }
 
+// ValidateOptions checks receiver settings exactly as ConfigureWithOptions
+// does, without enrolling the receiver or sending anything.
+func ValidateOptions(opts Options) error {
+	_, err := prepareWebhook(opts)
+	return err
+}
+
 func ConfigureWithOptions(ctx context.Context, opts Options, store Store) (*Webhook, error) {
 	if store == nil {
 		return nil, errors.New("notification delivery requires durable state")
 	}
+	w, err := prepareWebhook(opts)
+	if err != nil {
+		return nil, err
+	}
+	if w == nil {
+		return nil, store.EnrollWebhook(ctx, "")
+	}
+	w.store = store
+	if err := store.EnrollWebhook(ctx, w.receiver); err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+// prepareWebhook returns nil, nil when no receiver is configured.
+func prepareWebhook(opts Options) (*Webhook, error) {
 	endpoint := strings.TrimSpace(opts.Endpoint)
 	if opts.EndpointFile != "" {
 		if endpoint != "" {
@@ -202,7 +225,7 @@ func ConfigureWithOptions(ctx context.Context, opts Options, store Store) (*Webh
 		}
 	}
 	if endpoint == "" && opts.Address == "" {
-		return nil, store.EnrollWebhook(ctx, "")
+		return nil, nil
 	}
 	if strings.TrimSpace(opts.EgressProxy) != "" {
 		return nil, errors.New("PABU_EGRESS_PROXY is not supported for notifications; a direct HTTPS connection is required")
@@ -255,10 +278,6 @@ func ConfigureWithOptions(ctx context.Context, opts Options, store Store) (*Webh
 		secret:   []byte(secret),
 		preset:   preset,
 		client:   client,
-		store:    store,
-	}
-	if err := store.EnrollWebhook(ctx, w.receiver); err != nil {
-		return nil, err
 	}
 	return w, nil
 }
