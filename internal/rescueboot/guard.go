@@ -116,7 +116,7 @@ func verifyGuard(ctx context.Context, compose composeCall, origin, pin, marker s
 	if err != nil || parsed.Hostname() == "" {
 		return errors.New("guard requires the verified HTTPS origin")
 	}
-	dial := parsed.Hostname() + ":8443:guard:8443"
+	dial := parsed.Hostname() + ":" + backup.RescueOriginPort(origin) + ":guard:8443"
 	call := func(ctx context.Context, client string, statusOnly bool) ([]byte, error) {
 		args := []string{"exec", "-T", client, "curl", "-qsS", "--max-time", "3", "--max-filesize", "4096",
 			"--noproxy", "*", "--cacert", "/tmp/pabu-guard-ca.pem", "--pinnedpubkey", pin, "--connect-to", dial}

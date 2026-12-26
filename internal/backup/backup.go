@@ -37,6 +37,17 @@ type Limits struct {
 	MaxFiles int
 }
 
+// ErrSizeLimit marks every failure caused by a backup larger than its
+// configured archive size or file limit, so the attempt is reported as
+// size_limit with its remedy rather than as an unexplained failure.
+var ErrSizeLimit = errors.New("backup exceeds the archive size limit")
+
+var (
+	errEntryLimit    = fmt.Errorf("backup entry limit exceeded: %w", ErrSizeLimit)
+	errByteLimit     = fmt.Errorf("backup byte limit exceeded: %w", ErrSizeLimit)
+	errManifestLimit = fmt.Errorf("backup manifest limit exceeded: %w", ErrSizeLimit)
+)
+
 func DefaultLimits() Limits {
 	return Limits{MaxBytes: 20 << 30, MaxFiles: maxFiles}
 }
@@ -117,7 +128,7 @@ func Create(dst io.Writer, stagedDir string, limits Limits) (m Manifest, err err
 			return errors.New("invalid staging path")
 		}
 		if len(m.Entries) >= limits.MaxFiles {
-			return errors.New("backup entry limit exceeded")
+			return errEntryLimit
 		}
 		native, err := filepath.Localize(name)
 		if err != nil {
@@ -145,7 +156,7 @@ func Create(dst io.Writer, stagedDir string, limits Limits) (m Manifest, err err
 			}
 			entry.Size = info.Size()
 			if entry.Size < 0 || entry.Size > limits.MaxBytes-total {
-				return errors.New("backup byte limit exceeded")
+				return errByteLimit
 			}
 			total += entry.Size
 			header.Typeflag, header.Size = tar.TypeReg, entry.Size
@@ -173,7 +184,7 @@ func Create(dst io.Writer, stagedDir string, limits Limits) (m Manifest, err err
 		return Manifest{}, fmt.Errorf("encode backup manifest: %w", err)
 	}
 	if len(payload) > maxManifest {
-		return Manifest{}, errors.New("backup manifest limit exceeded")
+		return Manifest{}, errManifestLimit
 	}
 	if err := tw.WriteHeader(&tar.Header{Name: manifestPath, Typeflag: tar.TypeReg, Mode: 0600, ModTime: time.Unix(0, 0).UTC(), Size: int64(len(payload)), Format: tar.FormatUSTAR}); err != nil {
 		return Manifest{}, fmt.Errorf("write manifest header: %w", err)
@@ -363,7 +374,7 @@ func read(src io.Reader, limits Limits, root *os.Root) (_ Manifest, err error) {
 			entry.Directory = true
 		case tar.TypeReg:
 			if entry.Size > limits.MaxBytes-total {
-				return Manifest{}, errors.New("backup byte limit exceeded")
+				return Manifest{}, errByteLimit
 			}
 			total += entry.Size
 		default:
@@ -471,7 +482,7 @@ func scanTreeManifest(ctx context.Context, stagedDir string, limits Limits) (m M
 			return errors.New("invalid staging path")
 		}
 		if len(m.Entries) >= limits.MaxFiles {
-			return errors.New("backup entry limit exceeded")
+			return errEntryLimit
 		}
 		native, err := filepath.Localize(name)
 		if err != nil {
@@ -488,7 +499,7 @@ func scanTreeManifest(ctx context.Context, stagedDir string, limits Limits) (m M
 			}
 			entry.Size = info.Size()
 			if entry.Size < 0 || entry.Size > limits.MaxBytes-total {
-				return errors.New("backup byte limit exceeded")
+				return errByteLimit
 			}
 			total += entry.Size
 			entry.SHA256, err = copyStaged(cancelWriter{ctx, io.Discard}, root, native, info)

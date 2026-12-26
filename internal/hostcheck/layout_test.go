@@ -154,15 +154,34 @@ func TestEvaluateLayoutAndComposeMessages(t *testing.T) {
 		t.Fatalf("unknown mounts blocked a move: %v", missing(r.Features[MigrationSource]))
 	}
 
+	// F11: a distribution Compose without start --wait still supports moves;
+	// the move waits with its own bounded readiness check.
 	f = good()
-	f["move_docker"], f["compose_version"] = "missing", "2.40.3"
-	for family, want := range map[string]string{"ubuntu": "docker-compose-plugin (to go back: sudo apt-get install docker-compose-v2)", "fedora": "dnf install -y docker-compose-plugin"} {
-		f["os_id"], f["os_like"] = family, ""
-		for _, c := range Evaluate(f, "pabu").Features[MigrationSource].Checks {
-			if c.ID == "compose" && (c.OK || !strings.Contains(c.Detail, "Compose 2.40.3 has no start --wait-timeout") || !strings.Contains(c.Fix, want)) {
-				t.Fatalf("%s compose check %+v", family, c)
+	f["move_docker"], f["compose_wait"], f["compose_version"] = "ok", "poll", "2.40.3"
+	for _, feature := range []string{MigrationSource, MigrationDestination} {
+		r := Evaluate(f, "pabu").Features[feature]
+		if feature == MigrationSource && !r.Ready {
+			t.Fatalf("%s blocked by Compose 2.40.3: %v", feature, missing(r))
+		}
+		for _, c := range r.Checks {
+			if c.ID == "compose" && (!c.OK || !strings.Contains(c.Detail, "Compose 2.40.3 can't wait") || c.Fix != "") {
+				t.Fatalf("%s compose check %+v", feature, c)
 			}
 		}
+	}
+	f["move_docker"] = "missing"
+	delete(f, "compose_wait")
+	for _, c := range Evaluate(f, "pabu").Features[MigrationSource].Checks {
+		if c.ID == "compose" && (c.OK || !strings.Contains(c.Fix, "sudo -n docker compose start --help")) {
+			t.Fatalf("unusable Compose check %+v", c)
+		}
+	}
+}
+
+func TestProbeReportsComposeWaitCapability(t *testing.T) {
+	facts := probeLayout(t, []string{"docker-compose.yml"}, `{"services":{}}`)
+	if facts["move_docker"] != "ok" || facts["compose_wait"] != "poll" {
+		t.Fatalf("facts %v", facts)
 	}
 }
 

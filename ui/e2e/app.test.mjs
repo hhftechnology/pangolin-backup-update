@@ -1731,3 +1731,38 @@ test('Pangolin upgrade requires an exact target and confirmation and shows the v
   assert.equal(hostRequest.fingerprint, sampleVPS.hostKeyFingerprint)
   assert.equal(hostRequest.privateKey, 'fake-key')
 }))
+
+// F09: on a phone every control is at least 44 x 44 CSS px, in both themes,
+// while a desktop with a mouse keeps the compact sizes.
+test('phone controls meet the 44 px touch target on every route and theme', () => withPage(async page => {
+  inventoryHosts = [sampleVPS]
+  const measure = () => page.evaluate(() => {
+    const selector = 'button, select, summary, [role="button"], [role="tab"], [role="radio"], [role="combobox"], [role="menuitem"], nav a[href], input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])'
+    const small = []
+    for (const el of document.querySelectorAll(selector)) {
+      if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue
+      const rect = el.getBoundingClientRect()
+      if (rect.width === 0 || rect.height === 0) continue
+      const wide = !el.matches('select, nav a[href], input')
+      if (rect.height < 43.5 || (wide && rect.width < 43.5)) {
+        small.push(`${el.getAttribute('aria-label') || el.textContent?.trim().slice(0, 40) || el.tagName} ${Math.round(rect.width)}x${Math.round(rect.height)}`)
+      }
+    }
+    return small
+  })
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: scheme }])
+    for (const route of ['#overview', '#hosts', '#backups', '#rehearsal', '#updates', '#activity', '#settings', '#settings/notifications']) {
+      await page.goto(origin + '/' + route)
+      await page.waitForFunction(() => document.querySelector('h1')?.checkVisibility() && !document.querySelector('[aria-busy="true"]'), { timeout: 10000 })
+      await new Promise(resolve => setTimeout(resolve, 250))
+      assert.deepEqual(await measure(), [], `${route} in ${scheme} mode`)
+    }
+  }
+  await page.setViewport({ width: 1440, height: 900 })
+  await page.goto(origin + '/#settings')
+  await page.waitForFunction(() => document.querySelector('h1')?.checkVisibility())
+  const desktop = await page.$$eval('main button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.getBoundingClientRect().height))
+  assert.ok(desktop.some(height => height < 40), 'desktop buttons keep their compact size')
+}))

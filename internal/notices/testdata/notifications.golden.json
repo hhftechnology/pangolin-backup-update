@@ -1,0 +1,2968 @@
+{
+  "discord": {
+    "archive_quarantined host": {
+      "content": "Pangolin Backup: Backup moved to quarantine (archive_quarantined). Next: Review the quarantined backup in Backups. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 1,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "archive_quarantined"
+      },
+      "details": {
+        "title": "Backup moved to quarantine",
+        "nextStep": "Review the quarantined backup in Backups."
+      }
+    },
+    "backup_interrupted host": {
+      "content": "Pangolin Backup: Backup interrupted (backup_interrupted). Next: Open Backups, acknowledge the interrupted attempt, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 2,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_interrupted"
+      },
+      "details": {
+        "title": "Backup interrupted",
+        "nextStep": "Open Backups, acknowledge the interrupted attempt, then back up again."
+      }
+    },
+    "backup_sealed host": {
+      "content": "Pangolin Backup: Backup sealed (backup_sealed). (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 3,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_sealed"
+      },
+      "details": {
+        "title": "Backup sealed",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "backup_stale host": {
+      "content": "Pangolin Backup: No recent backup (backup_stale). Next: Open Backups and run a backup, then check the schedule and the backup VPS. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 4,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_stale"
+      },
+      "details": {
+        "title": "No recent backup",
+        "nextStep": "Open Backups and run a backup, then check the schedule and the backup VPS."
+      }
+    },
+    "backup_unconfirmed busy": {
+      "content": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Wait for the update or move to finish, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 20,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "busy"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Wait for the update or move to finish, then back up again."
+      }
+    },
+    "backup_unconfirmed connection": {
+      "content": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check that the VPS is reachable, then run Check prerequisites in Hosts \u0026 DNS. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 26,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "connection"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check that the VPS is reachable, then run Check prerequisites in Hosts \u0026 DNS."
+      }
+    },
+    "backup_unconfirmed database": {
+      "content": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Run Check prerequisites and check that Pangolin's database is readable by the backup user or helper. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 30,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "database"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Run Check prerequisites and check that Pangolin's database is readable by the backup user or helper."
+      }
+    },
+    "backup_unconfirmed enrollment_changed": {
+      "content": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Review the VPS in Hosts \u0026 DNS, then turn backups on again in Settings. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 22,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "enrollment_changed"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Review the VPS in Hosts \u0026 DNS, then turn backups on again in Settings."
+      }
+    },
+    "backup_unconfirmed host": {
+      "content": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Open Backups to see what happened, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 5,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Open Backups to see what happened, then back up again."
+      }
+    },
+    "backup_unconfirmed host_key": {
+      "content": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check the host fingerprint on the VPS console. If the server was not rebuilt, stop and find out why. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 24,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "host_key"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check the host fingerprint on the VPS console. If the server was not rebuilt, stop and find out why."
+      }
+    },
+    "backup_unconfirmed prerequisites": {
+      "content": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Run Check prerequisites in Hosts \u0026 DNS, install what it lists, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 28,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "prerequisites"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Run Check prerequisites in Hosts \u0026 DNS, install what it lists, then back up again."
+      }
+    },
+    "backup_unconfirmed seal": {
+      "content": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check free space and permissions of the vault folder, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 38,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "seal"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check free space and permissions of the vault folder, then back up again."
+      }
+    },
+    "backup_unconfirmed size_limit": {
+      "content": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 34,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "size_limit"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder."
+      }
+    },
+    "backup_unconfirmed stack_files": {
+      "content": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check that docker-compose.yml and config/config.yml exist in the Pangolin folder, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 32,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "stack_files"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check that docker-compose.yml and config/config.yml exist in the Pangolin folder, then back up again."
+      }
+    },
+    "backup_unconfirmed timeout": {
+      "content": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check the VPS's connection and load, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 36,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "timeout"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check the VPS's connection and load, then back up again."
+      }
+    },
+    "backup_unconfirmed unknown": {
+      "content": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check Activity and the controller logs, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 40,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "unknown"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check Activity and the controller logs, then back up again."
+      }
+    },
+    "host_prerequisites_missing host": {
+      "content": "Pangolin Backup: VPS prerequisites missing (host_prerequisites_missing). Next: Run Check prerequisites in Hosts \u0026 DNS and install what it lists. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 6,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "host_prerequisites_missing"
+      },
+      "details": {
+        "title": "VPS prerequisites missing",
+        "nextStep": "Run Check prerequisites in Hosts \u0026 DNS and install what it lists."
+      }
+    },
+    "migration_finished check-destination": {
+      "content": "Pangolin Backup: VPS move finished (migration_finished). The move stopped after the destination started. DNS was not changed. Next: Keep the source stopped, check the destination, and stop it before restarting the source. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 52,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "check-destination",
+        "detail": "The move stopped after the destination started. DNS was not changed.",
+        "nextStep": "Keep the source stopped, check the destination, and stop it before restarting the source."
+      }
+    },
+    "migration_finished check-dns": {
+      "content": "Pangolin Backup: VPS move finished (migration_finished). The destination is running, but DNS does not point to it everywhere. Next: Keep the source stopped and check each DNS record. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 53,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "check-dns",
+        "detail": "The destination is running, but DNS does not point to it everywhere.",
+        "nextStep": "Keep the source stopped and check each DNS record."
+      }
+    },
+    "migration_finished check-source": {
+      "content": "Pangolin Backup: VPS move finished (migration_finished). The move stopped with the source down. DNS was not changed. Next: Check the source now. Restart it only after confirming the destination is offline. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 54,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "check-source",
+        "detail": "The move stopped with the source down. DNS was not changed.",
+        "nextStep": "Check the source now. Restart it only after confirming the destination is offline."
+      }
+    },
+    "migration_finished check-writers": {
+      "content": "Pangolin Backup: VPS move finished (migration_finished). The controller could not confirm that the source stopped. Next: Stop writes on both VPSs now, then check data and every DNS record before serving from one VPS. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 55,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "check-writers",
+        "detail": "The controller could not confirm that the source stopped.",
+        "nextStep": "Stop writes on both VPSs now, then check data and every DNS record before serving from one VPS."
+      }
+    },
+    "migration_finished complete": {
+      "content": "Pangolin Backup: VPS move finished (migration_finished). The destination serves Pangolin and the source is stopped. Next: Check routes, Newt connections and protection, then update the inventory and backup target. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 56,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "succeeded",
+        "outcome": "complete",
+        "detail": "The destination serves Pangolin and the source is stopped.",
+        "nextStep": "Check routes, Newt connections and protection, then update the inventory and backup target."
+      }
+    },
+    "migration_finished host": {
+      "content": "Pangolin Backup: VPS move finished (migration_finished). The result is not known. Next: Check both VPSs and DNS before doing anything else. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 7,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "unknown",
+        "detail": "The result is not known.",
+        "nextStep": "Check both VPSs and DNS before doing anything else."
+      }
+    },
+    "migration_finished interrupted": {
+      "content": "Pangolin Backup: VPS move finished (migration_finished). A controller restart interrupted the move. Next: Check both VPSs and DNS before doing anything else. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 57,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "unknown",
+        "outcome": "interrupted",
+        "detail": "A controller restart interrupted the move.",
+        "nextStep": "Check both VPSs and DNS before doing anything else."
+      }
+    },
+    "migration_finished restored": {
+      "content": "Pangolin Backup: VPS move finished (migration_finished). The move did not finish, and the source is running again. DNS was not changed. Next: Check the move's report before trying again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 58,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "rolled_back",
+        "outcome": "restored",
+        "detail": "The move did not finish, and the source is running again. DNS was not changed.",
+        "nextStep": "Check the move's report before trying again."
+      }
+    },
+    "migration_finished unchanged": {
+      "content": "Pangolin Backup: VPS move finished (migration_finished). The checks before the move failed. Nothing was changed. Next: Check the reported requirement, then review the move again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 59,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "unchanged",
+        "detail": "The checks before the move failed. Nothing was changed.",
+        "nextStep": "Check the reported requirement, then review the move again."
+      }
+    },
+    "migration_started host": {
+      "content": "Pangolin Backup: VPS move started (migration_started). Next: Leave both VPSs and DNS alone until the move finishes. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 8,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_started"
+      },
+      "details": {
+        "title": "VPS move started",
+        "nextStep": "Leave both VPSs and DNS alone until the move finishes."
+      }
+    },
+    "pangolin_upgrade_finished backup_failed": {
+      "content": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The pre-update backup failed. Nothing was changed. Next: Check free space on the VPS, then try again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 42,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "backup_failed",
+        "detail": "The pre-update backup failed. Nothing was changed.",
+        "nextStep": "Check free space on the VPS, then try again."
+      }
+    },
+    "pangolin_upgrade_finished connection_failed": {
+      "content": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The controller could not reach the VPS. Nothing was changed. Next: Check the VPS's SSH access, then try again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 43,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "connection_failed",
+        "detail": "The controller could not reach the VPS. Nothing was changed.",
+        "nextStep": "Check the VPS's SSH access, then try again."
+      }
+    },
+    "pangolin_upgrade_finished host": {
+      "content": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The result is not known. Next: Check Pangolin on the VPS and the Updates page. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 9,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "unknown",
+        "detail": "The result is not known.",
+        "nextStep": "Check Pangolin on the VPS and the Updates page."
+      }
+    },
+    "pangolin_upgrade_finished preflight_failed": {
+      "content": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The pre-update checks failed. Nothing was changed. Next: Check the failed step on the Updates page, then try again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 44,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "preflight_failed",
+        "detail": "The pre-update checks failed. Nothing was changed.",
+        "nextStep": "Check the failed step on the Updates page, then try again."
+      }
+    },
+    "pangolin_upgrade_finished prerequisites_missing": {
+      "content": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The VPS is missing something updates need. Nothing was changed. Next: Run Check prerequisites in Hosts \u0026 DNS, then try again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 45,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "prerequisites_missing",
+        "detail": "The VPS is missing something updates need. Nothing was changed.",
+        "nextStep": "Run Check prerequisites in Hosts \u0026 DNS, then try again."
+      }
+    },
+    "pangolin_upgrade_finished recovery_required": {
+      "content": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The update stopped in a state that needs recovery. Next: Open the Updates page now and follow the recovery steps. Pangolin may be down. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 46,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "recovery_required",
+        "detail": "The update stopped in a state that needs recovery.",
+        "nextStep": "Open the Updates page now and follow the recovery steps. Pangolin may be down."
+      }
+    },
+    "pangolin_upgrade_finished release_rejected": {
+      "content": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The release did not pass its checks. Nothing was changed. Next: Check the Updates page before trying again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 47,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "release_rejected",
+        "detail": "The release did not pass its checks. Nothing was changed.",
+        "nextStep": "Check the Updates page before trying again."
+      }
+    },
+    "pangolin_upgrade_finished rollback_failed": {
+      "content": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The update failed, and so did the rollback. Next: Open the Updates page now and follow the recovery steps. Pangolin may be down. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 48,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "rollback_failed",
+        "detail": "The update failed, and so did the rollback.",
+        "nextStep": "Open the Updates page now and follow the recovery steps. Pangolin may be down."
+      }
+    },
+    "pangolin_upgrade_finished rolled_back": {
+      "content": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The update failed, and Pangolin was rolled back to the version it ran before. Next: Check the failed step on the Updates page before trying again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 49,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "rolled_back",
+        "outcome": "rolled_back",
+        "detail": "The update failed, and Pangolin was rolled back to the version it ran before.",
+        "nextStep": "Check the failed step on the Updates page before trying again."
+      }
+    },
+    "pangolin_upgrade_finished unknown": {
+      "content": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The result is not known. Next: Check Pangolin on the VPS and the Updates page. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 50,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "unknown",
+        "outcome": "unknown",
+        "detail": "The result is not known.",
+        "nextStep": "Check Pangolin on the VPS and the Updates page."
+      }
+    },
+    "pangolin_upgrade_finished updated": {
+      "content": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). Pangolin was updated. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 51,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "succeeded",
+        "outcome": "updated",
+        "detail": "Pangolin was updated.",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "quarantine_deleted host": {
+      "content": "Pangolin Backup: Quarantined backup deleted (quarantine_deleted). Next: If you did not delete it, check Activity on the controller. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 10,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "quarantine_deleted"
+      },
+      "details": {
+        "title": "Quarantined backup deleted",
+        "nextStep": "If you did not delete it, check Activity on the controller."
+      }
+    },
+    "recovery_receipt_recorded host": {
+      "content": "Pangolin Backup: Recovery rehearsal receipt recorded (recovery_receipt_recorded). (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 11,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "recovery_receipt_recorded"
+      },
+      "details": {
+        "title": "Recovery rehearsal receipt recorded",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "release_check_unavailable host": {
+      "content": "Pangolin Backup: Pangolin release check unavailable (release_check_unavailable). Next: Check the controller's internet access. It checks again on its own. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 12,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "release_check_unavailable"
+      },
+      "details": {
+        "title": "Pangolin release check unavailable",
+        "nextStep": "Check the controller's internet access. It checks again on its own."
+      }
+    },
+    "release_update_available host": {
+      "content": "Pangolin Backup: Pangolin update available (release_update_available). Next: Review the update on the Updates page. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 13,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "release_update_available"
+      },
+      "details": {
+        "title": "Pangolin update available",
+        "nextStep": "Review the update on the Updates page."
+      }
+    },
+    "rescue_stage_approved host": {
+      "content": "Pangolin Backup: Rescue staging approved (rescue_stage_approved). Next: Follow the staging job in Backups. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 14,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "rescue_stage_approved"
+      },
+      "details": {
+        "title": "Rescue staging approved",
+        "nextStep": "Follow the staging job in Backups."
+      }
+    },
+    "schedule_paused host": {
+      "content": "Pangolin Backup: Backup schedule paused (schedule_paused). Next: Resume the schedule in Backups when you are ready. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 15,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "schedule_paused"
+      },
+      "details": {
+        "title": "Backup schedule paused",
+        "nextStep": "Resume the schedule in Backups when you are ready."
+      }
+    },
+    "schedule_resumed host": {
+      "content": "Pangolin Backup: Backup schedule resumed (schedule_resumed). (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 16,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "schedule_resumed"
+      },
+      "details": {
+        "title": "Backup schedule resumed",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "scheduled_backup_sealed host": {
+      "content": "Pangolin Backup: Scheduled backup sealed (scheduled_backup_sealed). (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 17,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_sealed"
+      },
+      "details": {
+        "title": "Scheduled backup sealed",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "scheduled_backup_skipped host": {
+      "content": "Pangolin Backup: Scheduled backup skipped (scheduled_backup_skipped). Next: Open Backups to see why the slot was skipped. The next slot runs as planned. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 18,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_skipped"
+      },
+      "details": {
+        "title": "Scheduled backup skipped",
+        "nextStep": "Open Backups to see why the slot was skipped. The next slot runs as planned."
+      }
+    },
+    "scheduled_backup_unconfirmed busy": {
+      "content": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Wait for the update or move to finish, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 21,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "busy"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Wait for the update or move to finish, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed connection": {
+      "content": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check that the VPS is reachable, then run Check prerequisites in Hosts \u0026 DNS. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 27,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "connection"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check that the VPS is reachable, then run Check prerequisites in Hosts \u0026 DNS."
+      }
+    },
+    "scheduled_backup_unconfirmed database": {
+      "content": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Run Check prerequisites and check that Pangolin's database is readable by the backup user or helper. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 31,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "database"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Run Check prerequisites and check that Pangolin's database is readable by the backup user or helper."
+      }
+    },
+    "scheduled_backup_unconfirmed enrollment_changed": {
+      "content": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Review the VPS in Hosts \u0026 DNS, then turn backups on again in Settings. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 23,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "enrollment_changed"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Review the VPS in Hosts \u0026 DNS, then turn backups on again in Settings."
+      }
+    },
+    "scheduled_backup_unconfirmed host": {
+      "content": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Open Backups to see what happened. The next scheduled backup runs as planned. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 19,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Open Backups to see what happened. The next scheduled backup runs as planned."
+      }
+    },
+    "scheduled_backup_unconfirmed host_key": {
+      "content": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check the host fingerprint on the VPS console. If the server was not rebuilt, stop and find out why. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 25,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "host_key"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check the host fingerprint on the VPS console. If the server was not rebuilt, stop and find out why."
+      }
+    },
+    "scheduled_backup_unconfirmed prerequisites": {
+      "content": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Run Check prerequisites in Hosts \u0026 DNS, install what it lists, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 29,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "prerequisites"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Run Check prerequisites in Hosts \u0026 DNS, install what it lists, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed seal": {
+      "content": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check free space and permissions of the vault folder, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 39,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "seal"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check free space and permissions of the vault folder, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed size_limit": {
+      "content": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 35,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "size_limit"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder."
+      }
+    },
+    "scheduled_backup_unconfirmed stack_files": {
+      "content": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check that docker-compose.yml and config/config.yml exist in the Pangolin folder, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 33,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "stack_files"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check that docker-compose.yml and config/config.yml exist in the Pangolin folder, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed timeout": {
+      "content": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check the VPS's connection and load, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 37,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "timeout"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check the VPS's connection and load, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed unknown": {
+      "content": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check Activity and the controller logs, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 41,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "unknown"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check Activity and the controller logs, then back up again."
+      }
+    }
+  },
+  "healthchecks": {
+    "archive_quarantined host": {
+      "status": "archive_quarantined",
+      "action": "archive_quarantined",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_interrupted host": {
+      "status": "backup_interrupted",
+      "action": "backup_interrupted",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_sealed host": {
+      "status": "backup_sealed",
+      "action": "backup_sealed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_stale host": {
+      "status": "backup_stale",
+      "action": "backup_stale",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed busy": {
+      "status": "backup_unconfirmed",
+      "action": "backup_unconfirmed",
+      "reason": "busy",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed connection": {
+      "status": "backup_unconfirmed",
+      "action": "backup_unconfirmed",
+      "reason": "connection",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed database": {
+      "status": "backup_unconfirmed",
+      "action": "backup_unconfirmed",
+      "reason": "database",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed enrollment_changed": {
+      "status": "backup_unconfirmed",
+      "action": "backup_unconfirmed",
+      "reason": "enrollment_changed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed host": {
+      "status": "backup_unconfirmed",
+      "action": "backup_unconfirmed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed host_key": {
+      "status": "backup_unconfirmed",
+      "action": "backup_unconfirmed",
+      "reason": "host_key",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed prerequisites": {
+      "status": "backup_unconfirmed",
+      "action": "backup_unconfirmed",
+      "reason": "prerequisites",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed seal": {
+      "status": "backup_unconfirmed",
+      "action": "backup_unconfirmed",
+      "reason": "seal",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed size_limit": {
+      "status": "backup_unconfirmed",
+      "action": "backup_unconfirmed",
+      "reason": "size_limit",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed stack_files": {
+      "status": "backup_unconfirmed",
+      "action": "backup_unconfirmed",
+      "reason": "stack_files",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed timeout": {
+      "status": "backup_unconfirmed",
+      "action": "backup_unconfirmed",
+      "reason": "timeout",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed unknown": {
+      "status": "backup_unconfirmed",
+      "action": "backup_unconfirmed",
+      "reason": "unknown",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "host_prerequisites_missing host": {
+      "status": "host_prerequisites_missing",
+      "action": "host_prerequisites_missing",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished check-destination": {
+      "status": "migration_finished",
+      "action": "migration_finished",
+      "result": "failed",
+      "outcome": "check-destination",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished check-dns": {
+      "status": "migration_finished",
+      "action": "migration_finished",
+      "result": "failed",
+      "outcome": "check-dns",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished check-source": {
+      "status": "migration_finished",
+      "action": "migration_finished",
+      "result": "failed",
+      "outcome": "check-source",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished check-writers": {
+      "status": "migration_finished",
+      "action": "migration_finished",
+      "result": "failed",
+      "outcome": "check-writers",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished complete": {
+      "status": "migration_finished",
+      "action": "migration_finished",
+      "result": "succeeded",
+      "outcome": "complete",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished host": {
+      "status": "migration_finished",
+      "action": "migration_finished",
+      "result": "unknown",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished interrupted": {
+      "status": "migration_finished",
+      "action": "migration_finished",
+      "result": "unknown",
+      "outcome": "interrupted",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished restored": {
+      "status": "migration_finished",
+      "action": "migration_finished",
+      "result": "rolled_back",
+      "outcome": "restored",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished unchanged": {
+      "status": "migration_finished",
+      "action": "migration_finished",
+      "result": "failed",
+      "outcome": "unchanged",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_started host": {
+      "status": "migration_started",
+      "action": "migration_started",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished backup_failed": {
+      "status": "pangolin_upgrade_finished",
+      "action": "pangolin_upgrade_finished",
+      "result": "failed",
+      "outcome": "backup_failed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished connection_failed": {
+      "status": "pangolin_upgrade_finished",
+      "action": "pangolin_upgrade_finished",
+      "result": "failed",
+      "outcome": "connection_failed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished host": {
+      "status": "pangolin_upgrade_finished",
+      "action": "pangolin_upgrade_finished",
+      "result": "unknown",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished preflight_failed": {
+      "status": "pangolin_upgrade_finished",
+      "action": "pangolin_upgrade_finished",
+      "result": "failed",
+      "outcome": "preflight_failed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished prerequisites_missing": {
+      "status": "pangolin_upgrade_finished",
+      "action": "pangolin_upgrade_finished",
+      "result": "failed",
+      "outcome": "prerequisites_missing",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished recovery_required": {
+      "status": "pangolin_upgrade_finished",
+      "action": "pangolin_upgrade_finished",
+      "result": "failed",
+      "outcome": "recovery_required",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished release_rejected": {
+      "status": "pangolin_upgrade_finished",
+      "action": "pangolin_upgrade_finished",
+      "result": "failed",
+      "outcome": "release_rejected",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished rollback_failed": {
+      "status": "pangolin_upgrade_finished",
+      "action": "pangolin_upgrade_finished",
+      "result": "failed",
+      "outcome": "rollback_failed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished rolled_back": {
+      "status": "pangolin_upgrade_finished",
+      "action": "pangolin_upgrade_finished",
+      "result": "rolled_back",
+      "outcome": "rolled_back",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished unknown": {
+      "status": "pangolin_upgrade_finished",
+      "action": "pangolin_upgrade_finished",
+      "result": "unknown",
+      "outcome": "unknown",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished updated": {
+      "status": "pangolin_upgrade_finished",
+      "action": "pangolin_upgrade_finished",
+      "result": "succeeded",
+      "outcome": "updated",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "quarantine_deleted host": {
+      "status": "quarantine_deleted",
+      "action": "quarantine_deleted",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "recovery_receipt_recorded host": {
+      "status": "recovery_receipt_recorded",
+      "action": "recovery_receipt_recorded",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "release_check_unavailable host": {
+      "status": "release_check_unavailable",
+      "action": "release_check_unavailable",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "release_update_available host": {
+      "status": "release_update_available",
+      "action": "release_update_available",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "rescue_stage_approved host": {
+      "status": "rescue_stage_approved",
+      "action": "rescue_stage_approved",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "schedule_paused host": {
+      "status": "schedule_paused",
+      "action": "schedule_paused",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "schedule_resumed host": {
+      "status": "schedule_resumed",
+      "action": "schedule_resumed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_sealed host": {
+      "status": "scheduled_backup_sealed",
+      "action": "scheduled_backup_sealed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_skipped host": {
+      "status": "scheduled_backup_skipped",
+      "action": "scheduled_backup_skipped",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed busy": {
+      "status": "scheduled_backup_unconfirmed",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "busy",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed connection": {
+      "status": "scheduled_backup_unconfirmed",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "connection",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed database": {
+      "status": "scheduled_backup_unconfirmed",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "database",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed enrollment_changed": {
+      "status": "scheduled_backup_unconfirmed",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "enrollment_changed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed host": {
+      "status": "scheduled_backup_unconfirmed",
+      "action": "scheduled_backup_unconfirmed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed host_key": {
+      "status": "scheduled_backup_unconfirmed",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "host_key",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed prerequisites": {
+      "status": "scheduled_backup_unconfirmed",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "prerequisites",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed seal": {
+      "status": "scheduled_backup_unconfirmed",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "seal",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed size_limit": {
+      "status": "scheduled_backup_unconfirmed",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "size_limit",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed stack_files": {
+      "status": "scheduled_backup_unconfirmed",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "stack_files",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed timeout": {
+      "status": "scheduled_backup_unconfirmed",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "timeout",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed unknown": {
+      "status": "scheduled_backup_unconfirmed",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "unknown",
+      "at": "2026-12-26T08:00:00Z"
+    }
+  },
+  "ntfy": {
+    "archive_quarantined host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup moved to quarantine (archive_quarantined). Next: Review the quarantined backup in Backups. (2026-12-26T08:00:00Z)",
+      "action": "archive_quarantined",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_interrupted host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup interrupted (backup_interrupted). Next: Open Backups, acknowledge the interrupted attempt, then back up again. (2026-12-26T08:00:00Z)",
+      "action": "backup_interrupted",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_sealed host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup sealed (backup_sealed). (2026-12-26T08:00:00Z)",
+      "action": "backup_sealed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_stale host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: No recent backup (backup_stale). Next: Open Backups and run a backup, then check the schedule and the backup VPS. (2026-12-26T08:00:00Z)",
+      "action": "backup_stale",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed busy": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Wait for the update or move to finish, then back up again. (2026-12-26T08:00:00Z)",
+      "action": "backup_unconfirmed",
+      "reason": "busy",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed connection": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check that the VPS is reachable, then run Check prerequisites in Hosts \u0026 DNS. (2026-12-26T08:00:00Z)",
+      "action": "backup_unconfirmed",
+      "reason": "connection",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed database": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Run Check prerequisites and check that Pangolin's database is readable by the backup user or helper. (2026-12-26T08:00:00Z)",
+      "action": "backup_unconfirmed",
+      "reason": "database",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed enrollment_changed": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Review the VPS in Hosts \u0026 DNS, then turn backups on again in Settings. (2026-12-26T08:00:00Z)",
+      "action": "backup_unconfirmed",
+      "reason": "enrollment_changed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Open Backups to see what happened, then back up again. (2026-12-26T08:00:00Z)",
+      "action": "backup_unconfirmed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed host_key": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check the host fingerprint on the VPS console. If the server was not rebuilt, stop and find out why. (2026-12-26T08:00:00Z)",
+      "action": "backup_unconfirmed",
+      "reason": "host_key",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed prerequisites": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Run Check prerequisites in Hosts \u0026 DNS, install what it lists, then back up again. (2026-12-26T08:00:00Z)",
+      "action": "backup_unconfirmed",
+      "reason": "prerequisites",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed seal": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check free space and permissions of the vault folder, then back up again. (2026-12-26T08:00:00Z)",
+      "action": "backup_unconfirmed",
+      "reason": "seal",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed size_limit": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder. (2026-12-26T08:00:00Z)",
+      "action": "backup_unconfirmed",
+      "reason": "size_limit",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed stack_files": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check that docker-compose.yml and config/config.yml exist in the Pangolin folder, then back up again. (2026-12-26T08:00:00Z)",
+      "action": "backup_unconfirmed",
+      "reason": "stack_files",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed timeout": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check the VPS's connection and load, then back up again. (2026-12-26T08:00:00Z)",
+      "action": "backup_unconfirmed",
+      "reason": "timeout",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "backup_unconfirmed unknown": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check Activity and the controller logs, then back up again. (2026-12-26T08:00:00Z)",
+      "action": "backup_unconfirmed",
+      "reason": "unknown",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "host_prerequisites_missing host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: VPS prerequisites missing (host_prerequisites_missing). Next: Run Check prerequisites in Hosts \u0026 DNS and install what it lists. (2026-12-26T08:00:00Z)",
+      "action": "host_prerequisites_missing",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished check-destination": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: VPS move finished (migration_finished). The move stopped after the destination started. DNS was not changed. Next: Keep the source stopped, check the destination, and stop it before restarting the source. (2026-12-26T08:00:00Z)",
+      "action": "migration_finished",
+      "result": "failed",
+      "outcome": "check-destination",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished check-dns": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: VPS move finished (migration_finished). The destination is running, but DNS does not point to it everywhere. Next: Keep the source stopped and check each DNS record. (2026-12-26T08:00:00Z)",
+      "action": "migration_finished",
+      "result": "failed",
+      "outcome": "check-dns",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished check-source": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: VPS move finished (migration_finished). The move stopped with the source down. DNS was not changed. Next: Check the source now. Restart it only after confirming the destination is offline. (2026-12-26T08:00:00Z)",
+      "action": "migration_finished",
+      "result": "failed",
+      "outcome": "check-source",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished check-writers": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: VPS move finished (migration_finished). The controller could not confirm that the source stopped. Next: Stop writes on both VPSs now, then check data and every DNS record before serving from one VPS. (2026-12-26T08:00:00Z)",
+      "action": "migration_finished",
+      "result": "failed",
+      "outcome": "check-writers",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished complete": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: VPS move finished (migration_finished). The destination serves Pangolin and the source is stopped. Next: Check routes, Newt connections and protection, then update the inventory and backup target. (2026-12-26T08:00:00Z)",
+      "action": "migration_finished",
+      "result": "succeeded",
+      "outcome": "complete",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: VPS move finished (migration_finished). The result is not known. Next: Check both VPSs and DNS before doing anything else. (2026-12-26T08:00:00Z)",
+      "action": "migration_finished",
+      "result": "unknown",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished interrupted": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: VPS move finished (migration_finished). A controller restart interrupted the move. Next: Check both VPSs and DNS before doing anything else. (2026-12-26T08:00:00Z)",
+      "action": "migration_finished",
+      "result": "unknown",
+      "outcome": "interrupted",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished restored": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: VPS move finished (migration_finished). The move did not finish, and the source is running again. DNS was not changed. Next: Check the move's report before trying again. (2026-12-26T08:00:00Z)",
+      "action": "migration_finished",
+      "result": "rolled_back",
+      "outcome": "restored",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_finished unchanged": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: VPS move finished (migration_finished). The checks before the move failed. Nothing was changed. Next: Check the reported requirement, then review the move again. (2026-12-26T08:00:00Z)",
+      "action": "migration_finished",
+      "result": "failed",
+      "outcome": "unchanged",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "migration_started host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: VPS move started (migration_started). Next: Leave both VPSs and DNS alone until the move finishes. (2026-12-26T08:00:00Z)",
+      "action": "migration_started",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished backup_failed": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The pre-update backup failed. Nothing was changed. Next: Check free space on the VPS, then try again. (2026-12-26T08:00:00Z)",
+      "action": "pangolin_upgrade_finished",
+      "result": "failed",
+      "outcome": "backup_failed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished connection_failed": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The controller could not reach the VPS. Nothing was changed. Next: Check the VPS's SSH access, then try again. (2026-12-26T08:00:00Z)",
+      "action": "pangolin_upgrade_finished",
+      "result": "failed",
+      "outcome": "connection_failed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The result is not known. Next: Check Pangolin on the VPS and the Updates page. (2026-12-26T08:00:00Z)",
+      "action": "pangolin_upgrade_finished",
+      "result": "unknown",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished preflight_failed": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The pre-update checks failed. Nothing was changed. Next: Check the failed step on the Updates page, then try again. (2026-12-26T08:00:00Z)",
+      "action": "pangolin_upgrade_finished",
+      "result": "failed",
+      "outcome": "preflight_failed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished prerequisites_missing": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The VPS is missing something updates need. Nothing was changed. Next: Run Check prerequisites in Hosts \u0026 DNS, then try again. (2026-12-26T08:00:00Z)",
+      "action": "pangolin_upgrade_finished",
+      "result": "failed",
+      "outcome": "prerequisites_missing",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished recovery_required": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The update stopped in a state that needs recovery. Next: Open the Updates page now and follow the recovery steps. Pangolin may be down. (2026-12-26T08:00:00Z)",
+      "action": "pangolin_upgrade_finished",
+      "result": "failed",
+      "outcome": "recovery_required",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished release_rejected": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The release did not pass its checks. Nothing was changed. Next: Check the Updates page before trying again. (2026-12-26T08:00:00Z)",
+      "action": "pangolin_upgrade_finished",
+      "result": "failed",
+      "outcome": "release_rejected",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished rollback_failed": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The update failed, and so did the rollback. Next: Open the Updates page now and follow the recovery steps. Pangolin may be down. (2026-12-26T08:00:00Z)",
+      "action": "pangolin_upgrade_finished",
+      "result": "failed",
+      "outcome": "rollback_failed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished rolled_back": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The update failed, and Pangolin was rolled back to the version it ran before. Next: Check the failed step on the Updates page before trying again. (2026-12-26T08:00:00Z)",
+      "action": "pangolin_upgrade_finished",
+      "result": "rolled_back",
+      "outcome": "rolled_back",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished unknown": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The result is not known. Next: Check Pangolin on the VPS and the Updates page. (2026-12-26T08:00:00Z)",
+      "action": "pangolin_upgrade_finished",
+      "result": "unknown",
+      "outcome": "unknown",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "pangolin_upgrade_finished updated": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). Pangolin was updated. (2026-12-26T08:00:00Z)",
+      "action": "pangolin_upgrade_finished",
+      "result": "succeeded",
+      "outcome": "updated",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "quarantine_deleted host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Quarantined backup deleted (quarantine_deleted). Next: If you did not delete it, check Activity on the controller. (2026-12-26T08:00:00Z)",
+      "action": "quarantine_deleted",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "recovery_receipt_recorded host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Recovery rehearsal receipt recorded (recovery_receipt_recorded). (2026-12-26T08:00:00Z)",
+      "action": "recovery_receipt_recorded",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "release_check_unavailable host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Pangolin release check unavailable (release_check_unavailable). Next: Check the controller's internet access. It checks again on its own. (2026-12-26T08:00:00Z)",
+      "action": "release_check_unavailable",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "release_update_available host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Pangolin update available (release_update_available). Next: Review the update on the Updates page. (2026-12-26T08:00:00Z)",
+      "action": "release_update_available",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "rescue_stage_approved host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Rescue staging approved (rescue_stage_approved). Next: Follow the staging job in Backups. (2026-12-26T08:00:00Z)",
+      "action": "rescue_stage_approved",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "schedule_paused host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup schedule paused (schedule_paused). Next: Resume the schedule in Backups when you are ready. (2026-12-26T08:00:00Z)",
+      "action": "schedule_paused",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "schedule_resumed host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Backup schedule resumed (schedule_resumed). (2026-12-26T08:00:00Z)",
+      "action": "schedule_resumed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_sealed host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Scheduled backup sealed (scheduled_backup_sealed). (2026-12-26T08:00:00Z)",
+      "action": "scheduled_backup_sealed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_skipped host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Scheduled backup skipped (scheduled_backup_skipped). Next: Open Backups to see why the slot was skipped. The next slot runs as planned. (2026-12-26T08:00:00Z)",
+      "action": "scheduled_backup_skipped",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed busy": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Wait for the update or move to finish, then back up again. (2026-12-26T08:00:00Z)",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "busy",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed connection": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check that the VPS is reachable, then run Check prerequisites in Hosts \u0026 DNS. (2026-12-26T08:00:00Z)",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "connection",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed database": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Run Check prerequisites and check that Pangolin's database is readable by the backup user or helper. (2026-12-26T08:00:00Z)",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "database",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed enrollment_changed": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Review the VPS in Hosts \u0026 DNS, then turn backups on again in Settings. (2026-12-26T08:00:00Z)",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "enrollment_changed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed host": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Open Backups to see what happened. The next scheduled backup runs as planned. (2026-12-26T08:00:00Z)",
+      "action": "scheduled_backup_unconfirmed",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed host_key": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check the host fingerprint on the VPS console. If the server was not rebuilt, stop and find out why. (2026-12-26T08:00:00Z)",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "host_key",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed prerequisites": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Run Check prerequisites in Hosts \u0026 DNS, install what it lists, then back up again. (2026-12-26T08:00:00Z)",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "prerequisites",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed seal": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check free space and permissions of the vault folder, then back up again. (2026-12-26T08:00:00Z)",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "seal",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed size_limit": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder. (2026-12-26T08:00:00Z)",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "size_limit",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed stack_files": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check that docker-compose.yml and config/config.yml exist in the Pangolin folder, then back up again. (2026-12-26T08:00:00Z)",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "stack_files",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed timeout": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check the VPS's connection and load, then back up again. (2026-12-26T08:00:00Z)",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "timeout",
+      "at": "2026-12-26T08:00:00Z"
+    },
+    "scheduled_backup_unconfirmed unknown": {
+      "title": "Pangolin Backup",
+      "message": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check Activity and the controller logs, then back up again. (2026-12-26T08:00:00Z)",
+      "action": "scheduled_backup_unconfirmed",
+      "reason": "unknown",
+      "at": "2026-12-26T08:00:00Z"
+    }
+  },
+  "slack": {
+    "archive_quarantined host": {
+      "text": "Pangolin Backup: Backup moved to quarantine (archive_quarantined). Next: Review the quarantined backup in Backups. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 1,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "archive_quarantined"
+      },
+      "details": {
+        "title": "Backup moved to quarantine",
+        "nextStep": "Review the quarantined backup in Backups."
+      }
+    },
+    "backup_interrupted host": {
+      "text": "Pangolin Backup: Backup interrupted (backup_interrupted). Next: Open Backups, acknowledge the interrupted attempt, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 2,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_interrupted"
+      },
+      "details": {
+        "title": "Backup interrupted",
+        "nextStep": "Open Backups, acknowledge the interrupted attempt, then back up again."
+      }
+    },
+    "backup_sealed host": {
+      "text": "Pangolin Backup: Backup sealed (backup_sealed). (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 3,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_sealed"
+      },
+      "details": {
+        "title": "Backup sealed",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "backup_stale host": {
+      "text": "Pangolin Backup: No recent backup (backup_stale). Next: Open Backups and run a backup, then check the schedule and the backup VPS. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 4,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_stale"
+      },
+      "details": {
+        "title": "No recent backup",
+        "nextStep": "Open Backups and run a backup, then check the schedule and the backup VPS."
+      }
+    },
+    "backup_unconfirmed busy": {
+      "text": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Wait for the update or move to finish, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 20,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "busy"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Wait for the update or move to finish, then back up again."
+      }
+    },
+    "backup_unconfirmed connection": {
+      "text": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check that the VPS is reachable, then run Check prerequisites in Hosts \u0026 DNS. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 26,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "connection"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check that the VPS is reachable, then run Check prerequisites in Hosts \u0026 DNS."
+      }
+    },
+    "backup_unconfirmed database": {
+      "text": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Run Check prerequisites and check that Pangolin's database is readable by the backup user or helper. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 30,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "database"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Run Check prerequisites and check that Pangolin's database is readable by the backup user or helper."
+      }
+    },
+    "backup_unconfirmed enrollment_changed": {
+      "text": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Review the VPS in Hosts \u0026 DNS, then turn backups on again in Settings. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 22,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "enrollment_changed"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Review the VPS in Hosts \u0026 DNS, then turn backups on again in Settings."
+      }
+    },
+    "backup_unconfirmed host": {
+      "text": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Open Backups to see what happened, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 5,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Open Backups to see what happened, then back up again."
+      }
+    },
+    "backup_unconfirmed host_key": {
+      "text": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check the host fingerprint on the VPS console. If the server was not rebuilt, stop and find out why. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 24,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "host_key"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check the host fingerprint on the VPS console. If the server was not rebuilt, stop and find out why."
+      }
+    },
+    "backup_unconfirmed prerequisites": {
+      "text": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Run Check prerequisites in Hosts \u0026 DNS, install what it lists, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 28,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "prerequisites"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Run Check prerequisites in Hosts \u0026 DNS, install what it lists, then back up again."
+      }
+    },
+    "backup_unconfirmed seal": {
+      "text": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check free space and permissions of the vault folder, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 38,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "seal"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check free space and permissions of the vault folder, then back up again."
+      }
+    },
+    "backup_unconfirmed size_limit": {
+      "text": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 34,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "size_limit"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder."
+      }
+    },
+    "backup_unconfirmed stack_files": {
+      "text": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check that docker-compose.yml and config/config.yml exist in the Pangolin folder, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 32,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "stack_files"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check that docker-compose.yml and config/config.yml exist in the Pangolin folder, then back up again."
+      }
+    },
+    "backup_unconfirmed timeout": {
+      "text": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check the VPS's connection and load, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 36,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "timeout"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check the VPS's connection and load, then back up again."
+      }
+    },
+    "backup_unconfirmed unknown": {
+      "text": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: Check Activity and the controller logs, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 40,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "backup_unconfirmed",
+        "subject": "unknown"
+      },
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check Activity and the controller logs, then back up again."
+      }
+    },
+    "host_prerequisites_missing host": {
+      "text": "Pangolin Backup: VPS prerequisites missing (host_prerequisites_missing). Next: Run Check prerequisites in Hosts \u0026 DNS and install what it lists. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 6,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "host_prerequisites_missing"
+      },
+      "details": {
+        "title": "VPS prerequisites missing",
+        "nextStep": "Run Check prerequisites in Hosts \u0026 DNS and install what it lists."
+      }
+    },
+    "migration_finished check-destination": {
+      "text": "Pangolin Backup: VPS move finished (migration_finished). The move stopped after the destination started. DNS was not changed. Next: Keep the source stopped, check the destination, and stop it before restarting the source. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 52,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "check-destination",
+        "detail": "The move stopped after the destination started. DNS was not changed.",
+        "nextStep": "Keep the source stopped, check the destination, and stop it before restarting the source."
+      }
+    },
+    "migration_finished check-dns": {
+      "text": "Pangolin Backup: VPS move finished (migration_finished). The destination is running, but DNS does not point to it everywhere. Next: Keep the source stopped and check each DNS record. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 53,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "check-dns",
+        "detail": "The destination is running, but DNS does not point to it everywhere.",
+        "nextStep": "Keep the source stopped and check each DNS record."
+      }
+    },
+    "migration_finished check-source": {
+      "text": "Pangolin Backup: VPS move finished (migration_finished). The move stopped with the source down. DNS was not changed. Next: Check the source now. Restart it only after confirming the destination is offline. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 54,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "check-source",
+        "detail": "The move stopped with the source down. DNS was not changed.",
+        "nextStep": "Check the source now. Restart it only after confirming the destination is offline."
+      }
+    },
+    "migration_finished check-writers": {
+      "text": "Pangolin Backup: VPS move finished (migration_finished). The controller could not confirm that the source stopped. Next: Stop writes on both VPSs now, then check data and every DNS record before serving from one VPS. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 55,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "check-writers",
+        "detail": "The controller could not confirm that the source stopped.",
+        "nextStep": "Stop writes on both VPSs now, then check data and every DNS record before serving from one VPS."
+      }
+    },
+    "migration_finished complete": {
+      "text": "Pangolin Backup: VPS move finished (migration_finished). The destination serves Pangolin and the source is stopped. Next: Check routes, Newt connections and protection, then update the inventory and backup target. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 56,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "succeeded",
+        "outcome": "complete",
+        "detail": "The destination serves Pangolin and the source is stopped.",
+        "nextStep": "Check routes, Newt connections and protection, then update the inventory and backup target."
+      }
+    },
+    "migration_finished host": {
+      "text": "Pangolin Backup: VPS move finished (migration_finished). The result is not known. Next: Check both VPSs and DNS before doing anything else. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 7,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "unknown",
+        "detail": "The result is not known.",
+        "nextStep": "Check both VPSs and DNS before doing anything else."
+      }
+    },
+    "migration_finished interrupted": {
+      "text": "Pangolin Backup: VPS move finished (migration_finished). A controller restart interrupted the move. Next: Check both VPSs and DNS before doing anything else. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 57,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "unknown",
+        "outcome": "interrupted",
+        "detail": "A controller restart interrupted the move.",
+        "nextStep": "Check both VPSs and DNS before doing anything else."
+      }
+    },
+    "migration_finished restored": {
+      "text": "Pangolin Backup: VPS move finished (migration_finished). The move did not finish, and the source is running again. DNS was not changed. Next: Check the move's report before trying again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 58,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "rolled_back",
+        "outcome": "restored",
+        "detail": "The move did not finish, and the source is running again. DNS was not changed.",
+        "nextStep": "Check the move's report before trying again."
+      }
+    },
+    "migration_finished unchanged": {
+      "text": "Pangolin Backup: VPS move finished (migration_finished). The checks before the move failed. Nothing was changed. Next: Check the reported requirement, then review the move again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 59,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_finished"
+      },
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "unchanged",
+        "detail": "The checks before the move failed. Nothing was changed.",
+        "nextStep": "Check the reported requirement, then review the move again."
+      }
+    },
+    "migration_started host": {
+      "text": "Pangolin Backup: VPS move started (migration_started). Next: Leave both VPSs and DNS alone until the move finishes. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 8,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "migration_started"
+      },
+      "details": {
+        "title": "VPS move started",
+        "nextStep": "Leave both VPSs and DNS alone until the move finishes."
+      }
+    },
+    "pangolin_upgrade_finished backup_failed": {
+      "text": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The pre-update backup failed. Nothing was changed. Next: Check free space on the VPS, then try again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 42,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "backup_failed",
+        "detail": "The pre-update backup failed. Nothing was changed.",
+        "nextStep": "Check free space on the VPS, then try again."
+      }
+    },
+    "pangolin_upgrade_finished connection_failed": {
+      "text": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The controller could not reach the VPS. Nothing was changed. Next: Check the VPS's SSH access, then try again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 43,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "connection_failed",
+        "detail": "The controller could not reach the VPS. Nothing was changed.",
+        "nextStep": "Check the VPS's SSH access, then try again."
+      }
+    },
+    "pangolin_upgrade_finished host": {
+      "text": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The result is not known. Next: Check Pangolin on the VPS and the Updates page. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 9,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "unknown",
+        "detail": "The result is not known.",
+        "nextStep": "Check Pangolin on the VPS and the Updates page."
+      }
+    },
+    "pangolin_upgrade_finished preflight_failed": {
+      "text": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The pre-update checks failed. Nothing was changed. Next: Check the failed step on the Updates page, then try again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 44,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "preflight_failed",
+        "detail": "The pre-update checks failed. Nothing was changed.",
+        "nextStep": "Check the failed step on the Updates page, then try again."
+      }
+    },
+    "pangolin_upgrade_finished prerequisites_missing": {
+      "text": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The VPS is missing something updates need. Nothing was changed. Next: Run Check prerequisites in Hosts \u0026 DNS, then try again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 45,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "prerequisites_missing",
+        "detail": "The VPS is missing something updates need. Nothing was changed.",
+        "nextStep": "Run Check prerequisites in Hosts \u0026 DNS, then try again."
+      }
+    },
+    "pangolin_upgrade_finished recovery_required": {
+      "text": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The update stopped in a state that needs recovery. Next: Open the Updates page now and follow the recovery steps. Pangolin may be down. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 46,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "recovery_required",
+        "detail": "The update stopped in a state that needs recovery.",
+        "nextStep": "Open the Updates page now and follow the recovery steps. Pangolin may be down."
+      }
+    },
+    "pangolin_upgrade_finished release_rejected": {
+      "text": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The release did not pass its checks. Nothing was changed. Next: Check the Updates page before trying again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 47,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "release_rejected",
+        "detail": "The release did not pass its checks. Nothing was changed.",
+        "nextStep": "Check the Updates page before trying again."
+      }
+    },
+    "pangolin_upgrade_finished rollback_failed": {
+      "text": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The update failed, and so did the rollback. Next: Open the Updates page now and follow the recovery steps. Pangolin may be down. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 48,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "rollback_failed",
+        "detail": "The update failed, and so did the rollback.",
+        "nextStep": "Open the Updates page now and follow the recovery steps. Pangolin may be down."
+      }
+    },
+    "pangolin_upgrade_finished rolled_back": {
+      "text": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The update failed, and Pangolin was rolled back to the version it ran before. Next: Check the failed step on the Updates page before trying again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 49,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "rolled_back",
+        "outcome": "rolled_back",
+        "detail": "The update failed, and Pangolin was rolled back to the version it ran before.",
+        "nextStep": "Check the failed step on the Updates page before trying again."
+      }
+    },
+    "pangolin_upgrade_finished unknown": {
+      "text": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). The result is not known. Next: Check Pangolin on the VPS and the Updates page. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 50,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "unknown",
+        "outcome": "unknown",
+        "detail": "The result is not known.",
+        "nextStep": "Check Pangolin on the VPS and the Updates page."
+      }
+    },
+    "pangolin_upgrade_finished updated": {
+      "text": "Pangolin Backup: Pangolin update finished (pangolin_upgrade_finished). Pangolin was updated. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 51,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "pangolin_upgrade_finished"
+      },
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "succeeded",
+        "outcome": "updated",
+        "detail": "Pangolin was updated.",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "quarantine_deleted host": {
+      "text": "Pangolin Backup: Quarantined backup deleted (quarantine_deleted). Next: If you did not delete it, check Activity on the controller. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 10,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "quarantine_deleted"
+      },
+      "details": {
+        "title": "Quarantined backup deleted",
+        "nextStep": "If you did not delete it, check Activity on the controller."
+      }
+    },
+    "recovery_receipt_recorded host": {
+      "text": "Pangolin Backup: Recovery rehearsal receipt recorded (recovery_receipt_recorded). (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 11,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "recovery_receipt_recorded"
+      },
+      "details": {
+        "title": "Recovery rehearsal receipt recorded",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "release_check_unavailable host": {
+      "text": "Pangolin Backup: Pangolin release check unavailable (release_check_unavailable). Next: Check the controller's internet access. It checks again on its own. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 12,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "release_check_unavailable"
+      },
+      "details": {
+        "title": "Pangolin release check unavailable",
+        "nextStep": "Check the controller's internet access. It checks again on its own."
+      }
+    },
+    "release_update_available host": {
+      "text": "Pangolin Backup: Pangolin update available (release_update_available). Next: Review the update on the Updates page. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 13,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "release_update_available"
+      },
+      "details": {
+        "title": "Pangolin update available",
+        "nextStep": "Review the update on the Updates page."
+      }
+    },
+    "rescue_stage_approved host": {
+      "text": "Pangolin Backup: Rescue staging approved (rescue_stage_approved). Next: Follow the staging job in Backups. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 14,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "rescue_stage_approved"
+      },
+      "details": {
+        "title": "Rescue staging approved",
+        "nextStep": "Follow the staging job in Backups."
+      }
+    },
+    "schedule_paused host": {
+      "text": "Pangolin Backup: Backup schedule paused (schedule_paused). Next: Resume the schedule in Backups when you are ready. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 15,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "schedule_paused"
+      },
+      "details": {
+        "title": "Backup schedule paused",
+        "nextStep": "Resume the schedule in Backups when you are ready."
+      }
+    },
+    "schedule_resumed host": {
+      "text": "Pangolin Backup: Backup schedule resumed (schedule_resumed). (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 16,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "schedule_resumed"
+      },
+      "details": {
+        "title": "Backup schedule resumed",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "scheduled_backup_sealed host": {
+      "text": "Pangolin Backup: Scheduled backup sealed (scheduled_backup_sealed). (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 17,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_sealed"
+      },
+      "details": {
+        "title": "Scheduled backup sealed",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "scheduled_backup_skipped host": {
+      "text": "Pangolin Backup: Scheduled backup skipped (scheduled_backup_skipped). Next: Open Backups to see why the slot was skipped. The next slot runs as planned. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 18,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_skipped"
+      },
+      "details": {
+        "title": "Scheduled backup skipped",
+        "nextStep": "Open Backups to see why the slot was skipped. The next slot runs as planned."
+      }
+    },
+    "scheduled_backup_unconfirmed busy": {
+      "text": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Wait for the update or move to finish, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 21,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "busy"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Wait for the update or move to finish, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed connection": {
+      "text": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check that the VPS is reachable, then run Check prerequisites in Hosts \u0026 DNS. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 27,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "connection"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check that the VPS is reachable, then run Check prerequisites in Hosts \u0026 DNS."
+      }
+    },
+    "scheduled_backup_unconfirmed database": {
+      "text": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Run Check prerequisites and check that Pangolin's database is readable by the backup user or helper. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 31,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "database"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Run Check prerequisites and check that Pangolin's database is readable by the backup user or helper."
+      }
+    },
+    "scheduled_backup_unconfirmed enrollment_changed": {
+      "text": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Review the VPS in Hosts \u0026 DNS, then turn backups on again in Settings. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 23,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "enrollment_changed"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Review the VPS in Hosts \u0026 DNS, then turn backups on again in Settings."
+      }
+    },
+    "scheduled_backup_unconfirmed host": {
+      "text": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Open Backups to see what happened. The next scheduled backup runs as planned. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 19,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Open Backups to see what happened. The next scheduled backup runs as planned."
+      }
+    },
+    "scheduled_backup_unconfirmed host_key": {
+      "text": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check the host fingerprint on the VPS console. If the server was not rebuilt, stop and find out why. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 25,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "host_key"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check the host fingerprint on the VPS console. If the server was not rebuilt, stop and find out why."
+      }
+    },
+    "scheduled_backup_unconfirmed prerequisites": {
+      "text": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Run Check prerequisites in Hosts \u0026 DNS, install what it lists, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 29,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "prerequisites"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Run Check prerequisites in Hosts \u0026 DNS, install what it lists, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed seal": {
+      "text": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check free space and permissions of the vault folder, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 39,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "seal"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check free space and permissions of the vault folder, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed size_limit": {
+      "text": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 35,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "size_limit"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder."
+      }
+    },
+    "scheduled_backup_unconfirmed stack_files": {
+      "text": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check that docker-compose.yml and config/config.yml exist in the Pangolin folder, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 33,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "stack_files"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check that docker-compose.yml and config/config.yml exist in the Pangolin folder, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed timeout": {
+      "text": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check the VPS's connection and load, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 37,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "timeout"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check the VPS's connection and load, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed unknown": {
+      "text": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: Check Activity and the controller logs, then back up again. (2026-12-26T08:00:00Z)",
+      "event": {
+        "id": 41,
+        "at": "2026-12-26T08:00:00Z",
+        "action": "scheduled_backup_unconfirmed",
+        "subject": "unknown"
+      },
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check Activity and the controller logs, then back up again."
+      }
+    }
+  },
+  "standard": {
+    "archive_quarantined host": {
+      "id": 1,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "archive_quarantined",
+      "details": {
+        "title": "Backup moved to quarantine",
+        "nextStep": "Review the quarantined backup in Backups."
+      }
+    },
+    "backup_interrupted host": {
+      "id": 2,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_interrupted",
+      "details": {
+        "title": "Backup interrupted",
+        "nextStep": "Open Backups, acknowledge the interrupted attempt, then back up again."
+      }
+    },
+    "backup_sealed host": {
+      "id": 3,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_sealed",
+      "details": {
+        "title": "Backup sealed",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "backup_stale host": {
+      "id": 4,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_stale",
+      "details": {
+        "title": "No recent backup",
+        "nextStep": "Open Backups and run a backup, then check the schedule and the backup VPS."
+      }
+    },
+    "backup_unconfirmed busy": {
+      "id": 20,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_unconfirmed",
+      "subject": "busy",
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Wait for the update or move to finish, then back up again."
+      }
+    },
+    "backup_unconfirmed connection": {
+      "id": 26,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_unconfirmed",
+      "subject": "connection",
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check that the VPS is reachable, then run Check prerequisites in Hosts \u0026 DNS."
+      }
+    },
+    "backup_unconfirmed database": {
+      "id": 30,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_unconfirmed",
+      "subject": "database",
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Run Check prerequisites and check that Pangolin's database is readable by the backup user or helper."
+      }
+    },
+    "backup_unconfirmed enrollment_changed": {
+      "id": 22,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_unconfirmed",
+      "subject": "enrollment_changed",
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Review the VPS in Hosts \u0026 DNS, then turn backups on again in Settings."
+      }
+    },
+    "backup_unconfirmed host": {
+      "id": 5,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_unconfirmed",
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Open Backups to see what happened, then back up again."
+      }
+    },
+    "backup_unconfirmed host_key": {
+      "id": 24,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_unconfirmed",
+      "subject": "host_key",
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check the host fingerprint on the VPS console. If the server was not rebuilt, stop and find out why."
+      }
+    },
+    "backup_unconfirmed prerequisites": {
+      "id": 28,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_unconfirmed",
+      "subject": "prerequisites",
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Run Check prerequisites in Hosts \u0026 DNS, install what it lists, then back up again."
+      }
+    },
+    "backup_unconfirmed seal": {
+      "id": 38,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_unconfirmed",
+      "subject": "seal",
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check free space and permissions of the vault folder, then back up again."
+      }
+    },
+    "backup_unconfirmed size_limit": {
+      "id": 34,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_unconfirmed",
+      "subject": "size_limit",
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder."
+      }
+    },
+    "backup_unconfirmed stack_files": {
+      "id": 32,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_unconfirmed",
+      "subject": "stack_files",
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check that docker-compose.yml and config/config.yml exist in the Pangolin folder, then back up again."
+      }
+    },
+    "backup_unconfirmed timeout": {
+      "id": 36,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_unconfirmed",
+      "subject": "timeout",
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check the VPS's connection and load, then back up again."
+      }
+    },
+    "backup_unconfirmed unknown": {
+      "id": 40,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "backup_unconfirmed",
+      "subject": "unknown",
+      "details": {
+        "title": "Backup not confirmed",
+        "nextStep": "Check Activity and the controller logs, then back up again."
+      }
+    },
+    "host_prerequisites_missing host": {
+      "id": 6,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "host_prerequisites_missing",
+      "details": {
+        "title": "VPS prerequisites missing",
+        "nextStep": "Run Check prerequisites in Hosts \u0026 DNS and install what it lists."
+      }
+    },
+    "migration_finished check-destination": {
+      "id": 52,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "migration_finished",
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "check-destination",
+        "detail": "The move stopped after the destination started. DNS was not changed.",
+        "nextStep": "Keep the source stopped, check the destination, and stop it before restarting the source."
+      }
+    },
+    "migration_finished check-dns": {
+      "id": 53,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "migration_finished",
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "check-dns",
+        "detail": "The destination is running, but DNS does not point to it everywhere.",
+        "nextStep": "Keep the source stopped and check each DNS record."
+      }
+    },
+    "migration_finished check-source": {
+      "id": 54,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "migration_finished",
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "check-source",
+        "detail": "The move stopped with the source down. DNS was not changed.",
+        "nextStep": "Check the source now. Restart it only after confirming the destination is offline."
+      }
+    },
+    "migration_finished check-writers": {
+      "id": 55,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "migration_finished",
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "check-writers",
+        "detail": "The controller could not confirm that the source stopped.",
+        "nextStep": "Stop writes on both VPSs now, then check data and every DNS record before serving from one VPS."
+      }
+    },
+    "migration_finished complete": {
+      "id": 56,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "migration_finished",
+      "details": {
+        "title": "VPS move finished",
+        "result": "succeeded",
+        "outcome": "complete",
+        "detail": "The destination serves Pangolin and the source is stopped.",
+        "nextStep": "Check routes, Newt connections and protection, then update the inventory and backup target."
+      }
+    },
+    "migration_finished host": {
+      "id": 7,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "migration_finished",
+      "details": {
+        "title": "VPS move finished",
+        "result": "unknown",
+        "detail": "The result is not known.",
+        "nextStep": "Check both VPSs and DNS before doing anything else."
+      }
+    },
+    "migration_finished interrupted": {
+      "id": 57,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "migration_finished",
+      "details": {
+        "title": "VPS move finished",
+        "result": "unknown",
+        "outcome": "interrupted",
+        "detail": "A controller restart interrupted the move.",
+        "nextStep": "Check both VPSs and DNS before doing anything else."
+      }
+    },
+    "migration_finished restored": {
+      "id": 58,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "migration_finished",
+      "details": {
+        "title": "VPS move finished",
+        "result": "rolled_back",
+        "outcome": "restored",
+        "detail": "The move did not finish, and the source is running again. DNS was not changed.",
+        "nextStep": "Check the move's report before trying again."
+      }
+    },
+    "migration_finished unchanged": {
+      "id": 59,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "migration_finished",
+      "details": {
+        "title": "VPS move finished",
+        "result": "failed",
+        "outcome": "unchanged",
+        "detail": "The checks before the move failed. Nothing was changed.",
+        "nextStep": "Check the reported requirement, then review the move again."
+      }
+    },
+    "migration_started host": {
+      "id": 8,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "migration_started",
+      "details": {
+        "title": "VPS move started",
+        "nextStep": "Leave both VPSs and DNS alone until the move finishes."
+      }
+    },
+    "pangolin_upgrade_finished backup_failed": {
+      "id": 42,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "pangolin_upgrade_finished",
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "backup_failed",
+        "detail": "The pre-update backup failed. Nothing was changed.",
+        "nextStep": "Check free space on the VPS, then try again."
+      }
+    },
+    "pangolin_upgrade_finished connection_failed": {
+      "id": 43,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "pangolin_upgrade_finished",
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "connection_failed",
+        "detail": "The controller could not reach the VPS. Nothing was changed.",
+        "nextStep": "Check the VPS's SSH access, then try again."
+      }
+    },
+    "pangolin_upgrade_finished host": {
+      "id": 9,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "pangolin_upgrade_finished",
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "unknown",
+        "detail": "The result is not known.",
+        "nextStep": "Check Pangolin on the VPS and the Updates page."
+      }
+    },
+    "pangolin_upgrade_finished preflight_failed": {
+      "id": 44,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "pangolin_upgrade_finished",
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "preflight_failed",
+        "detail": "The pre-update checks failed. Nothing was changed.",
+        "nextStep": "Check the failed step on the Updates page, then try again."
+      }
+    },
+    "pangolin_upgrade_finished prerequisites_missing": {
+      "id": 45,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "pangolin_upgrade_finished",
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "prerequisites_missing",
+        "detail": "The VPS is missing something updates need. Nothing was changed.",
+        "nextStep": "Run Check prerequisites in Hosts \u0026 DNS, then try again."
+      }
+    },
+    "pangolin_upgrade_finished recovery_required": {
+      "id": 46,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "pangolin_upgrade_finished",
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "recovery_required",
+        "detail": "The update stopped in a state that needs recovery.",
+        "nextStep": "Open the Updates page now and follow the recovery steps. Pangolin may be down."
+      }
+    },
+    "pangolin_upgrade_finished release_rejected": {
+      "id": 47,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "pangolin_upgrade_finished",
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "release_rejected",
+        "detail": "The release did not pass its checks. Nothing was changed.",
+        "nextStep": "Check the Updates page before trying again."
+      }
+    },
+    "pangolin_upgrade_finished rollback_failed": {
+      "id": 48,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "pangolin_upgrade_finished",
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "failed",
+        "outcome": "rollback_failed",
+        "detail": "The update failed, and so did the rollback.",
+        "nextStep": "Open the Updates page now and follow the recovery steps. Pangolin may be down."
+      }
+    },
+    "pangolin_upgrade_finished rolled_back": {
+      "id": 49,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "pangolin_upgrade_finished",
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "rolled_back",
+        "outcome": "rolled_back",
+        "detail": "The update failed, and Pangolin was rolled back to the version it ran before.",
+        "nextStep": "Check the failed step on the Updates page before trying again."
+      }
+    },
+    "pangolin_upgrade_finished unknown": {
+      "id": 50,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "pangolin_upgrade_finished",
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "unknown",
+        "outcome": "unknown",
+        "detail": "The result is not known.",
+        "nextStep": "Check Pangolin on the VPS and the Updates page."
+      }
+    },
+    "pangolin_upgrade_finished updated": {
+      "id": 51,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "pangolin_upgrade_finished",
+      "details": {
+        "title": "Pangolin update finished",
+        "result": "succeeded",
+        "outcome": "updated",
+        "detail": "Pangolin was updated.",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "quarantine_deleted host": {
+      "id": 10,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "quarantine_deleted",
+      "details": {
+        "title": "Quarantined backup deleted",
+        "nextStep": "If you did not delete it, check Activity on the controller."
+      }
+    },
+    "recovery_receipt_recorded host": {
+      "id": 11,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "recovery_receipt_recorded",
+      "details": {
+        "title": "Recovery rehearsal receipt recorded",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "release_check_unavailable host": {
+      "id": 12,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "release_check_unavailable",
+      "details": {
+        "title": "Pangolin release check unavailable",
+        "nextStep": "Check the controller's internet access. It checks again on its own."
+      }
+    },
+    "release_update_available host": {
+      "id": 13,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "release_update_available",
+      "details": {
+        "title": "Pangolin update available",
+        "nextStep": "Review the update on the Updates page."
+      }
+    },
+    "rescue_stage_approved host": {
+      "id": 14,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "rescue_stage_approved",
+      "details": {
+        "title": "Rescue staging approved",
+        "nextStep": "Follow the staging job in Backups."
+      }
+    },
+    "schedule_paused host": {
+      "id": 15,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "schedule_paused",
+      "details": {
+        "title": "Backup schedule paused",
+        "nextStep": "Resume the schedule in Backups when you are ready."
+      }
+    },
+    "schedule_resumed host": {
+      "id": 16,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "schedule_resumed",
+      "details": {
+        "title": "Backup schedule resumed",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "scheduled_backup_sealed host": {
+      "id": 17,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "scheduled_backup_sealed",
+      "details": {
+        "title": "Scheduled backup sealed",
+        "nextStep": "Nothing to do."
+      }
+    },
+    "scheduled_backup_skipped host": {
+      "id": 18,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "scheduled_backup_skipped",
+      "details": {
+        "title": "Scheduled backup skipped",
+        "nextStep": "Open Backups to see why the slot was skipped. The next slot runs as planned."
+      }
+    },
+    "scheduled_backup_unconfirmed busy": {
+      "id": 21,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "scheduled_backup_unconfirmed",
+      "subject": "busy",
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Wait for the update or move to finish, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed connection": {
+      "id": 27,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "scheduled_backup_unconfirmed",
+      "subject": "connection",
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check that the VPS is reachable, then run Check prerequisites in Hosts \u0026 DNS."
+      }
+    },
+    "scheduled_backup_unconfirmed database": {
+      "id": 31,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "scheduled_backup_unconfirmed",
+      "subject": "database",
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Run Check prerequisites and check that Pangolin's database is readable by the backup user or helper."
+      }
+    },
+    "scheduled_backup_unconfirmed enrollment_changed": {
+      "id": 23,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "scheduled_backup_unconfirmed",
+      "subject": "enrollment_changed",
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Review the VPS in Hosts \u0026 DNS, then turn backups on again in Settings."
+      }
+    },
+    "scheduled_backup_unconfirmed host": {
+      "id": 19,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "scheduled_backup_unconfirmed",
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Open Backups to see what happened. The next scheduled backup runs as planned."
+      }
+    },
+    "scheduled_backup_unconfirmed host_key": {
+      "id": 25,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "scheduled_backup_unconfirmed",
+      "subject": "host_key",
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check the host fingerprint on the VPS console. If the server was not rebuilt, stop and find out why."
+      }
+    },
+    "scheduled_backup_unconfirmed prerequisites": {
+      "id": 29,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "scheduled_backup_unconfirmed",
+      "subject": "prerequisites",
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Run Check prerequisites in Hosts \u0026 DNS, install what it lists, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed seal": {
+      "id": 39,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "scheduled_backup_unconfirmed",
+      "subject": "seal",
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check free space and permissions of the vault folder, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed size_limit": {
+      "id": 35,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "scheduled_backup_unconfirmed",
+      "subject": "size_limit",
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder."
+      }
+    },
+    "scheduled_backup_unconfirmed stack_files": {
+      "id": 33,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "scheduled_backup_unconfirmed",
+      "subject": "stack_files",
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check that docker-compose.yml and config/config.yml exist in the Pangolin folder, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed timeout": {
+      "id": 37,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "scheduled_backup_unconfirmed",
+      "subject": "timeout",
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check the VPS's connection and load, then back up again."
+      }
+    },
+    "scheduled_backup_unconfirmed unknown": {
+      "id": 41,
+      "at": "2026-12-26T08:00:00Z",
+      "action": "scheduled_backup_unconfirmed",
+      "subject": "unknown",
+      "details": {
+        "title": "Scheduled backup not confirmed",
+        "nextStep": "Check Activity and the controller logs, then back up again."
+      }
+    }
+  }
+}

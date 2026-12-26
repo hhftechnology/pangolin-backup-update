@@ -30,7 +30,7 @@ func StagePangolinBundle(ctx context.Context, sqliteSource, prepared, workspace 
 	limits.MaxBytes -= db.Size()
 	limits.MaxFiles -= 2
 	if err := limits.validate(); err != nil {
-		return "", errors.New("captured database exceeds the recovery bundle budget")
+		return "", fmt.Errorf("captured database exceeds the recovery bundle budget: %w", ErrSizeLimit)
 	}
 	// Reuse the bounded no-link archive pipeline to copy the operator's
 	// prepared files. The cleartext stream stays in memory; no tarball is saved.

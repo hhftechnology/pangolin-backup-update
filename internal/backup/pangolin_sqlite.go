@@ -143,8 +143,11 @@ func validateSQLiteSourceWithLimit(name string, maxBytes int64) error {
 		return errors.New("expected a canonical Pangolin SQLite directory")
 	}
 	info, err := os.Lstat(name)
-	if err != nil || !info.Mode().IsRegular() || info.Size() < 100 || info.Size() > maxBytes {
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 100 {
 		return errors.New("expected a regular Pangolin SQLite database within the snapshot limit")
+	}
+	if info.Size() > maxBytes {
+		return fmt.Errorf("the Pangolin SQLite database is larger than the snapshot limit: %w", ErrSizeLimit)
 	}
 	f, err := os.Open(name)
 	if err != nil {
@@ -244,7 +247,7 @@ func copySQLiteSnapshot(ctx context.Context, source, destination string, maxByte
 		return fmt.Errorf("read SQLite page count: %w", err)
 	}
 	if size <= 0 || count <= 0 || count > maxBytes/size {
-		return errors.New("SQLite snapshot exceeds its page budget")
+		return fmt.Errorf("SQLite snapshot exceeds its page budget: %w", ErrSizeLimit)
 	}
 	dst := sqliteSnapshotURI(destination, "rw")
 	return conn.Raw(func(raw any) (result error) {

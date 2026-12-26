@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -173,11 +174,24 @@ func (a *sessionAuth) secureRequest(r *http.Request) bool {
 	return strings.HasPrefix(effectiveRequestOrigin(r, a.settings.trustedProxies), "https://")
 }
 
+// cookieName is the session cookie of this controller. Browsers do not
+// scope cookies by port, so a controller on a non-default port adds its port
+// to the name (F04): two controllers on one hostname keep separate sessions,
+// and signing in or out of one leaves the other alone. On the default port
+// the name is unchanged. The __Host- prefix and its rules are kept.
 func (a *sessionAuth) cookieName(r *http.Request) string {
+	name := sessionCookiePlain
 	if a.secureRequest(r) {
-		return sessionCookieSecure
+		name = sessionCookieSecure
 	}
-	return sessionCookiePlain
+	origin := a.settings.canonicalOrigin
+	if origin == "" {
+		origin = effectiveRequestOrigin(r, a.settings.trustedProxies)
+	}
+	if u, err := url.Parse(origin); err == nil && u.Port() != "" {
+		name += "_" + u.Port()
+	}
+	return name
 }
 
 // sessionHash returns the stored hash of the session cookie on this request.
@@ -239,21 +253,40 @@ func sessionExpiry(created, now time.Time) time.Time {
 }
 
 // sameOrigin is the CSRF check for browser sign-in and for every change made
-// with a session cookie: exactly one Origin header, equal to the configured
-// origin, or to the address the request was sent to when none is configured.
+// with a session cookie: exactly one Origin header, written exactly as a
+// browser serializes it, equal to the configured origin, or to the address
+// the request was sent to when none is configured.
 func (a *sessionAuth) sameOrigin(r *http.Request) bool {
 	origins := r.Header.Values("Origin")
 	if len(origins) != 1 {
 		return false
 	}
-	got := canonicalOriginString(origins[0])
-	if got == "" {
+	got, ok := exactOrigin(origins[0])
+	if !ok {
 		return false
 	}
 	if a.settings.canonicalOrigin != "" {
 		return got == a.settings.canonicalOrigin
 	}
 	return got == effectiveRequestOrigin(r, a.settings.trustedProxies)
+}
+
+// exactOrigin accepts an Origin header only in the exact form browsers send
+// (RFC 6454): lowercase scheme and host, no default port, no path or
+// trailing slash. The contract is exact, not normalizing (F05), so
+// "HTTPS://Host" or "https://host/" is refused rather than rewritten.
+func exactOrigin(header string) (string, bool) {
+	canonical := canonicalOriginString(header)
+	return canonical, canonical != "" && canonical == header
+}
+
+// fromDashboard reports whether a request carries the header the dashboard
+// sends on every call. Browsers never add it on a cross-site form or link,
+// and a cross-site script cannot add it without a CORS preflight, which the
+// controller does not answer.
+func fromDashboard(r *http.Request) bool {
+	values := r.Header.Values(uiClientHeader)
+	return len(values) == 1 && values[0] == uiClientValue
 }
 
 // wantsChallenge decides whether a 401 carries a Basic challenge. The

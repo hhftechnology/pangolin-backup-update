@@ -2,15 +2,20 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"filippo.io/age"
 	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostops"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostssh"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
@@ -136,5 +141,112 @@ func TestRunKeepsTheDeadline(t *testing.T) {
 	b.transport = func(context.Context, *remoteSource, string, io.Writer) error { return closed }
 	if err := b.run(context.Background(), "true", io.Discard); errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("added a deadline that did not happen")
+	}
+}
+
+type exitStatus int
+
+func (e exitStatus) Error() string   { return fmt.Sprintf("Process exited with status %d", int(e)) }
+func (e exitStatus) ExitStatus() int { return int(e) }
+
+// F03/N01: every size limit, wherever it trips, is reported as size_limit
+// and names the configured limit.
+func TestSizeLimitIsTypedEverywhere(t *testing.T) {
+	for name, err := range map[string]error{
+		"sealing past the byte limit": fmt.Errorf("%w: %w", errCaptureSeal, fmt.Errorf("write: %w", backup.ErrSizeLimit)),
+		"SQLite page budget":          fmt.Errorf("capture: %w", backup.ErrSizeLimit),
+		"stack files":                 errors.Join(backup.ErrStackFiles, backup.ErrStackTooLarge),
+		"remote snapshot":             errCaptureRemoteSize,
+	} {
+		if f := classifyCapture(err); f.Reason != "size_limit" {
+			t.Errorf("%s classified as %q", name, f.Reason)
+		}
+	}
+	f := classifyCapture(fmt.Errorf("%w: %w", errCaptureSeal, backup.ErrSizeLimit)).withLimit(64 << 20)
+	if f.Message != "The backup is larger than the 64 MiB archive size limit." || !strings.Contains(f.Next, "above 64") {
+		t.Fatalf("limit not named: %+v", f)
+	}
+	remote := classifyCapture(errCaptureRemoteSize).withLimit(128 << 20)
+	if !strings.Contains(remote.Message, "64 MiB a backup over SSH") || strings.Contains(remote.Message, "128") {
+		t.Fatalf("remote limit misnamed: %+v", remote)
+	}
+	if other := classifyCapture(errCaptureBusy).withLimit(64 << 20); other.Message != captureFailures["busy"].Message {
+		t.Fatalf("withLimit changed another reason: %+v", other)
+	}
+}
+
+func TestRemoteSnapshotOverItsLimitIsSizeLimit(t *testing.T) {
+	f := newManagedFixture(t, nil)
+	host, err := f.db.PutHost(t.Context(), state.Host{Name: "Primary", Role: "source", IP: "1.1.1.1", SSHPort: 22, SSHUser: "pabu", HostKeyFingerprint: "SHA256:" + strings.Repeat("A", 43)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &remoteSource{Host: host, transport: func(_ context.Context, _ *remoteSource, cmd string, w io.Writer) error {
+		switch {
+		case strings.Contains(cmd, "os_id"):
+			_, err := io.WriteString(w, readyHostFacts)
+			return err
+		case cmd == snapshotSQLite:
+			return exitStatus(3)
+		}
+		return errors.New("unexpected command")
+	}}
+	err = b.capture(t.Context(), f.db, f.m.jobs, filepath.Join(t.TempDir(), "stage"), 1<<30)
+	if got := classifyCapture(err); got.Reason != "size_limit" || !strings.Contains(got.Message, "64 MiB") {
+		t.Fatalf("got %+v from %v", got, err)
+	}
+	if !strings.Contains(hostops.SnapshotSQLite, "sys.exit(3)") {
+		t.Fatal("the VPS snapshot no longer exits 3 for an oversized database")
+	}
+}
+
+// F03 boundary: with a 1 MiB limit, a stage one byte under and exactly at
+// the limit seals; one byte over is refused as size_limit, names the limit,
+// records the reason for Activity and alerts, and leaves no vault file.
+func TestManualCaptureSizeBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		size   int
+		sealed bool
+	}{{"under", 1<<20 - 1, true}, {"at", 1 << 20, true}, {"over", 1<<20 + 1, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			stage, vault := filepath.Join(root, "stage"), filepath.Join(root, "vault")
+			for _, dir := range []string{stage, vault} {
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(stage, "payload"), make([]byte, tc.size), 0600); err != nil {
+				t.Fatal(err)
+			}
+			key, err := age.GenerateHybridIdentity()
+			if err != nil {
+				t.Fatal(err)
+			}
+			h, endpoints := inventoryFixture(t, InventoryOptions{StageArchive: StageArchiveOptions{
+				ID: "fixture", StageDirectory: stage, VaultDirectory: vault, Recipient: key.Recipient().String(), MaxArchiveMB: "1",
+			}})
+			response := inventoryRequest(t, h, http.MethodPost, stageArchivePath, nil, inventoryOrigin, true)
+			items, _ := os.ReadDir(vault)
+			attempt, _ := endpoints.archive.db.StageArchive(t.Context(), "fixture")
+			if tc.sealed {
+				if response.Code != http.StatusOK || len(items) != 1 || attempt == nil || attempt.Status != "sealed" {
+					t.Fatalf("%d %s %v %+v", response.Code, response.Body, items, attempt)
+				}
+				return
+			}
+			var body struct{ Error, Reason string }
+			if response.Code != http.StatusBadGateway || json.Unmarshal(response.Body.Bytes(), &body) != nil ||
+				body.Reason != "size_limit" || !strings.Contains(body.Error, "1 MiB archive size limit") {
+				t.Fatalf("%d %s", response.Code, response.Body)
+			}
+			if len(items) != 0 {
+				t.Fatalf("oversized capture left %v in the vault", items)
+			}
+			if attempt == nil || attempt.Status != "unconfirmed" || attempt.Failure != "size_limit" {
+				t.Fatalf("attempt %+v", attempt)
+			}
+		})
 	}
 }
