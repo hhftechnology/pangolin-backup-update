@@ -131,7 +131,10 @@ func parseEnrollments(raw string) (map[string]enrollment, error) {
 		}
 		if p.ServiceIPv4 != "" {
 			service, err := netip.ParseAddr(p.ServiceIPv4)
-			if err != nil || !service.Is4() || !publicAddress(service) || services[service.String()] {
+			// serviceIPv4 exists for SSH over another address. Naming the
+			// SSH address again is refused (F07), so the field always means
+			// "a different public address" and is never redundant.
+			if err != nil || !service.Is4() || !publicAddress(service) || services[service.String()] || service == target.Addr().Unmap() {
 				return nil, errors.New(badEnrollment)
 			}
 			p.ServiceIPv4 = service.String()
@@ -175,6 +178,15 @@ func serviceAddress(h state.Host, enrollments map[string]enrollment) string {
 		return ""
 	}
 	return ip.String()
+}
+
+func untrimmed(values ...string) bool {
+	for _, v := range values {
+		if v != strings.TrimSpace(v) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p enrollment) matches(h state.Host, ip netip.Addr) bool {
@@ -458,15 +470,20 @@ func (e *inventoryEndpoints) putHost(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "Invalid host revision")
 		return
 	}
+	// The API takes every field exactly as sent and refuses surrounding
+	// whitespace rather than trimming it (F08); the dashboard trims what the
+	// operator types before it sends.
+	if untrimmed(p.Name, p.IP, p.SSHUser, p.HostKeyFingerprint, p.CredentialRef, p.StackPath) {
+		problem(w, http.StatusBadRequest, "Remove the spaces before or after the host's values")
+		return
+	}
 	ip, err := netip.ParseAddr(p.IP)
-	p.Name = strings.TrimSpace(p.Name)
 	if err != nil || !allowedSSHAddress(ip) || !hostLabel.MatchString(p.Name) || p.SSHPort == 0 ||
 		!hostssh.ValidUser(p.SSHUser) || !hostssh.ValidFingerprint(p.HostKeyFingerprint) ||
 		(p.Role != "source" && p.Role != "destination" && p.Role != "either") {
 		problem(w, http.StatusBadRequest, "Use a host name, source/destination role, literal IP, SSH port, dedicated username and SHA256 host key fingerprint")
 		return
 	}
-	p.StackPath = strings.TrimSpace(p.StackPath)
 	if p.StackPath == hostcheck.DefaultStack {
 		p.StackPath = ""
 	}
