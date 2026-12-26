@@ -1,5 +1,7 @@
 package hostops
 
+import "github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
+
 // The fixed scripts the controller runs on a VPS. The controller and the
 // pabu-host helper share them, so the helper can run each one as root by
 // name without ever accepting script text from the network.
@@ -188,8 +190,7 @@ for v in s.values():
   if m["type"]!="bind" or not (m["source"]=="/var/run/docker.sock" or os.path.realpath(m["source"]).startswith(stack)): sys.exit(1)
 '
 test "$(docker compose config --services | sort)" = "$(docker compose ps --status running --services | sort)"
-special=$(find . ! -type d ! -type f -print -quit)
-test -z "$special"
+docker compose config --format json | python3 -I -c '` + hostcheck.StackLinksProgram + `' "$S" move
 n=$(du -sb . | cut -f1)
 test "$(df -B1 --output=avail "$P" | tail -1)" -gt "$((n*2+1073741824))"
 echo "$n"`
@@ -227,6 +228,7 @@ tar --numeric-owner --acls --xattrs -xf stack.tar
 tar --numeric-owner --acls --xattrs -df stack.tar
 test ! -L "$N"
 test -d "$N"
+(cd "$N" && docker compose config --format json | python3 -I -c '` + hostcheck.StackLinksProgram + `' "$(pwd -P)" move "$S")
 mv -nT "$N" "$S"
 test ! -e "$N"
 cd "$S"

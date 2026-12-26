@@ -110,14 +110,16 @@ export function missingChecks(check: HostCheck, features: readonly FeatureName[]
   return out
 }
 
+const noteIDs = new Set(['stack_mounts', 'stack_links'])
+
 /** Checks that pass but carry a note the operator should read, such as data
- * a backup leaves out. */
+ * a backup leaves out or CrowdSec links a move keeps. */
 export function noteChecks(check: HostCheck, features: readonly FeatureName[]): PrerequisiteCheck[] {
   const seen = new Set<string>()
   const out: PrerequisiteCheck[] = []
   for (const name of features) {
     for (const c of check.features[name]?.checks ?? []) {
-      if (!c.ok || c.id !== 'stack_mounts' || !c.detail || seen.has(c.detail)) continue
+      if (!c.ok || !noteIDs.has(c.id) || !c.detail || seen.has(c.detail)) continue
       seen.add(c.detail)
       out.push(c)
     }

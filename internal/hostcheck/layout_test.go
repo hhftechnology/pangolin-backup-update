@@ -184,3 +184,15 @@ func TestProbeReportsComposeWaitCapability(t *testing.T) {
 		t.Fatalf("facts %v", facts)
 	}
 }
+
+// F12: the probe reports CrowdSec's stock links apart from any other link.
+func TestProbeReportsStackLinks(t *testing.T) {
+	config := `{"name":"pangolin","services":{"crowdsec":{"image":"crowdsecurity/crowdsec:v1.8.3","volumes":[{"type":"bind","source":"STACK/config","target":"/etc/crowdsec"}]}}}`
+	f := probeLayout(t, []string{"docker-compose.yml"}, config)
+	if f["stack_links"] != "none" {
+		t.Fatalf("plain folder: stack_links=%q", f["stack_links"])
+	}
+	if got := Evaluate(f, "pabu").Features[MigrationSource]; !checkByID(t, got, "stack_links").OK {
+		t.Fatalf("plain folder refused: %+v", got)
+	}
+}

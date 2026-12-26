@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -239,7 +240,9 @@ func TestManagedLifecycle(t *testing.T) {
 }
 
 type fakeMoveHost struct {
-	fail  string
+	fail string
+	// exit, when set, is the exit status the failing step reports.
+	exit  int
 	calls []string
 	mu    sync.Mutex
 	nonce string
@@ -277,6 +280,9 @@ var testAccess = moveAccess{Path: "/opt/pangolin", SSHUser: "pabu", Owner: "depl
 func (f *fakeMoveHost) run(cmd string, in io.Reader, out io.Writer) error {
 	f.calls = append(f.calls, cmd)
 	if cmd == f.fail {
+		if f.exit != 0 {
+			return fakeExit(f.exit)
+		}
 		return io.ErrUnexpectedEOF
 	}
 	switch cmd {
@@ -330,6 +336,12 @@ func (f *fakeMoveHost) run(cmd string, in io.Reader, out io.Writer) error {
 	return nil
 }
 
+// fakeExit is a remote script's exit status, as ssh.ExitError reports it.
+type fakeExit int
+
+func (e fakeExit) Error() string   { return "exit status " + strconv.Itoa(int(e)) }
+func (e fakeExit) ExitStatus() int { return int(e) }
+
 type fakeMoveProvider struct {
 	changes int
 	fail    bool
@@ -369,6 +381,28 @@ func TestManagedMoveFailureBoundaries(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// F12: a source the check refuses for its links says so, before anything
+// stops, and a source check that fails another way keeps the generic stage.
+func TestManagedMoveNamesRefusedSourceLinks(t *testing.T) {
+	for exit, want := range map[int]string{sourceLinksRefused: sourceLinksStage, 1: "Source layout, running services and free space", 0: "Source layout, running services and free space"} {
+		src, dst := &fakeMoveHost{fail: sourceCheck, exit: exit}, &fakeMoveHost{}
+		p := movePlan{src: state.Host{IP: "1.1.1.1"}, dst: state.Host{IP: "9.9.9.9"}, srcIP: "1.1.1.1", dstIP: "9.9.9.9", current: func(context.Context) bool { return true }}
+		var result moveStatus
+		executeMove(t.Context(), p, src, dst, &fakeMoveProvider{}, func(string) bool { return true }, func(s moveStatus) { result = s })
+		if result.Running || result.Outcome != "unchanged" || result.Stage != want {
+			t.Errorf("exit %d: %+v, want stage %q", exit, result, want)
+		}
+		for _, cmd := range src.calls {
+			if cmd == stopSource {
+				t.Errorf("exit %d: stopped the source", exit)
+			}
+		}
+		if len(dst.calls) != 0 {
+			t.Errorf("exit %d: touched the destination: %v", exit, dst.calls)
+		}
 	}
 }
 
