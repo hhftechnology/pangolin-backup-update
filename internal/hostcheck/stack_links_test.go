@@ -222,10 +222,77 @@ func TestEvaluateStackLinks(t *testing.T) {
 			t.Errorf("stack_links=%q: fix %q does not list the entries", value, c.Fix)
 		}
 	}
-	f := good()
-	f["stack_links"], f["config_links"] = "crowdsec", "yes"
-	c := checkByID(t, Evaluate(f, "pabu").Features[Backups], "config_links")
-	if c.OK || !strings.Contains(c.Detail, "CrowdSec") {
-		t.Errorf("backups with CrowdSec links = %+v", c)
+	// Backups and the pre-update snapshot keep CrowdSec's stock links and
+	// refuse any other link.
+	for value, ok := range map[string]bool{"no": true, "crowdsec": true, "yes": false} {
+		f := good()
+		f["config_links"] = value
+		r := Evaluate(f, "pabu")
+		for _, feature := range []string{Backups, Upgrades} {
+			c := checkByID(t, r.Features[feature], "config_links")
+			if c.OK != ok {
+				t.Errorf("%s with config_links=%s: %+v", feature, value, c)
+			}
+			if value == "crowdsec" && !strings.Contains(c.Detail, "CrowdSec") {
+				t.Errorf("%s doesn't say CrowdSec's links are kept: %+v", feature, c)
+			}
+		}
 	}
+}
+
+// The probe's config_links fact: "no" for none, "crowdsec" for only stock
+// CrowdSec links, "yes" for anything else.
+func TestStockConfigLinksProgram(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	run := func(d string) string {
+		out, err := exec.Command("python3", "-I", "-c", StockConfigLinksProgram, d).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	plain := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(plain, "config"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(plain); got != "no" {
+		t.Fatalf("plain config: %q", got)
+	}
+	d := stockCrowdSec(t)
+	if got := run(d); got != "crowdsec" {
+		t.Fatalf("stock CrowdSec: %q", got)
+	}
+	for name, c := range map[string]struct{ target, at string }{
+		"outside":          {"/etc/passwd", "config/crowdsec/parsers/passwd"},
+		"dangling hub":     {"/etc/crowdsec/hub/missing.yaml", "config/crowdsec/parsers/missing.yaml"},
+		"chained":          {"/etc/crowdsec/parsers/s01-parse/sshd-logs.yaml", "config/crowdsec/parsers/chain.yaml"},
+		"pangolin config":  {"config.yml", "config/other.yml"},
+		"staging renamed":  {"/staging/var/lib/crowdsec/data/other.mmdb", "config/crowdsec/db/GeoLite2-ASN.mmdb"},
+		"staging database": {"/staging/var/lib/crowdsec/data/crowdsec.db", "config/crowdsec/db/crowdsec.db-wal"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := stockCrowdSec(t)
+			p := filepath.Join(d, c.at)
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(c.target, p); err != nil {
+				t.Fatal(err)
+			}
+			if got := run(d); got != "yes" {
+				t.Fatalf("got %q", got)
+			}
+		})
+	}
+	t.Run("pipe", func(t *testing.T) {
+		d := stockCrowdSec(t)
+		if err := syscall.Mkfifo(filepath.Join(d, "config/crowdsec/pipe"), 0o600); err != nil {
+			t.Skip(err)
+		}
+		if got := run(d); got != "yes" {
+			t.Fatalf("got %q", got)
+		}
+	})
 }

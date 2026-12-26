@@ -76,6 +76,10 @@ func classifyCapture(err error) captureFailure {
 	}
 	f := captureFailures[reason]
 	f.Reason = reason
+	if errors.Is(err, backup.ErrUnsupportedLink) {
+		f.Message = "The Pangolin config folder holds a link, device, pipe or socket that a backup can't keep."
+		f.Next = "Backups keep only the links CrowdSec's stock image makes in config/crowdsec. List the others with: sudo find config ! -type d ! -type f (run in the Pangolin folder), replace each with the real file or folder, then back up again."
+	}
 	if errors.Is(err, errCaptureRemoteSize) {
 		f.Message = "The Pangolin database on the VPS is larger than the 64 MiB a backup over SSH can carry."
 		f.Next = "Make the database smaller, for example by pruning old logs in Pangolin, then back up again."

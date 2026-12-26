@@ -83,7 +83,18 @@ Database-only capture can be [scheduled daily or weekly](configuration.md#option
 
 With database capture configured, set `PABU_ARCHIVE_STACK_STAGE_DIRECTORY` to a separate owner-only directory mounted read-only. It must contain exactly one standard root Compose filename and `config/config.yml`. Include only immutable, reviewed copies from that deployment, such as the matching Traefik configuration, Gerbil key, certificates, and an **already consistent, offline** CrowdSec database and configuration if used. Remove logs and unrelated data before staging. Never include Pangolin's `config/db` directory or any SQLite WAL, SHM or rollback journal; capture creates the Pangolin database itself. The same total archive limits apply.
 
-Use **Review recovery bundle** and **Capture and encrypt bundle**. The new archive contains the staged files plus the online-consistent Pangolin database, with a checksum manifest. This captures neither custom/external storage nor other running services and cannot establish that manually staged files match the active stack. Keep the archive off-host and verify it with the separate recovery identity. The controller will not deploy or start the restored stack.
+Use **Review recovery bundle** and **Capture and encrypt bundle**. The new archive contains the staged files plus the online-consistent Pangolin database, with a checksum manifest. 
+
+#### CrowdSec's stock links and the archive format
+
+A backup holds plain files and folders, plus the links CrowdSec's stock image makes in a Pangolin installer's layout, and nothing else. CrowdSec's config folder is `config/crowdsec` (mounted at `/etc/crowdsec`) and its data folder is `config/crowdsec/db` (mounted at `/var/lib/crowdsec/data`). Exactly two kinds of link are kept:
+
+- **Hub links:** a link inside `config/crowdsec` whose target, absolute under `/etc/crowdsec/` or relative, names a plain file or folder in `config/crowdsec` of the same backup, with no link on the way. `cscli` enables hub parsers, scenarios and collections this way.
+- **Data links:** a link directly in `config/crowdsec/db` whose target is `/staging/var/lib/crowdsec/data/` followed by its own name, never `crowdsec.db` or its sidecars. The image's start script makes these for the data files it ships, and they resolve only inside the CrowdSec container.
+
+Targets are at most 100 bytes of printable UTF-8. Any other link, a device, pipe or socket, a dangling hub link, a link through another link, or a file below a link stops the backup, and a crafted archive holding one is refused on verify, restore and rescue. Links are restored as links and never followed. `archive check-stack` accepts these two kinds and reports any other link as unsafe.
+
+A backup that holds links uses manifest version 2, and every link appears in the manifest with its target. A backup without links keeps manifest version 1, byte for byte the format earlier versions wrote, so every existing archive verifies and restores as before. Versions before this change refuse a version 2 archive ("links and special files are not supported"), so restore a CrowdSec backup with this version or later. The pre-update snapshot keeps the same links, records each target in its manifest, and checks that a rollback puts back the same targets. This captures neither custom/external storage nor other running services and cannot establish that manually staged files match the active stack. Keep the archive off-host and verify it with the separate recovery identity. The controller will not deploy or start the restored stack.
 
 ### Prepare an offline Pangolin rescue
 

@@ -89,6 +89,17 @@ def docker(*args, **kwargs):
         raise RuntimeError(args)
 if mode == "symlink":
     Path("config/link").symlink_to("config.yml")
+# CrowdSec's stock links (F12): a hub link and a data link to an image file.
+stock = {"config/crowdsec/parsers/x.yaml": "/etc/crowdsec/hub/parsers/x.yaml",
+         "config/crowdsec/db/GeoLite2-City.mmdb": "/staging/var/lib/crowdsec/data/GeoLite2-City.mmdb"}
+if links:
+    Path("config/crowdsec/hub/parsers").mkdir(parents=True)
+    Path("config/crowdsec/hub/parsers/x.yaml").write_text("parser")
+    for name, dest in stock.items():
+        Path(name).parent.mkdir(parents=True, exist_ok=True)
+        Path(name).symlink_to(dest)
+if mode == "escape":
+    Path("config/crowdsec/passwd").symlink_to("/etc/passwd")
 if mode == "disk":
     os.statvfs = lambda path: type("S", (), {"f_bavail": 1, "f_frsize": 1})()
 if mode == "success":
@@ -98,6 +109,12 @@ if mode == "success":
         old_job.mkdir()
         os.utime(old_job, (i, i))
 result = upgrade()
+assert result == expected, result
+if links and mode != "escape":
+    for name, dest in stock.items():
+        assert os.readlink(name) == dest, name
+        assert os.readlink(backup / name) == dest, name
+    assert json.loads((backup / "manifest.json").read_text())[list(stock)[0]] == "link:" + list(stock.values())[0]
 if mode == "success":
     assert sorted(p.name for p in backup.parent.iterdir()) == ["mock", "pabu-old1", "pabu-old2", "pabu-old3"]
 if mode == "backup":
@@ -124,11 +141,28 @@ else:
     assert not stopped
 assert result == expected, result
 `
-	for _, tc := range []struct{ mode, code string }{{"success", "0"}, {"pull", "20"}, {"symlink", "20"}, {"disk", "20"}, {"backup", "21"}, {"unhealthy", "22"}, {"norestore", "24"}, {"unrecoverable", "23"}} {
-		t.Run(tc.mode, func(t *testing.T) {
+	for _, tc := range []struct {
+		mode, code string
+		links      bool
+	}{
+		{"success", "0", false}, {"pull", "20", false}, {"symlink", "20", false}, {"disk", "20", false}, {"backup", "21", false},
+		{"unhealthy", "22", false}, {"norestore", "24", false}, {"unrecoverable", "23", false},
+		// F12: CrowdSec's stock links survive the snapshot and a rollback,
+		// and any other link stops the update before Pangolin stops.
+		{"success", "0", true}, {"unhealthy", "22", true}, {"escape", "20", true},
+	} {
+		name := tc.mode
+		if tc.links {
+			name += " with CrowdSec links"
+		}
+		t.Run(name, func(t *testing.T) {
 			cmd := exec.Command(py, "-I", "-")
 			cmd.Dir = t.TempDir()
-			cmd.Stdin = strings.NewReader("old,target,job,stack,mode,expected='1.2.3','1.2.4','mock','/unused','" + tc.mode + "'," + tc.code + "\n" + script + mock)
+			links := "False"
+			if tc.links {
+				links = "True"
+			}
+			cmd.Stdin = strings.NewReader("old,target,job,stack,mode,expected,links='1.2.3','1.2.4','mock','/unused','" + tc.mode + "'," + tc.code + "," + links + "\n" + script + mock)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%s: %v", out, err)
 			}

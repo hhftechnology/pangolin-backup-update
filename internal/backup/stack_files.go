@@ -31,7 +31,8 @@ func stackFile(name string) bool {
 
 // ExtractStackFiles writes the Compose file, optional override and .env, and
 // the config folder (without its database) from a tar stream into stage. It
-// accepts only plain files and folders, within maxBytes and maxFiles, so the
+// accepts plain files and folders, and CrowdSec's stock links (checked against
+// the whole tree before any is made), within maxBytes and maxFiles, so the
 // result can join a database snapshot as a recovery bundle.
 func ExtractStackFiles(ctx context.Context, r io.Reader, stage string, maxBytes int64, maxFiles int) (resultErr error) {
 	root, err := os.OpenRoot(stage)
@@ -44,6 +45,9 @@ func ExtractStackFiles(ctx context.Context, r io.Reader, stage string, maxBytes 
 	var total int64
 	files := 0
 	seen := map[string]bool{}
+	// entries records what arrived, so CrowdSec's stock links can be checked
+	// against the whole tree and made only once every file is in place.
+	var entries []Entry
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -74,6 +78,12 @@ func ExtractStackFiles(ctx context.Context, r io.Reader, stage string, maxBytes 
 		}
 		local := filepath.FromSlash(name)
 		switch hdr.Typeflag {
+		case tar.TypeSymlink:
+			if _, _, ok := stockLink(name, hdr.Linkname); !ok {
+				return fmt.Errorf("%w: %w", ErrStackFiles, ErrUnsupportedLink)
+			}
+			entries = append(entries, Entry{Path: name, Link: hdr.Linkname, Mode: stockLinkMode})
+			continue
 		case tar.TypeDir:
 			if err := root.Mkdir(local, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 				return ErrStackFiles
@@ -100,12 +110,24 @@ func ExtractStackFiles(ctx context.Context, r io.Reader, stage string, maxBytes 
 		default:
 			return ErrStackFiles
 		}
+		entries = append(entries, Entry{Path: name, Directory: hdr.Typeflag == tar.TypeDir})
 	}
 	// GNU tar pads its output to a whole record after the end marker (10 KiB
 	// by default). Read that padding to the end of the stream, so the sender
 	// finishes cleanly and any error it reports late still counts.
 	if err := drainTarPadding(ctx, r); err != nil {
 		return err
+	}
+	if err := checkStockLinks(entries); err != nil {
+		return fmt.Errorf("%w: %w", ErrStackFiles, err)
+	}
+	for _, e := range entries {
+		if e.Link == "" {
+			continue
+		}
+		if err := root.Symlink(e.Link, filepath.FromSlash(e.Path)); err != nil {
+			return ErrStackFiles
+		}
 	}
 	for _, required := range []string{"docker-compose.yml", "config/config.yml"} {
 		info, err := root.Lstat(filepath.FromSlash(required))

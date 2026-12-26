@@ -178,7 +178,7 @@ func TestEvaluateEdgeCases(t *testing.T) {
 		{"docker denied bad user", func(f Facts) { f["docker"] = "denied" }, "Bad User", Upgrades, "docker", "<ssh-user>"},
 		{"docker down", func(f Facts) { f["docker"] = "down" }, "pabu", Upgrades, "docker", "systemctl enable --now docker"},
 		{"docker via sudo", func(f Facts) { f["docker"] = "sudo" }, "pabu", Upgrades, "", ""},
-		{"config links", func(f Facts) { f["config_links"] = "yes" }, "pabu", Upgrades, "config_links", "find /opt/pangolin/config -type l"},
+		{"config links", func(f Facts) { f["config_links"] = "yes" }, "pabu", Upgrades, "config_links", "find /opt/pangolin/config ! -type d ! -type f"},
 		{"config unknown", func(f Facts) { delete(f, "config_links") }, "pabu", Upgrades, "config_links", "NOPASSWD"},
 		{"no write", func(f Facts) { f["stack_write"] = "no" }, "pabu", Upgrades, "stack_write", "NOPASSWD"},
 		{"full disk", func(f Facts) { f["opt_free"] = "1000" }, "pabu", Upgrades, "disk", "df -h /opt"},

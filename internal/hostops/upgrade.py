@@ -4,8 +4,10 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import posixpath
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 
@@ -15,6 +17,60 @@ backup = root / ".pabu" / job
 override = Path("docker-compose.override.yml")
 marker = "# Managed by PABU\nservices:\n  pangolin:\n    image: fosrl/pangolin:"
 db = Path("config/db/db.sqlite")
+
+
+# stock-links:begin
+def stock_link(rel, target):
+    # Mirrors backup.stockLink (F12). It returns the stack path a CrowdSec
+    # hub link must point at, "" for a data link to a file the image ships,
+    # or None for any other link.
+    try:
+        size = len(target.encode("utf-8"))
+    except UnicodeEncodeError:
+        return None
+    if not 0 < size <= 100 or any(ord(c) < 32 or 127 <= ord(c) < 160 for c in target):
+        return None
+    if not rel.startswith("config/crowdsec/"):
+        return None
+    parent, base = rel.rsplit("/", 1)
+    if parent == "config/crowdsec/db" and target == "/staging/var/lib/crowdsec/data/" + base and not base.startswith("crowdsec.db"):
+        return ""
+    if target.startswith("/"):
+        clean = "/" + posixpath.normpath(target).lstrip("/")
+        if not clean.startswith("/etc/crowdsec/"):
+            return None
+        resolved = "config/crowdsec" + clean[len("/etc/crowdsec"):]
+    else:
+        resolved = posixpath.normpath(posixpath.join(parent, target))
+    if not resolved.startswith("config/crowdsec/") or resolved == rel:
+        return None
+    return resolved
+
+
+def stock_link_ok(top, rel):
+    # A hub link must point at a plain file or folder of the same stack, with
+    # no link on the way. top is the stack folder, rel a path inside it.
+    resolved = stock_link(rel, os.readlink(os.path.join(top, rel)))
+    if resolved is None:
+        return False
+    if resolved == "":
+        return True
+    target = os.path.join(top, resolved)
+    if os.path.realpath(target) != os.path.join(os.path.realpath(top), resolved):
+        return False
+    try:
+        mode = os.lstat(target).st_mode
+    except OSError:
+        return False
+    return stat.S_ISREG(mode) or stat.S_ISDIR(mode)
+# stock-links:end
+
+
+def config_tree():
+    # Everything under config/, without following links.
+    for top, dirs, files in os.walk("config"):
+        for name in sorted(dirs) + sorted(files):
+            yield Path(top, name)
 
 
 def check(condition):
@@ -73,8 +129,11 @@ def inspect_tree():
     # Everything snapshot() copies must be a plain file or folder. Measure it
     # so a full disk or a symbolic link is caught before Pangolin stops.
     size = 0
-    for path in [*snapshot_files(), *Path("config").rglob("*")]:
-        check(not path.is_symlink())
+    for path in [*snapshot_files(), *config_tree()]:
+        if path.is_symlink():
+            # Only CrowdSec's stock links, and only inside config/crowdsec.
+            check(stock_link_ok(".", str(path)))
+            continue
         if path.is_dir():
             continue
         check(path.is_file())
@@ -101,8 +160,13 @@ def snapshot():
             shutil.copytree(path, backup / path, symlinks=True)
         else:
             shutil.copy2(path, backup / path)
-    for path in [*files, *Path("config").rglob("*")]:
-        check(not path.is_symlink())
+    for path in [*files, *config_tree()]:
+        if path.is_symlink():
+            check(stock_link_ok(".", str(path)))
+            target = os.readlink(path)
+            check(os.readlink(backup / path) == target)
+            manifest[str(path)] = "link:" + target
+            continue
         info = path.stat()
         owners[str(path)] = [info.st_uid, info.st_gid, info.st_mode & 0o7777]
         if path.is_dir():
@@ -143,7 +207,7 @@ def restore(previous):
             override.unlink()
     else:
         override.write_text(previous)
-    restored = {str(p) for p in Path("config").rglob("*") if not p.is_dir()}
+    restored = {str(p) for p in config_tree() if p.is_symlink() or not p.is_dir()}
     check(restored == {name for name in manifest if name.startswith("config/")})
     for name, (uid, gid, mode) in owners.items():
         path = Path(name)
@@ -153,7 +217,9 @@ def restore(previous):
         os.chown(path, uid, gid)
         os.chmod(path, mode)
     for name, digest in manifest.items():
-        if Path(name) != override:
+        if digest.startswith("link:"):
+            check(Path(name).is_symlink() and os.readlink(name) == digest[5:])
+        elif Path(name) != override:
             check(checksum(Path(name)) == digest)
     os.sync()
 
