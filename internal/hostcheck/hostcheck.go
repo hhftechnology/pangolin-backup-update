@@ -109,6 +109,7 @@ for s in (p.get("services") or {}).values():
       if src!=d and not src.startswith(d+"/"): out+=1
 print("named_volumes="+("yes" if named else "no"))
 print("outside_mounts=%d"%min(out,999))' "$d" 2>/dev/null
+  $R docker compose --project-directory "$d" "$@" config --format json 2>/dev/null | $R python3 -I -c '` + StackLinksProgram + `' "$d" probe 2>/dev/null
 fi
 db="$d/config/db/db.sqlite"
 if [ -f "$db" ] && [ -r "$db" ] && [ -r "$d/config/db" ]; then v db readable
@@ -493,6 +494,20 @@ func Evaluate(f Facts, user string) Result {
 	} else if f["named_volumes"] == "" {
 		mounts.Detail = "Could not read the stack's Compose mounts. The move checks them again before it changes anything."
 	}
+	// Moves keep CrowdSec's stock hub and data links and refuse every other
+	// link, device, pipe or socket. Only a confirmed one blocks here, since
+	// the move step checks again before it stops anything.
+	stackLinks := Check{ID: "stack_links", Label: "Only CrowdSec's own links in " + dir, OK: f["stack_links"] != "other"}
+	switch f["stack_links"] {
+	case "other":
+		stackLinks.Detail = dir + " holds a link, device, pipe or socket that a move can't copy safely. Moves keep only the links CrowdSec's stock image makes in its config and data folders."
+		stackLinks.Fix = "List them with: sudo find " + dir + " ! -type d ! -type f   then replace each with the real file or folder, or move it out of " + dir + "."
+	case "crowdsec":
+		stackLinks.Detail = "CrowdSec's own hub and data links are kept as they are"
+	case "none":
+	default:
+		stackLinks.Detail = "Could not inspect the links in " + dir + ". The move checks them again before it changes anything."
+	}
 	backupMounts := Check{ID: mounts.ID, Label: mounts.Label, OK: true}
 	if confirmed {
 		backupMounts.Detail = mounts.Detail + " Backups don't include that data, so back it up separately."
@@ -520,7 +535,10 @@ func Evaluate(f Facts, user string) Result {
 		write.Fix = fix
 	}
 	links := Check{ID: "config_links", Label: "No symbolic links in " + dir + "/config", OK: f["config_links"] == "no"}
-	if f["config_links"] == "yes" {
+	if f["config_links"] == "yes" && f["stack_links"] == "crowdsec" {
+		links.Detail = "These are CrowdSec's own hub and data links. Moves keep them, but backups and the pre-update snapshot can't copy links yet."
+		links.Fix = "List them with: sudo find " + dir + "/config -type l   Moves still work. Back up CrowdSec's folders separately until backups support its links."
+	} else if f["config_links"] == "yes" {
 		links.Detail = "The pre-update snapshot cannot copy symbolic links safely"
 		links.Fix = "List them with: sudo find " + dir + "/config -type l   then replace each with the real file or folder."
 	} else if !links.OK {
@@ -569,7 +587,7 @@ func Evaluate(f Facts, user string) Result {
 	features := map[string]Feature{
 		Backups:              feature(stack, db, python, sqliteFor(DatabaseNeedsSudo(f)), backupLinks, backupMounts),
 		Upgrades:             feature(nonRoot, stack, db, python, sqliteFor(NeedsSudo(f)), docker, compose, write, links, space("disk", "Free space for the pre-update snapshot", "config_bytes", 2)),
-		MigrationSource:      feature(nonRoot, sudoCheck, stack, mounts, movePython, bash, tools, docker, moveCompose, tar, staging("source", parent+"/.pabu-source"), space("disk", "Free space for the stack copy", "stack_bytes", 2)),
+		MigrationSource:      feature(nonRoot, sudoCheck, stack, mounts, stackLinks, movePython, bash, tools, docker, moveCompose, tar, staging("source", parent+"/.pabu-source"), space("disk", "Free space for the stack copy", "stack_bytes", 2)),
 		MigrationDestination: feature(nonRoot, sudoCheck, empty, movePython, bash, tools, docker, moveCompose, tar, ss, ports, staging("stage", parent+"/.pabu-stage"), freeDest),
 	}
 	return Result{OS: osName, Family: family, Features: features}

@@ -54,6 +54,10 @@ func (e *inventoryEndpoints) runManagedMove(ctx context.Context, p movePlan, sou
 	executeMove(ctx, p, src, dst, newMoveDNS(token), probe, report)
 }
 
+// sourceLinksStage names the source check's refusal of a link, device, pipe
+// or socket, so the owner sees why before anything stops.
+const sourceLinksStage = "Source folder holds a link, device, pipe or socket a move can't copy. Moves keep only CrowdSec's own links. Review Hosts & DNS."
+
 func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns moveProvider, probe func(string) bool, report func(moveStatus)) {
 	status := moveStatus{Running: true}
 	step := func(s string) { status.Stage = s; report(status) }
@@ -70,7 +74,11 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 		report(status)
 	}()
 	step("Source layout, running services and free space")
-	size := measureMove(src, sourceCheck)
+	size, exit := measureMoveStatus(src, sourceCheck)
+	if exit == sourceLinksRefused {
+		step(sourceLinksStage)
+		return
+	}
 	if size <= 0 || size > 1<<60 {
 		return
 	}

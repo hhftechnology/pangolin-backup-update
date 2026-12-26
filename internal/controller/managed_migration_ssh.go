@@ -114,15 +114,30 @@ func (b *moveBuffer) Write(p []byte) (int, error) {
 }
 
 func measureMove(h moveHost, command string) int64 {
+	n, _ := measureMoveStatus(h, command)
+	return n
+}
+
+// sourceLinksRefused is the source check's exit status for a link, device,
+// pipe or socket that a move can't copy (hostcheck.StackLinksProgram).
+const sourceLinksRefused = 3
+
+// measureMoveStatus also returns the script's exit status when it failed,
+// or -1 when the failure carried none.
+func measureMoveStatus(h moveHost, command string) (int64, int) {
 	var b moveBuffer
-	if h.run(command, nil, &b) != nil {
-		return -1
+	if err := h.run(command, nil, &b); err != nil {
+		var exit interface{ ExitStatus() int }
+		if errors.As(err, &exit) {
+			return -1, exit.ExitStatus()
+		}
+		return -1, -1
 	}
 	n, err := strconv.ParseInt(strings.TrimSpace(b.String()), 10, 64)
 	if err != nil {
-		return -1
+		return -1, -1
 	}
-	return n
+	return n, 0
 }
 
 func copyMove(src, dst moveHost) bool {

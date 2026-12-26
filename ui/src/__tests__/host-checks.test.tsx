@@ -132,4 +132,14 @@ describe('prerequisite notes', () => {
     } as unknown as Parameters<typeof noteChecks>[0]
     expect(noteChecks(check, ['backups', 'migrationSource'])).toEqual([note])
   })
+
+  it('says a move keeps CrowdSec’s own links', async () => {
+    const { noteChecks } = await import('../host-checks')
+    const note = { id: 'stack_links', label: 'Only CrowdSec’s own links in /opt/pangolin', ok: true, detail: 'CrowdSec’s own hub and data links are kept as they are' }
+    const check = {
+      os: 'ubuntu 24.04', family: 'debian', checkedAt: '2026-12-26T00:00:00Z',
+      features: { migrationSource: { ready: true, checks: [note, { id: 'tar', label: 'GNU tar', ok: true, detail: 'Found' }] } },
+    } as unknown as Parameters<typeof noteChecks>[0]
+    expect(noteChecks(check, ['migrationSource'])).toEqual([note])
+  })
 })

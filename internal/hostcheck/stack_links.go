@@ -1,0 +1,72 @@
+package hostcheck
+
+// StackLinksProgram classifies every entry of a Pangolin folder that is not
+// a plain file or folder (F12). CrowdSec's stock image puts links into the
+// folders a stack bind-mounts at /etc/crowdsec and /var/lib/crowdsec/data,
+// so a stock CrowdSec folder has links that a move must keep. Exactly two
+// kinds are supported, and only inside a folder that a crowdsecurity/crowdsec
+// service bind-mounts there from inside the Pangolin folder:
+//
+//   - hub links: a link whose target, read as the container sees it, stays
+//     inside the same mount and names a plain file or folder there, with no
+//     link anywhere on its path (cscli enables hub items this way);
+//   - data links: a link directly in the data mount whose target is
+//     /staging/var/lib/crowdsec/data/ followed by its own name, which the
+//     image's start script makes for files it ships (never the database).
+//
+// Every other link (dangling, outside its mount, through another link,
+// into another mount, or anywhere else in the folder) and every device,
+// pipe or socket is unsupported, so the move refuses it. It reads docker
+// compose config JSON on stdin and takes the folder and a mode, probe or
+// move, and optionally the folder the stack will live in, for a staged copy
+// whose Compose file names its final path. A probe prints stack_links=none, crowdsec, other or unknown; a move
+// exits 3 when anything is unsupported or unreadable. It only reads, and
+// holds no single quote, so scripts can quote it.
+const StackLinksProgram = `
+import json,os,stat,sys
+d=os.path.realpath(sys.argv[1]);mode=sys.argv[2]
+alias=sys.argv[3] if len(sys.argv)>3 else ""
+p=json.load(sys.stdin)
+roots=[]
+for name,s in (p.get("services") or {}).items():
+  ref=(s.get("image") or "").split("@")[0].rsplit("/",1)
+  repo=ref[0]+"/"+ref[-1].split(":")[0] if len(ref)==2 else ""
+  if repo!="crowdsecurity/crowdsec" and not repo.endswith("/crowdsecurity/crowdsec"): continue
+  for m in s.get("volumes") or []:
+    if isinstance(m,dict) and m.get("type")=="bind" and m.get("target") in ("/etc/crowdsec","/var/lib/crowdsec/data"):
+      src=m.get("source") or "/"
+      if alias and (src==alias or src.startswith(alias+"/")): src=d+src[len(alias):]
+      src=os.path.realpath(src)
+      if src.startswith(d+"/") and os.path.isdir(src): roots.append((src,m["target"]))
+roots.sort(key=lambda r:-len(r[0]))
+def inside(path,root): return path==root or path.startswith(root+"/")
+def supported(path,top):
+  root=next((r for r in roots if inside(path,r[0])),None)
+  if root is None: return False
+  target=os.readlink(path)
+  name=os.path.basename(path)
+  if root[1]=="/var/lib/crowdsec/data" and top==root[0] and target=="/staging/var/lib/crowdsec/data/"+name and not name.startswith("crowdsec.db"): return True
+  if os.path.isabs(target):
+    target=os.path.normpath(target)
+    if not inside(target,root[1]): return False
+    host=root[0]+target[len(root[1]):]
+  else:
+    host=os.path.normpath(os.path.join(top,target))
+  if not inside(host,root[0]) or os.path.realpath(host)!=host: return False
+  try: st=os.lstat(host)
+  except OSError: return False
+  return stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)
+errors=[]
+links=other=0
+for top,dirs,files in os.walk(d,onerror=errors.append):
+  for name in dirs+files:
+    try: st=os.lstat(os.path.join(top,name))
+    except OSError as e:
+      errors.append(e); continue
+    if stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode): continue
+    if stat.S_ISLNK(st.st_mode) and supported(os.path.join(top,name),top): links+=1
+    else: other+=1
+if mode=="probe":
+  print("stack_links="+("unknown" if errors else "other" if other else "crowdsec" if links else "none"))
+elif errors or other: sys.exit(3)
+`
