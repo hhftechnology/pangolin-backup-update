@@ -225,7 +225,11 @@ func (e *settingsEndpoints) acceptsMutation(r *http.Request) bool {
 		origin = canonicalOriginString(scheme + r.Host)
 	}
 	origins := r.Header.Values("Origin")
-	return origin != "" && len(origins) == 1 && canonicalOriginString(origins[0]) == origin
+	if origin == "" || len(origins) != 1 {
+		return false
+	}
+	got, exact := exactOrigin(origins[0])
+	return exact && got == origin
 }
 
 func (e *settingsEndpoints) expectedOriginHint() string {
