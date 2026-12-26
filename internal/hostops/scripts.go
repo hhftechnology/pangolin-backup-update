@@ -94,6 +94,8 @@ assert db.execute('pragma page_count').fetchone()[0]>0
 print('ready')
 PY`
 
+// SnapshotSQLite streams an online SQLite backup of at most 64 MiB. It exits
+// 3, before writing anything, when the database is larger.
 const SnapshotSQLite = `python3 -I - <<'PY'
 import os,sqlite3,tempfile,sys,shutil,time
 p='/opt/pangolin/config/db/db.sqlite'
@@ -101,12 +103,21 @@ if os.path.realpath(p)!=p or not os.path.isfile(p): raise ValueError()
 src=sqlite3.connect('file:'+p+'?mode=ro',uri=True,timeout=3)
 end=time.monotonic()+120
 size=src.execute('pragma page_size').fetchone()[0]
+class TooLarge(Exception): pass
 def check(code,left,total):
- if time.monotonic()>end or total*size>67108864: raise ValueError()
+ if total*size>67108864: raise TooLarge()
+ if time.monotonic()>end: raise ValueError()
+try:
+ check(0,0,src.execute('pragma page_count').fetchone()[0])
+except TooLarge:
+ sys.exit(3)
 with tempfile.TemporaryDirectory() as work:
  f=work+'/snapshot'
  dst=sqlite3.connect(f)
- src.backup(dst,pages=256,progress=check)
+ try:
+  src.backup(dst,pages=256,progress=check)
+ except TooLarge:
+  sys.exit(3)
  dst.close()
  with open(f,'rb') as data: shutil.copyfileobj(data,sys.stdout.buffer)
 PY`

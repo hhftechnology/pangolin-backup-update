@@ -19,6 +19,8 @@ var (
 	errCapturePrereq     = errors.New("backup prerequisites missing")
 	errCaptureDatabase   = errors.New("database snapshot failed")
 	errCaptureSize       = errors.New("backup exceeds the archive size limit")
+	// errCaptureRemoteSize is the VPS's own 64 MiB snapshot limit.
+	errCaptureRemoteSize = fmt.Errorf("the VPS database is larger than the 64 MiB a backup over SSH carries: %w", errCaptureSize)
 	errCaptureSeal       = errors.New("encrypted archive could not be written")
 )
 
@@ -38,7 +40,7 @@ var captureFailures = map[string]captureFailure{
 	"prerequisites":      {Message: "The VPS is missing something backups need.", Next: "Run Check prerequisites in Hosts & DNS, install what it lists, then back up again."},
 	"database":           {Message: "The Pangolin database snapshot could not be read or failed its integrity check.", Next: "Run Check prerequisites, and check that Pangolin's SQLite database is readable by the backup user or helper."},
 	"stack_files":        {Message: "The Pangolin folder files (Compose file, .env and config) could not be copied.", Next: "Check that docker-compose.yml and config/config.yml exist in the saved Pangolin folder, then back up again."},
-	"size_limit":         {Message: "The backup is larger than the archive size limit.", Next: "Raise PABU_MAX_ARCHIVE_MB, or remove large files from the Pangolin config folder."},
+	"size_limit":         {Message: "The backup is larger than the archive size limit.", Next: "Raise PABU_MAX_ARCHIVE_MB (up to 2048), or remove large files from the Pangolin config folder. A backup over SSH also carries at most 64 MiB of database."},
 	"timeout":            {Message: "The backup took longer than the capture time limit.", Next: "Check the VPS's connection and load, then back up again."},
 	"seal":               {Message: "The encrypted archive could not be written to the vault.", Next: "Check free space and permissions of the vault folder, then back up again."},
 	"unknown":            {Message: "The backup did not finish.", Next: "Check Activity and the controller logs, then back up again."},
@@ -59,7 +61,7 @@ func classifyCapture(err error) captureFailure {
 		reason = "busy"
 	case errors.Is(err, errCaptureEnrollment):
 		reason = "enrollment_changed"
-	case errors.Is(err, errCaptureSize), errors.Is(err, backup.ErrStackTooLarge):
+	case errors.Is(err, errCaptureSize), errors.Is(err, backup.ErrSizeLimit):
 		reason = "size_limit"
 	case errors.Is(err, errCapturePrereq):
 		reason = "prerequisites"
@@ -74,6 +76,20 @@ func classifyCapture(err error) captureFailure {
 	}
 	f := captureFailures[reason]
 	f.Reason = reason
+	if errors.Is(err, errCaptureRemoteSize) {
+		f.Message = "The Pangolin database on the VPS is larger than the 64 MiB a backup over SSH can carry."
+		f.Next = "Make the database smaller, for example by pruning old logs in Pangolin, then back up again."
+	}
+	return f
+}
+
+// withLimit names the configured archive size limit in a size_limit
+// failure, so the dashboard and alerts say which limit was reached.
+func (f captureFailure) withLimit(maxBytes int64) captureFailure {
+	if f.Reason == "size_limit" && f.Message == captureFailures["size_limit"].Message && maxBytes > 0 {
+		f.Message = fmt.Sprintf("The backup is larger than the %d MiB archive size limit.", maxBytes>>20)
+		f.Next = fmt.Sprintf("Raise PABU_MAX_ARCHIVE_MB above %d (up to 2048), or remove large files from the Pangolin config folder, then back up again.", maxBytes>>20)
+	}
 	return f
 }
 

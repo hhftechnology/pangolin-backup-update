@@ -17,7 +17,7 @@ var ErrStackFiles = errors.New("the Pangolin stack files could not be copied int
 
 // ErrStackTooLarge reports stack files beyond the archive size or file limit.
 // It is returned together with ErrStackFiles.
-var ErrStackTooLarge = errors.New("the Pangolin stack files exceed the archive size limit")
+var ErrStackTooLarge = fmt.Errorf("the Pangolin stack files exceed the archive size limit: %w", ErrSizeLimit)
 
 // stackFile reports whether a member of the remote stack stream belongs in a
 // recovery bundle. Pangolin's live database is captured separately.
