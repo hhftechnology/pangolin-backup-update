@@ -58,6 +58,10 @@ func (e *inventoryEndpoints) runManagedMove(ctx context.Context, p movePlan, sou
 // or socket, so the owner sees why before anything stops.
 const sourceLinksStage = "Source folder holds a link, device, pipe or socket a move can't copy. Moves keep only CrowdSec's own links. Review Hosts & DNS."
 
+// localProofStage says the destination's address answered, but only the
+// destination itself saw it, so public reachability is unverified.
+const localProofStage = "The destination's public IPv4 answered only from the destination itself, so reachability from the Internet is unverified. Allow TCP 443 on the destination from the source's public IPv4 while the move checks it, then try again."
+
 func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns moveProvider, probe func(string) bool, report func(moveStatus)) {
 	status := moveStatus{Running: true}
 	step := func(s string) { status.Stage = s; report(status) }
@@ -114,7 +118,12 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 		return
 	}
 	step("Proving the destination's public IPv4 reaches it")
-	if !p.proveDestination(ctx, dst) {
+	switch p.proveDestination(ctx, src, dst) {
+	case proofIndependent:
+	case proofLocalOnly:
+		step(localProofStage)
+		return
+	default:
 		return
 	}
 	step("Stopping source services")
