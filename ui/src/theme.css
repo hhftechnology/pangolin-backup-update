@@ -2,3 +2,40 @@
 
 html { color-scheme: light; }
 html.dark { color-scheme: dark; }
+
+/*
+ * Touch targets (audit F09). A finger needs at least 44 x 44 CSS px
+ * (WCAG 2.5.5). Touch screens and phone-width windows get that minimum on
+ * every control; a mouse or trackpad keeps the compact YADS sizes. These
+ * rules sit outside the YADS layers, so they win over its size utilities
+ * without changing the pinned YADS sources. Checkboxes keep their drawn
+ * size; their label row is the target.
+ */
+:root { --pabu-touch-target: 44px; }
+
+@media (pointer: coarse), (max-width: 640px) {
+  button,
+  select,
+  summary,
+  [role="button"],
+  [role="tab"],
+  [role="radio"],
+  [role="combobox"],
+  [role="menuitem"],
+  [role="option"],
+  nav a[href],
+  [role="dialog"] a[href],
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]) {
+    min-height: var(--pabu-touch-target);
+  }
+
+  button,
+  summary,
+  [role="button"],
+  [role="tab"],
+  [role="radio"],
+  [role="combobox"],
+  [role="menuitem"] {
+    min-width: var(--pabu-touch-target);
+  }
+}
