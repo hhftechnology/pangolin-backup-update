@@ -472,8 +472,12 @@ func (e *stagedArchiveEndpoints) finishStageArchive(ctx context.Context, id, dig
 	return e.db.FinishStageArchive(ctx, id, digest, now)
 }
 
+// captureMaxEntries bounds the files and folders in a manual or scheduled
+// backup. PABU_MAX_ARCHIVE_MB does not change it.
+const captureMaxEntries = 1000
+
 func (e *stagedArchiveEndpoints) publishDetailed(ctx context.Context, id string) (_ string, _ string, resultErr error) {
-	limits := backup.Limits{MaxBytes: e.maxArchiveBytes(), MaxFiles: 1000}
+	limits := backup.Limits{MaxBytes: e.maxArchiveBytes(), MaxFiles: captureMaxEntries}
 	stage := e.config.StageDirectory
 	if e.config.SQLiteSourceDirectory != "" {
 		workspace, err := os.MkdirTemp(stage, ".pabu-capture-")
