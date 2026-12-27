@@ -81,6 +81,29 @@ func TestClientAddressReadsOnlyTrustedHops(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", name, got, c.want)
 		}
 	}
+	// Authorization sees which answers are only the nearest-proxy fallback.
+	for name, c := range map[string]struct {
+		r        *http.Request
+		want     string
+		resolved bool
+	}{
+		"public client":     {req("10.0.0.2:1", "1.1.1.1, 198.51.100.7"), "198.51.100.7", true},
+		"all hops trusted":  {req("10.0.0.2:1", "10.0.0.8, 10.0.0.9"), "10.0.0.8", true},
+		"untrusted peer":    {req("203.0.113.5:1", "10.0.0.9"), "203.0.113.5", true},
+		"17 hops":           {req("10.0.0.2:1", strings.Repeat("10.0.0.2, ", 16)+"198.51.100.7"), "10.0.0.2", false},
+		"too large":         {req("10.0.0.2:1", strings.Repeat(" ", 1100)+"198.51.100.7"), "10.0.0.2", false},
+		"garbage mid-chain": {req("10.0.0.2:1", "198.51.100.7, bogus, 10.0.0.9"), "10.0.0.9", false},
+		"zone":              {req("10.0.0.2:1", "fe80::1%eth0"), "10.0.0.2", false},
+		"no header":         {req("10.0.0.2:1"), "10.0.0.2", false},
+	} {
+		got, resolved := resolvedClientAddress(c.r, proxies)
+		if got.String() != c.want || resolved != c.resolved {
+			t.Errorf("%s: got %v %v, want %s %v", name, got, resolved, c.want, c.resolved)
+		}
+	}
+	if _, resolved := resolvedClientAddress(req("not-an-address"), proxies); resolved {
+		t.Error("an unreadable peer resolved")
+	}
 	if got := limiterIdentity(req("[2001:db8::1]:1"), nil); got != "2001:db8::/64" {
 		t.Fatalf("ipv6 identity %q", got)
 	}

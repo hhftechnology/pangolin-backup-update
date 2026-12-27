@@ -25,8 +25,10 @@ func (e *settingsEndpoints) privateNotificationReview(r *http.Request) bool {
 			}
 		}
 	}
-	client, err := netip.ParseAddr(clientAddress(r, e.trustedProxies))
-	if err != nil || !client.IsLoopback() && !client.IsPrivate() && !tailnetIPv4.Contains(client) {
+	// An unreadable chain resolves to the proxy's own private address,
+	// which would let a public client in; refuse it instead.
+	client, resolved := resolvedClientAddress(r, e.trustedProxies)
+	if !resolved || !client.IsLoopback() && !client.IsPrivate() && !tailnetIPv4.Contains(client) {
 		return false
 	}
 	requestOrigin := effectiveRequestOrigin(r, e.trustedProxies)
