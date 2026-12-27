@@ -26,7 +26,7 @@ var stockLinks = map[string]string{
 
 func TestStockLinkRules(t *testing.T) {
 	for name, target := range stockLinks {
-		if _, _, ok := stockLink(name, target); !ok {
+		if _, _, _, ok := stockLink(name, target); !ok {
 			t.Errorf("refused stock link %s -> %s", name, target)
 		}
 	}
@@ -51,7 +51,7 @@ func TestStockLinkRules(t *testing.T) {
 		"invalid UTF-8":              {"config/crowdsec/x", "/etc/crowdsec/hub/\xff"},
 		"too long":                   {"config/crowdsec/x", "/etc/crowdsec/hub/" + strings.Repeat("a", 90)},
 	} {
-		if _, _, ok := stockLink(c.at, c.target); ok {
+		if _, _, _, ok := stockLink(c.at, c.target); ok {
 			t.Errorf("%s: accepted %s -> %s", name, c.at, c.target)
 		}
 	}

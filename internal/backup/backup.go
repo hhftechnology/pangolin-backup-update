@@ -159,7 +159,7 @@ func Create(dst io.Writer, stagedDir string, limits Limits) (m Manifest, err err
 			if entry.Link, err = root.Readlink(native); err != nil {
 				return fmt.Errorf("read staged link: %w", err)
 			}
-			if _, _, ok := stockLink(name, entry.Link); !ok {
+			if _, _, _, ok := stockLink(name, entry.Link); !ok {
 				return fmt.Errorf("staging contains a link or special file: %w", ErrUnsupportedLink)
 			}
 			entry.Mode = stockLinkMode
@@ -403,7 +403,7 @@ func read(src io.Reader, limits Limits, root *os.Root) (_ Manifest, err error) {
 		case tar.TypeSymlink:
 			// Checked against the whole manifest at its end, since a hub
 			// link may come before the file it points at.
-			if _, _, ok := stockLink(entryName, header.Linkname); !ok {
+			if _, _, _, ok := stockLink(entryName, header.Linkname); !ok {
 				return Manifest{}, ErrUnsupportedLink
 			}
 			if entry.Size != 0 || entry.Mode != stockLinkMode {

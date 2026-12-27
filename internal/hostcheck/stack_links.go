@@ -9,7 +9,10 @@ package hostcheck
 //
 //   - hub links: a link whose target, read as the container sees it, stays
 //     inside the same mount and names a plain file or folder there, with no
-//     link anywhere on its path (cscli enables hub items this way);
+//     link anywhere on its path (cscli enables hub items this way). The
+//     target is walked one part at a time, as the kernel reads it, without
+//     climbing out of the mount, so a ".." after a link cannot hide an
+//     escape that cleaning the target as text would miss;
 //   - data links: a link directly in the data mount whose target is
 //     /staging/var/lib/crowdsec/data/ followed by its own name, which the
 //     image's start script makes for files it ships (never the database).
@@ -40,18 +43,31 @@ for name,s in (p.get("services") or {}).items():
       if src.startswith(d+"/") and os.path.isdir(src): roots.append((src,m["target"]))
 roots.sort(key=lambda r:-len(r[0]))
 def inside(path,root): return path==root or path.startswith(root+"/")
+def plain_dir(path):
+  try: return stat.S_ISDIR(os.lstat(path).st_mode)
+  except OSError: return False
 def supported(path,top):
   root=next((r for r in roots if inside(path,r[0])),None)
   if root is None: return False
   target=os.readlink(path)
   name=os.path.basename(path)
   if root[1]=="/var/lib/crowdsec/data" and top==root[0] and target=="/staging/var/lib/crowdsec/data/"+name and not name.startswith("crowdsec.db"): return True
+  parts=target.split("/");host=top
   if os.path.isabs(target):
-    target=os.path.normpath(target)
-    if not inside(target,root[1]): return False
-    host=root[0]+target[len(root[1]):]
-  else:
-    host=os.path.normpath(os.path.join(top,target))
+    want=root[1].split("/")[1:]
+    while want and parts:
+      part=parts.pop(0)
+      if part in ("","."): continue
+      if part!=want.pop(0): return False
+    if want: return False
+    host=root[0]
+  for i,part in enumerate(parts):
+    if part in ("","."): continue
+    if part=="..":
+      if host==root[0]: return False
+      host=os.path.dirname(host); continue
+    host=host+"/"+part
+    if i<len(parts)-1 and not plain_dir(host): return False
   if not inside(host,root[0]) or os.path.realpath(host)!=host: return False
   try: st=os.lstat(host)
   except OSError: return False

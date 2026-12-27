@@ -79,7 +79,7 @@ func ExtractStackFiles(ctx context.Context, r io.Reader, stage string, maxBytes 
 		local := filepath.FromSlash(name)
 		switch hdr.Typeflag {
 		case tar.TypeSymlink:
-			if _, _, ok := stockLink(name, hdr.Linkname); !ok {
+			if _, _, _, ok := stockLink(name, hdr.Linkname); !ok {
 				return fmt.Errorf("%w: %w", ErrStackFiles, ErrUnsupportedLink)
 			}
 			entries = append(entries, Entry{Path: name, Link: hdr.Linkname, Mode: stockLinkMode})
