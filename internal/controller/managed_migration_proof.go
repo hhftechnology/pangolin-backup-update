@@ -160,7 +160,16 @@ func (p movePlan) proveDestination(ctx context.Context, src, dst moveHost) proof
 				return proofFailed
 			}
 			if l.err == nil && l.out == "outside" {
-				return proofIndependent
+				// The outside read already proves the address, but the
+				// source's read must end before the move goes on: the next
+				// steps run commands on the same source, so a read still running
+				// would overlap them. One that never ends fails closed.
+				select {
+				case <-peer:
+					return proofIndependent
+				case <-deadline:
+					return proofFailed
+				}
 			}
 			select {
 			case got := <-peer:

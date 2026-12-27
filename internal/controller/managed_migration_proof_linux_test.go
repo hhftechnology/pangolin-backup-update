@@ -206,3 +206,57 @@ func TestMoveStopsOnALocalOnlyProof(t *testing.T) {
 		}
 	})
 }
+
+// slowPeerHost is a source whose read of the destination's nonce ends only
+// when released.
+type slowPeerHost struct {
+	*fakeMoveHost
+	release chan struct{}
+	ended   chan struct{}
+}
+
+func (h slowPeerHost) run(cmd string, in io.Reader, out io.Writer) error {
+	if cmd != readPeerProof {
+		return h.fakeMoveHost.run(cmd, in, out)
+	}
+	<-h.release
+	close(h.ended)
+	return io.ErrUnexpectedEOF
+}
+
+// An outside read proves the address, but the proof still waits for the
+// source's own read to end, so it never overlaps the move's next steps on the
+// source. A read that never ends fails the proof once the cleanup wait runs
+// out.
+func TestProofWaitsForTheSourceRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dst := &fakeMoveHost{hold: 20 * time.Second}
+		src := slowPeerHost{fakeMoveHost: &fakeMoveHost{}, release: make(chan struct{}), ended: make(chan struct{})}
+		p := proofPlan(dst)
+		go func() {
+			time.Sleep(25 * time.Second)
+			close(src.release)
+		}()
+		if got := p.proveDestination(t.Context(), src, dst); got != proofIndependent {
+			t.Fatalf("proof %v, want %v", got, proofIndependent)
+		}
+		select {
+		case <-src.ended:
+		default:
+			t.Fatal("proof returned while the source was still reading")
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		dst := &fakeMoveHost{hold: 20 * time.Second}
+		src := slowPeerHost{fakeMoveHost: &fakeMoveHost{}, release: make(chan struct{}), ended: make(chan struct{})}
+		p := proofPlan(dst)
+		start := time.Now()
+		got := p.proveDestination(t.Context(), src, dst)
+		took := time.Since(start)
+		close(src.release)
+		<-src.ended
+		if got != proofFailed || took < proofCleanup || took > proofCleanup+time.Second {
+			t.Fatalf("proof %v after %v", got, took)
+		}
+	})
+}
