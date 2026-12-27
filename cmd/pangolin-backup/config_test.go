@@ -47,6 +47,9 @@ func TestCheckConfigMatchesStartup(t *testing.T) {
 		"audit retention":           {{"PABU_AUDIT_RETENTION", "many"}},
 		"trusted proxies unbounded": {{"PABU_TRUSTED_PROXIES", "0.0.0.0/0"}},
 		"backup schedule weekdays":  {{"PABU_BACKUP_TIME", "02:00"}, {"PABU_BACKUP_TIMEZONE", "UTC"}, {"PABU_BACKUP_WEEKDAYS", "Funday"}},
+		"audit retention too small": {{"PABU_AUDIT_RETENTION", "1"}},
+		"audit retention too large": {{"PABU_AUDIT_RETENTION", "20000"}},
+		"ui directory missing":      {{"PABU_UI_DIRECTORY", "/nonexistent/pabu-ui"}},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

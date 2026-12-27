@@ -457,7 +457,7 @@ func Evaluate(f Facts, user string) Result {
 		if version == "" {
 			version = "on this VPS"
 		}
-		moveCompose.Detail = "Docker Compose " + version + " can't wait for services itself, so moves start the existing containers and then check, for up to 3 minutes, that the same containers are running and healthy where they have a health check. Installing Docker's own Compose plugin is not needed."
+		moveCompose.Detail = "Docker Compose " + version + " can't wait for services itself, so moves check for up to 3 minutes that containers are running and healthy where they have a health check. Rolling back the source starts its existing containers and requires the same ones; the destination's containers are created with up -d. Installing Docker's own Compose plugin is not needed."
 	}
 	ports := Check{ID: "ports", Label: "Ports 80, 443, 51820 and 21820 available", OK: f["ports"] == "free"}
 	if !ports.OK {

@@ -119,8 +119,12 @@ func measureMove(h moveHost, command string) int64 {
 }
 
 // sourceLinksRefused is the source check's exit status for a link, device,
-// pipe or socket that a move can't copy (hostcheck.StackLinksProgram).
-const sourceLinksRefused = 3
+// pipe or socket that a move can't copy, and sourceLinksUnread its status for
+// an entry it could not read (hostcheck.StackLinksProgram).
+const (
+	sourceLinksRefused = 3
+	sourceLinksUnread  = 4
+)
 
 // measureMoveStatus also returns the script's exit status when it failed,
 // or -1 when the failure carried none.

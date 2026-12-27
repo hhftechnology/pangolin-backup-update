@@ -224,15 +224,25 @@ starts at the then-current Activity tail. Use one controller per state database.
 
 #### What a notice says
 
-Each notice names the event code (`action`), its time and a fixed title, and
-carries a fixed next step (`details.nextStep`). Nothing is copied from the
-audit subject except allowlisted codes: a failed backup's reason (`reason`, such
-as `size_limit`), and for `pangolin_upgrade_finished` and `migration_finished`
-the final state (`details.outcome`, such as `rolled_back` or `check-writers`)
-with a `details.result` of `succeeded`, `failed`, `rolled_back` or `unknown`, so
-"finished" is never read as success. Slack and Discord get the same in one line
-of text; ntfy and Healthchecks get `result` and `outcome` fields. The exact
-payload of every preset and event is kept in
+Every notice carries the event code (`action`) and its time (`at`). Nothing
+is copied from the audit subject except allowlisted codes: a failed backup's
+reason (such as `size_limit`), and for `pangolin_upgrade_finished` and
+`migration_finished` the final state as an outcome (such as `rolled_back` or
+`check-writers`) with a result of `succeeded`, `failed`, `rolled_back` or
+`unknown`, so "finished" is never read as success. Where each field sits
+depends on the preset, so build a receiver for the preset it is sent:
+
+| Field | standard | slack / discord | ntfy | healthchecks |
+| --- | --- | --- | --- | --- |
+| Event code and time | `action`, `at` | `event.action`, `event.at` | `action`, `at` | `action` (also `status`), `at` |
+| Fixed title | `details.title` | `details.title` | in `message` (`title` is always `Pangolin Backup`) | not sent |
+| Next step | `details.nextStep` | `details.nextStep` | in `message`, unless there is nothing to do | not sent |
+| Failed backup's reason | `subject` | `event.subject` | `reason` | `reason` |
+| Result and outcome | `details.result`, `details.outcome` | `details.result`, `details.outcome` | `result`, `outcome` | `result`, `outcome` |
+| One-line summary | not sent | `text` (Slack) or `content` (Discord) | `message` | not sent |
+
+Fields that do not apply to an event are left out. The exact payload of every
+preset and event is kept in
 `internal/notices/testdata/notifications.golden.json`.
 
 #### Notification setup drafts

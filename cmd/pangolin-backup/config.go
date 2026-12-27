@@ -3,13 +3,12 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"os"
-	"testing/fstest"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/controller"
 	"github.com/hhftechnology/pangolin-backup-update/internal/notices"
+	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
 
 // controllerConfig is the typed controller configuration. The controller and
@@ -181,7 +180,21 @@ func loadControllerConfig() (controllerConfig, error) {
 
 // validate runs every check the controller makes on its environment at
 // startup, against a throwaway state store, without starting any worker.
-func (c controllerConfig) validate(token string) error {
-	web := fs.FS(fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}})
-	return controller.ValidateManagedOptions(web, c.defaults, token, c.origin, c.managed)
+// It opens the configured UI build read-only, as startup serves it.
+func (c controllerConfig) validate(token string) (result error) {
+	if c.auditKeep > 0 {
+		if err := state.CheckAuditRetention(c.auditKeep); err != nil {
+			return err
+		}
+	}
+	root, err := os.OpenRoot(c.uiDirectory)
+	if err != nil {
+		return errors.New("could not open the UI build directory")
+	}
+	defer func() {
+		if err := root.Close(); err != nil {
+			result = errors.Join(result, errors.New("could not close UI directory"))
+		}
+	}()
+	return controller.ValidateManagedOptions(root.FS(), c.defaults, token, c.origin, c.managed)
 }

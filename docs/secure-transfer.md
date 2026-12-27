@@ -46,7 +46,7 @@ The opt-in **Backups** screen can seal one operator-staged copy (up to 64 MiB ac
 - `PABU_ARCHIVE_PUBLIC_RECIPIENT`: 1 to 3 comma-separated public hybrid age recipient lines. Never set a recovery identity on the controller.
 
 Additional controller controls:
-- `pangolin-backup check-config` runs the same checks as controller startup and exits non-zero on any setting the controller would refuse.
+- `pangolin-backup check-config` runs the controller's startup checks on the environment, the operator credential, the UI build directory and the backup and update settings saved in Settings, and exits non-zero on any of these the controller would refuse. It changes nothing and does not open the live state database or test the listen address.
 - `pangolin-backup doctor` checks existing state SQLite offline without creating or migrating it, verifies configured paths, and checks whether an optional rescue worker heartbeat matches the enrolled profile. Stop the controller for a reliable SQLite inspection; sidecar files cause a hold.
 - `PABU_READ_ONLY=1` disables mutating UI/API actions while allowing read-only inspection and encrypted exports. Any value other than `1`, `0` or unset stops the controller.
 - `PABU_ALLOW_QUARANTINE_DELETE=1` opts in to operator-triggered deletion of quarantined copies after closeout.
@@ -89,7 +89,7 @@ Use **Review recovery bundle** and **Capture and encrypt bundle**. The new archi
 
 A backup holds plain files and folders, plus the links CrowdSec's stock image makes in a Pangolin installer's layout, and nothing else. CrowdSec's config folder is `config/crowdsec` (mounted at `/etc/crowdsec`) and its data folder is `config/crowdsec/db` (mounted at `/var/lib/crowdsec/data`). Exactly two kinds of link are kept:
 
-- **Hub links:** a link inside `config/crowdsec` whose target, absolute under `/etc/crowdsec/` or relative, names a plain file or folder in `config/crowdsec` of the same backup, with no link on the way. `cscli` enables hub parsers, scenarios and collections this way.
+- **Hub links:** a link inside `config/crowdsec` whose target, absolute under `/etc/crowdsec/` or relative, names a plain file or folder in `config/crowdsec` of the same backup, with no link on the way. The target is read one part at a time, as the kernel reads it: every folder it passes through, including one it then leaves with `..`, must be a plain folder, and it never climbs out of `config/crowdsec`. `cscli` enables hub parsers, scenarios and collections this way.
 - **Data links:** a link directly in `config/crowdsec/db` whose target is `/staging/var/lib/crowdsec/data/` followed by its own name, never `crowdsec.db` or its sidecars. The image's start script makes these for the data files it ships, and they resolve only inside the CrowdSec container.
 
 Targets are at most 100 bytes of printable UTF-8. Any other link, a device, pipe or socket, a dangling hub link, a link through another link, or a file below a link stops the backup, and a crafted archive holding one is refused on verify, restore and rescue. Links are restored as links and never followed. `archive check-stack` accepts these two kinds and reports any other link as unsafe.

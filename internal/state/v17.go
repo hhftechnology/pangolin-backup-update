@@ -217,10 +217,19 @@ func (s *Store) auditLimit() int {
 	return maxHistory
 }
 
-// SetAuditRetention configures the persistent audit row cap (between 100 and 10000).
-func (s *Store) SetAuditRetention(limit int) error {
+// CheckAuditRetention reports whether limit is an allowed audit row cap
+// (between 100 and 10000), so check-config refuses what startup refuses.
+func CheckAuditRetention(limit int) error {
 	if limit < 100 || limit > 10000 {
 		return errors.New("audit retention must be between 100 and 10000 events")
+	}
+	return nil
+}
+
+// SetAuditRetention configures the persistent audit row cap (between 100 and 10000).
+func (s *Store) SetAuditRetention(limit int) error {
+	if err := CheckAuditRetention(limit); err != nil {
+		return err
 	}
 	s.historyLimit = limit
 	return nil

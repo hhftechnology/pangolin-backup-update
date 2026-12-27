@@ -58,6 +58,10 @@ func (e *inventoryEndpoints) runManagedMove(ctx context.Context, p movePlan, sou
 // or socket, so the owner sees why before anything stops.
 const sourceLinksStage = "Source folder holds a link, device, pipe or socket a move can't copy. Moves keep only CrowdSec's own links. Review Hosts & DNS."
 
+// sourceUnreadStage names the source check's failure to read every entry of
+// the folder. That is no unsupported entry, so it gets its own advice.
+const sourceUnreadStage = "The source folder could not be read in full: a folder in it is unreadable, or a file changed during the check. Nothing was stopped. Try again, and check the folder's permissions if it repeats."
+
 // localProofStage says the destination's address answered, but only the
 // destination itself saw it, so public reachability is unverified.
 const localProofStage = "The destination's public IPv4 answered only from the destination itself, so reachability from the Internet is unverified. Allow TCP 443 on the destination from the source's public IPv4 while the move checks it, then try again."
@@ -79,8 +83,12 @@ func executeMove(ctx context.Context, p movePlan, src, dst moveHost, dns movePro
 	}()
 	step("Source layout, running services and free space")
 	size, exit := measureMoveStatus(src, sourceCheck)
-	if exit == sourceLinksRefused {
+	switch exit {
+	case sourceLinksRefused:
 		step(sourceLinksStage)
+		return
+	case sourceLinksUnread:
+		step(sourceUnreadStage)
 		return
 	}
 	if size <= 0 || size > 1<<60 {

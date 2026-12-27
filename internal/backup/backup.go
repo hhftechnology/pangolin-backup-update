@@ -42,8 +42,12 @@ type Limits struct {
 // size_limit with its remedy rather than as an unexplained failure.
 var ErrSizeLimit = errors.New("backup exceeds the archive size limit")
 
+// ErrEntryLimit is the size limit on the number of files and folders. It is
+// kept apart from the byte limits because a larger PABU_MAX_ARCHIVE_MB does
+// not lift it.
+var ErrEntryLimit = fmt.Errorf("backup entry limit exceeded: %w", ErrSizeLimit)
+
 var (
-	errEntryLimit    = fmt.Errorf("backup entry limit exceeded: %w", ErrSizeLimit)
 	errByteLimit     = fmt.Errorf("backup byte limit exceeded: %w", ErrSizeLimit)
 	errManifestLimit = fmt.Errorf("backup manifest limit exceeded: %w", ErrSizeLimit)
 )
@@ -131,7 +135,7 @@ func Create(dst io.Writer, stagedDir string, limits Limits) (m Manifest, err err
 			return errors.New("invalid staging path")
 		}
 		if len(m.Entries) >= limits.MaxFiles {
-			return errEntryLimit
+			return ErrEntryLimit
 		}
 		native, err := filepath.Localize(name)
 		if err != nil {
@@ -159,7 +163,7 @@ func Create(dst io.Writer, stagedDir string, limits Limits) (m Manifest, err err
 			if entry.Link, err = root.Readlink(native); err != nil {
 				return fmt.Errorf("read staged link: %w", err)
 			}
-			if _, _, ok := stockLink(name, entry.Link); !ok {
+			if _, _, _, ok := stockLink(name, entry.Link); !ok {
 				return fmt.Errorf("staging contains a link or special file: %w", ErrUnsupportedLink)
 			}
 			entry.Mode = stockLinkMode
@@ -403,7 +407,7 @@ func read(src io.Reader, limits Limits, root *os.Root) (_ Manifest, err error) {
 		case tar.TypeSymlink:
 			// Checked against the whole manifest at its end, since a hub
 			// link may come before the file it points at.
-			if _, _, ok := stockLink(entryName, header.Linkname); !ok {
+			if _, _, _, ok := stockLink(entryName, header.Linkname); !ok {
 				return Manifest{}, ErrUnsupportedLink
 			}
 			if entry.Size != 0 || entry.Mode != stockLinkMode {
@@ -523,7 +527,7 @@ func scanTreeManifest(ctx context.Context, stagedDir string, limits Limits) (m M
 			return errors.New("invalid staging path")
 		}
 		if len(m.Entries) >= limits.MaxFiles {
-			return errEntryLimit
+			return ErrEntryLimit
 		}
 		native, err := filepath.Localize(name)
 		if err != nil {

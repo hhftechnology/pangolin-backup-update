@@ -280,14 +280,20 @@ PY`
 // check, healthy. When IDS is not "-", the stack must still have exactly
 // those containers. It fails at once on an exited, dead, paused or
 // restarting container, a failing health check, a container of an unknown
-// service or a changed container set, and on timeout. It only reads
+// service or a changed container set, and on timeout. Each Docker call is
+// bounded by the time left, and a poll that ends after the deadline fails
+// even if it found the stack ready, so SECONDS is a hard limit. It only reads
 // Docker's state.
 const composeReady = `import json,subprocess,sys,time
-def docker(*a):
-    return subprocess.check_output(["docker",*a],text=True,timeout=30)
+end=None
 def stop(why):
     sys.stderr.write("compose readiness: "+why+"\n")
     sys.exit(1)
+def docker(*a):
+    left=30 if end is None else min(30,end-time.monotonic())
+    if left<=0: stop("timed out")
+    try: return subprocess.check_output(["docker",*a],text=True,timeout=left)
+    except subprocess.TimeoutExpired: stop("timed out")
 limit=float(sys.argv[1])
 pinned=sorted(sys.argv[2].split()) if sys.argv[2]!="-" else None
 expected=set(docker("compose","config","--services").split())
@@ -308,6 +314,6 @@ while True:
         if status=="running" and health in (None,"healthy"): ready.add(service)
         else: waiting.add(service)
     if pinned is not None and not expected<=ready|waiting: stop("a service has no container")
-    if ready>=expected and not waiting: break
     if time.monotonic()>=end: stop("timed out")
-    time.sleep(1)`
+    if ready>=expected and not waiting: break
+    time.sleep(min(1,max(0,end-time.monotonic())))`

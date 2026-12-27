@@ -80,6 +80,11 @@ func classifyCapture(err error) captureFailure {
 		f.Message = "The Pangolin config folder holds a link, device, pipe or socket that a backup can't keep."
 		f.Next = "Backups keep only the links CrowdSec's stock image makes in config/crowdsec. List the others with: sudo find config ! -type d ! -type f (run in the Pangolin folder), replace each with the real file or folder, then back up again."
 	}
+	if f.Reason == "size_limit" && errors.Is(err, backup.ErrEntryLimit) {
+		// Raising the archive size limit would not help here.
+		f.Message = fmt.Sprintf("The backup holds more than the %d files and folders an archive can carry.", captureMaxEntries)
+		f.Next = "Remove files that are not needed from the backed-up folder, for example old logs in the Pangolin config folder, then back up again. PABU_MAX_ARCHIVE_MB does not change this limit."
+	}
 	if errors.Is(err, errCaptureRemoteSize) {
 		f.Message = "The Pangolin database on the VPS is larger than the 64 MiB a backup over SSH can carry."
 		f.Next = "Make the database smaller, for example by pruning old logs in Pangolin, then back up again."

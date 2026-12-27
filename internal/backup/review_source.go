@@ -66,7 +66,7 @@ func ReviewStagedSource(ctx context.Context, directory string, limits Limits, bu
 			return StagedReview{}, err
 		}
 		if len(children) > limits.MaxFiles-len(manifest.Entries) {
-			return StagedReview{}, errEntryLimit
+			return StagedReview{}, ErrEntryLimit
 		}
 		for _, child := range children {
 			name := path.Join(dirs[index], child.Name())

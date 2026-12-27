@@ -244,6 +244,9 @@ type fakeMoveHost struct {
 	// exit, when set, is the exit status the failing step reports.
 	exit  int
 	calls []string
+	// mu guards calls, fail, exit and nonce: a proof that fails closed can
+	// return while its listener or source read is still running on this
+	// fake, so those reads may overlap the test's own.
 	mu    sync.Mutex
 	nonce string
 	// selected is the address the proof listener was told to count.
@@ -264,6 +267,20 @@ func (f *fakeMoveHost) proofSelected() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.selected
+}
+
+// callLog is a copy of the commands run so far.
+func (f *fakeMoveHost) callLog() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+// setFail makes cmd fail from now on, while commands may be running.
+func (f *fakeMoveHost) setFail(cmd string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail = cmd
 }
 
 // proofNonce is the nonce the fake destination received over "SSH".
@@ -288,10 +305,13 @@ func withProofs(p *movePlan, dst *fakeMoveHost) {
 var testAccess = moveAccess{Path: "/opt/pangolin", SSHUser: "pabu", Owner: "deploy", Group: "ops", UID: 1001, GID: 1002, Mode: "0750"}
 
 func (f *fakeMoveHost) run(cmd string, in io.Reader, out io.Writer) error {
+	f.mu.Lock()
 	f.calls = append(f.calls, cmd)
-	if cmd == f.fail {
-		if f.exit != 0 {
-			return fakeExit(f.exit)
+	fail, exit := cmd == f.fail, f.exit
+	f.mu.Unlock()
+	if fail {
+		if exit != 0 {
+			return fakeExit(exit)
 		}
 		return io.ErrUnexpectedEOF
 	}
@@ -390,7 +410,7 @@ func TestManagedMoveFailureBoundaries(t *testing.T) {
 			if result.Running || result.Outcome != tc.outcome || dns.changes != tc.dns {
 				t.Fatalf("%+v DNS changes %d", result, dns.changes)
 			}
-			for _, cmd := range src.calls {
+			for _, cmd := range src.callLog() {
 				if cmd == restartSource && tc.outcome != "restored" {
 					t.Fatal("restarted a potentially competing writer")
 				}
@@ -400,9 +420,10 @@ func TestManagedMoveFailureBoundaries(t *testing.T) {
 }
 
 // F12: a source the check refuses for its links says so, before anything
-// stops, and a source check that fails another way keeps the generic stage.
+// stops; one it could not read in full says that instead, and a source check
+// that fails another way keeps the generic stage.
 func TestManagedMoveNamesRefusedSourceLinks(t *testing.T) {
-	for exit, want := range map[int]string{sourceLinksRefused: sourceLinksStage, 1: "Source layout, running services and free space", 0: "Source layout, running services and free space"} {
+	for exit, want := range map[int]string{sourceLinksRefused: sourceLinksStage, sourceLinksUnread: sourceUnreadStage, 1: "Source layout, running services and free space", 0: "Source layout, running services and free space"} {
 		src, dst := &fakeMoveHost{fail: sourceCheck, exit: exit}, &fakeMoveHost{}
 		p := movePlan{src: state.Host{IP: "1.1.1.1"}, dst: state.Host{IP: "9.9.9.9"}, srcIP: "1.1.1.1", dstIP: "9.9.9.9", current: func(context.Context) bool { return true }}
 		var result moveStatus
@@ -410,13 +431,13 @@ func TestManagedMoveNamesRefusedSourceLinks(t *testing.T) {
 		if result.Running || result.Outcome != "unchanged" || result.Stage != want {
 			t.Errorf("exit %d: %+v, want stage %q", exit, result, want)
 		}
-		for _, cmd := range src.calls {
+		for _, cmd := range src.callLog() {
 			if cmd == stopSource {
 				t.Errorf("exit %d: stopped the source", exit)
 			}
 		}
-		if len(dst.calls) != 0 {
-			t.Errorf("exit %d: touched the destination: %v", exit, dst.calls)
+		if len(dst.callLog()) != 0 {
+			t.Errorf("exit %d: touched the destination: %v", exit, dst.callLog())
 		}
 	}
 }
@@ -465,7 +486,7 @@ func TestManagedCutoverChecks(t *testing.T) {
 				case "second-write":
 					dns.failAt = 2
 				}
-				started := func() bool { return slices.Contains(dst.calls, startDestination) }
+				started := func() bool { return slices.Contains(dst.callLog(), startDestination) }
 				p.current = func(context.Context) bool {
 					return tc.fault != "missing-proof" && (tc.fault != "proof-changed" || !started())
 				}
@@ -481,22 +502,22 @@ func TestManagedCutoverChecks(t *testing.T) {
 					if ip == p.src.IP {
 						return true
 					}
-					if !slices.Contains(src.calls, stopSource) || !slices.Contains(src.calls, sourceStopped) || !started() {
+					if !slices.Contains(src.callLog(), stopSource) || !slices.Contains(src.callLog(), sourceStopped) || !started() {
 						t.Fatal("destination without confirmed source stop")
 					}
 					if tc.fault == "source-returned" {
-						src.fail = sourceStopped
+						src.setFail(sourceStopped)
 					}
 					return tc.fault != "dashboard"
 				}, func(s moveStatus) { result = s })
 				if result.Running || result.Outcome != tc.outcome || dns.changes != tc.attempted || result.Changed != tc.verified {
 					t.Fatalf("%+v attempted %d", result, dns.changes)
 				}
-				if slices.Contains(src.calls, restartSource) != (tc.outcome == "restored") ||
-					(tc.outcome == "unchanged" && slices.Contains(src.calls, stopSource)) || (tc.outcome == "restored" && started()) {
+				if slices.Contains(src.callLog(), restartSource) != (tc.outcome == "restored") ||
+					(tc.outcome == "unchanged" && slices.Contains(src.callLog(), stopSource)) || (tc.outcome == "restored" && started()) {
 					t.Fatal("unsafe source transition")
 				}
-				if tc.outcome == "complete" && slices.Contains(src.calls, checkDenial) != (tc.fault == "protected") {
+				if tc.outcome == "complete" && slices.Contains(src.callLog(), checkDenial) != (tc.fault == "protected") {
 					t.Fatal("wrong enforcement profile")
 				}
 			})

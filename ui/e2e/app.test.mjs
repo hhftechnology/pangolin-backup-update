@@ -1753,9 +1753,13 @@ test('phone controls meet the 44 px touch target on every route and theme', () =
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
   for (const scheme of ['light', 'dark']) {
     await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: scheme }])
+    // The app reads the colour scheme once per document, and the routes below
+    // differ only in the fragment, so load a fresh document for each scheme.
+    await page.goto('about:blank')
     for (const route of ['#overview', '#hosts', '#backups', '#rehearsal', '#updates', '#activity', '#settings', '#settings/notifications']) {
       await page.goto(origin + '/' + route)
       await page.waitForFunction(() => document.querySelector('h1')?.checkVisibility() && !document.querySelector('[aria-busy="true"]'), { timeout: 10000 })
+      assert.equal(await page.evaluate(() => document.documentElement.classList.contains('dark')), scheme === 'dark', `${route} is in ${scheme} mode`)
       await new Promise(resolve => setTimeout(resolve, 250))
       assert.deepEqual(await measure(), [], `${route} in ${scheme} mode`)
     }

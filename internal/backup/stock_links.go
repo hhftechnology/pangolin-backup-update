@@ -56,52 +56,101 @@ func validLinkText(target string) bool {
 // its target. A data link points at the image file of its own name, which
 // exists only inside the CrowdSec container. A hub link points at another
 // path inside the config folder, returned as resolved, which must itself be
-// a plain file or folder of the same backup.
-func stockLink(name, target string) (resolved string, data, ok bool) {
+// a plain file or folder of the same backup. via lists the folders the
+// target passes through on the way, which must be plain folders too.
+func stockLink(name, target string) (resolved string, via []string, data, ok bool) {
 	if !validLinkText(target) || !inside(name, crowdSecConfigDir) {
-		return "", false, false
+		return "", nil, false, false
 	}
 	base := path.Base(name)
 	if path.Dir(name) == crowdSecDataDir && target == crowdSecStaging+base && !strings.HasPrefix(base, "crowdsec.db") {
-		return "", true, true
+		return "", nil, true, true
 	}
+	start, parts := path.Dir(name), strings.Split(target, "/")
 	if path.IsAbs(target) {
-		clean := path.Clean(target)
-		if !inside(clean, crowdSecConfigRoot) {
-			return "", false, false
+		if parts, ok = cutConfigRoot(parts); !ok {
+			return "", nil, false, false
 		}
-		resolved = crowdSecConfigDir + strings.TrimPrefix(clean, crowdSecConfigRoot)
-	} else {
-		resolved = path.Join(path.Dir(name), target)
+		start = crowdSecConfigDir
 	}
-	if !inside(resolved, crowdSecConfigDir) || resolved == name {
-		return "", false, false
+	resolved, via, ok = walkLinkTarget(start, parts)
+	if !ok || !inside(resolved, crowdSecConfigDir) || resolved == name {
+		return "", nil, false, false
 	}
-	return resolved, false, true
+	return resolved, via, false, true
+}
+
+// cutConfigRoot drops the leading /etc/crowdsec from an absolute target's
+// components, and refuses a target that does not start with it.
+func cutConfigRoot(parts []string) ([]string, bool) {
+	want := strings.Split(strings.TrimPrefix(crowdSecConfigRoot, "/"), "/")
+	for len(want) > 0 && len(parts) > 0 {
+		part := parts[0]
+		parts = parts[1:]
+		if part == "" || part == "." {
+			continue
+		}
+		if part != want[0] {
+			return nil, false
+		}
+		want = want[1:]
+	}
+	return parts, len(want) == 0
+}
+
+// walkLinkTarget follows a target's components from start the way the kernel
+// does: every component with more after it is a folder that the kernel passes
+// through, and is returned in via, start included. A ".." after a link would
+// climb from where the link points, not from where it sits, so the caller
+// requires every folder in via to be a plain folder, and cleaning the target
+// as text first could hide such a link (F12). The walk never climbs out of
+// config/crowdsec, which the container sees as /etc/crowdsec.
+func walkLinkTarget(start string, parts []string) (resolved string, via []string, ok bool) {
+	cur := start
+	via = []string{start}
+	for i, part := range parts {
+		switch part {
+		case "", ".":
+		case "..":
+			if cur == crowdSecConfigDir {
+				return "", nil, false
+			}
+			cur = path.Dir(cur)
+		default:
+			cur += "/" + part
+			if i < len(parts)-1 {
+				via = append(via, cur)
+			}
+		}
+	}
+	return cur, via, true
+}
+
+// stockLinkOK reports whether a link entry is a stock CrowdSec link within a
+// tree whose entries are listed in kinds by path. A hub link must point at a
+// plain file or folder of the tree, through plain folders only.
+func stockLinkOK(kinds map[string]Entry, e Entry) bool {
+	resolved, via, data, ok := stockLink(e.Path, e.Link)
+	if !ok || data {
+		return ok
+	}
+	for _, dir := range via {
+		if folder, found := kinds[dir]; !found || !folder.Directory || folder.Link != "" {
+			return false
+		}
+	}
+	target, found := kinds[resolved]
+	return found && target.Link == ""
 }
 
 // checkStockLinks checks every link entry against the stock CrowdSec rules.
-// Every hub link must point at a plain file or folder of the same backup.
-// The path to that file holds no link either, since every parent of an entry
-// is a folder entry of its own.
 func checkStockLinks(entries []Entry) error {
 	kinds := make(map[string]Entry, len(entries))
 	for _, e := range entries {
 		kinds[e.Path] = e
 	}
 	for _, e := range entries {
-		if e.Link == "" {
-			continue
-		}
-		resolved, data, ok := stockLink(e.Path, e.Link)
-		if !ok {
-			return ErrUnsupportedLink
-		}
-		if data {
-			continue
-		}
-		target, found := kinds[resolved]
-		if !found || target.Link != "" {
+		if e.Link != "" && !stockLinkOK(kinds, e) {
 			return ErrUnsupportedLink
 		}
 	}

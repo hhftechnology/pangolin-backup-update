@@ -389,6 +389,10 @@ func (w *Webhook) SendTest(ctx context.Context) state.WebhookStatus {
 func (w *Webhook) take(ctx context.Context) error {
 	now := time.Now()
 	if outbox, ok := w.store.(OutboxStore); ok {
+		// An outbox store never falls back to the cursor-only path, even on an
+		// empty batch: an event recorded after the batch query has a pending
+		// outbox row, and reserving it by cursor would send it twice. The batch
+		// query already catches up audit rows that have no outbox row.
 		batch, err := outbox.TakeWebhookBatch(ctx, w.receiver, now.Unix(), 10)
 		if err != nil {
 			return err
@@ -409,9 +413,7 @@ func (w *Webhook) take(ctx context.Context) error {
 				return confirmErr
 			}
 		}
-		if len(batch) > 0 {
-			return nil
-		}
+		return nil
 	}
 	reserve, cancel := context.WithTimeout(ctx, 2*time.Second)
 	entry, err := w.store.TakeWebhookNotice(reserve, w.receiver)

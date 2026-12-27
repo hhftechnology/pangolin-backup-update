@@ -54,13 +54,13 @@ func TestMoveProvesAddressesBeforeChanges(t *testing.T) {
 				}
 				var result moveStatus
 				executeMove(t.Context(), p, src, dst, dns, func(string) bool { return true }, func(s moveStatus) { result = s })
-				if result.Outcome != tc.outcome || slices.Contains(src.calls, stopSource) != tc.stopped {
-					t.Fatalf("%+v source calls %d", result, len(src.calls))
+				if result.Outcome != tc.outcome || slices.Contains(src.callLog(), stopSource) != tc.stopped {
+					t.Fatalf("%+v source calls %d", result, len(src.callLog()))
 				}
 				if tc.outcome != "complete" && dns.changes != 0 {
 					t.Fatal("changed DNS without both proofs")
 				}
-				if tc.outcome == "restored" && !slices.Contains(src.calls, restartSource) {
+				if tc.outcome == "restored" && !slices.Contains(src.callLog(), restartSource) {
 					t.Fatal("did not restart the source after it kept answering")
 				}
 			})
@@ -198,10 +198,10 @@ func TestMoveStopsOnALocalOnlyProof(t *testing.T) {
 			stages = append(stages, s.Stage)
 			result = s
 		})
-		if result.Outcome != "unchanged" || result.Stage != localProofStage || slices.Contains(src.calls, stopSource) || dns.changes != 0 {
+		if result.Outcome != "unchanged" || result.Stage != localProofStage || slices.Contains(src.callLog(), stopSource) || dns.changes != 0 {
 			t.Fatalf("%+v stages %q", result, stages)
 		}
-		if !slices.Contains(src.calls, readPeerProof) {
+		if !slices.Contains(src.callLog(), readPeerProof) {
 			t.Fatal("never asked the source to read the nonce")
 		}
 	})
