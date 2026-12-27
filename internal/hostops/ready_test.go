@@ -22,6 +22,7 @@ case "$*" in
 "compose up --help") cat help-up;;
 "compose start"*|"compose up"*) echo "$*" >> calls; : > started;;
 inspect*) n=$(cat n 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > n
+  if [ -f "delay.$n" ]; then sleep "$(cat "delay.$n")" </dev/null >/dev/null 2>&1; fi
   if [ -f "inspect.$n.json" ]; then cat "inspect.$n.json"; else cat inspect.json; fi;;
 *) echo "unexpected: $*" >> calls; exit 1;;
 esac
@@ -59,6 +60,7 @@ type readyCase struct {
 	idsAfter  string
 	services  string
 	inspects  []string // per poll; the last repeats
+	slow      string   // seconds the first poll's inspect takes
 	wantOK    bool
 	wantCalls string
 	wantErr   string
@@ -90,6 +92,9 @@ func runReady(t *testing.T, c readyCase) (string, string, error) {
 	}
 	if c.idsAfter != "" {
 		files["ids.after"] = c.idsAfter
+	}
+	if c.slow != "" {
+		files["delay.1"] = c.slow
 	}
 	for i, body := range c.inspects {
 		files["inspect."+strconv.Itoa(i+1)+".json"] = body
@@ -167,6 +172,11 @@ func TestStartScriptsWaitForTheSameContainers(t *testing.T) {
 		"cold destination native": {script: StartDestination, native: true, ids: ids, services: services, inspects: []string{
 			inspectJSON(t, running("pangolin"), running("gerbil"), running("traefik")),
 		}, wantOK: true, wantCalls: "compose up -d --wait --wait-timeout 180"},
+		// The readiness limit (3 seconds here) holds even when a single
+		// Docker call would end after it with the stack ready.
+		"slow poll past the deadline": {script: RestartSource, ids: ids, services: services, slow: "5", inspects: []string{
+			inspectJSON(t, running("pangolin"), running("gerbil"), running("traefik")),
+		}, wantErr: "timed out"},
 		"cold destination unhealthy": {script: StartDestination, ids: "", idsAfter: ids, services: services, inspects: []string{
 			inspectJSON(t, healthy("pangolin", "unhealthy"), running("gerbil"), running("traefik")),
 		}, wantErr: "pangolin is unhealthy"},

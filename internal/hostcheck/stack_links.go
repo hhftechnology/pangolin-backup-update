@@ -22,8 +22,10 @@ package hostcheck
 // pipe or socket is unsupported, so the move refuses it. It reads docker
 // compose config JSON on stdin and takes the folder and a mode, probe or
 // move, and optionally the folder the stack will live in, for a staged copy
-// whose Compose file names its final path. A probe prints stack_links=none, crowdsec, other or unknown; a move
-// exits 3 when anything is unsupported or unreadable. It only reads, and
+// whose Compose file names its final path. A probe prints stack_links=none, crowdsec, other or unknown. A move
+// exits 3 when it found an unsupported entry, and otherwise 4 when it could
+// not read every entry (an unreadable folder, or an entry that changed while
+// it looked), so the owner gets the right advice for each. It only reads, and
 // holds no single quote, so scripts can quote it.
 const StackLinksProgram = `
 import json,os,stat,sys
@@ -76,13 +78,17 @@ errors=[]
 links=other=0
 for top,dirs,files in os.walk(d,onerror=errors.append):
   for name in dirs+files:
-    try: st=os.lstat(os.path.join(top,name))
+    path=os.path.join(top,name)
+    try:
+      st=os.lstat(path)
+      if stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode): continue
+      ok=stat.S_ISLNK(st.st_mode) and supported(path,top)
     except OSError as e:
       errors.append(e); continue
-    if stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode): continue
-    if stat.S_ISLNK(st.st_mode) and supported(os.path.join(top,name),top): links+=1
+    if ok: links+=1
     else: other+=1
 if mode=="probe":
   print("stack_links="+("unknown" if errors else "other" if other else "crowdsec" if links else "none"))
-elif errors or other: sys.exit(3)
+elif other: sys.exit(3)
+elif errors: sys.exit(4)
 `

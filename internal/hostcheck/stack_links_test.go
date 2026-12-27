@@ -99,10 +99,9 @@ func expectLinks(t *testing.T, d string, compose []byte, want string, extra ...s
 		t.Fatalf("probe = %q (exit %d), want stack_links=%s", out, code, want)
 	}
 	_, code = runStackLinks(t, compose, append([]string{d, "move"}, extra...)...)
-	wantCode := 0
-	if want != "none" && want != "crowdsec" {
-		wantCode = 3
-	}
+	// An unsupported entry exits 3 and an entry it could not read exits 4,
+	// so the move can tell the owner which one to fix.
+	wantCode := map[string]int{"none": 0, "crowdsec": 0, "other": 3, "unknown": 4}[want]
 	if code != wantCode {
 		t.Fatalf("move exit %d, want %d", code, wantCode)
 	}
@@ -196,6 +195,14 @@ func TestStackLinksRefusesEverythingElse(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 		expectLinks(t, d, composeFor(d, "crowdsecurity/crowdsec:v1.8.3", stockBinds(d)), "unknown")
+		// An unsupported entry found beside the unreadable folder is still
+		// reported as unsupported to a move.
+		if err := os.Symlink("/etc/passwd", filepath.Join(d, "config/passwd")); err != nil {
+			t.Fatal(err)
+		}
+		if _, code := runStackLinks(t, composeFor(d, "crowdsecurity/crowdsec:v1.8.3", stockBinds(d)), d, "move"); code != 3 {
+			t.Fatalf("move exit %d, want 3", code)
+		}
 	})
 }
 
