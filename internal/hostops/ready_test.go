@@ -17,7 +17,7 @@ const fakeDocker = `#!/bin/sh
 cd "$FAKE"
 case "$*" in
 "compose ps -aq") if [ -f started ] && [ -f ids.after ]; then cat ids.after; else cat ids; fi;;
-"compose config --services") cat services;;
+"compose config --services") if [ -f delay.config ]; then sleep "$(cat delay.config)" </dev/null >/dev/null 2>&1; fi; cat services;;
 "compose start --help") cat help-start;;
 "compose up --help") cat help-up;;
 "compose start"*|"compose up"*) echo "$*" >> calls; : > started;;
@@ -61,6 +61,8 @@ type readyCase struct {
 	services  string
 	inspects  []string // per poll; the last repeats
 	slow      string   // seconds the first poll's inspect takes
+	slowList  string   // seconds the service list takes
+	maxRun    time.Duration
 	wantOK    bool
 	wantCalls string
 	wantErr   string
@@ -96,6 +98,9 @@ func runReady(t *testing.T, c readyCase) (string, string, error) {
 	if c.slow != "" {
 		files["delay.1"] = c.slow
 	}
+	if c.slowList != "" {
+		files["delay.config"] = c.slowList
+	}
 	for i, body := range c.inspects {
 		files["inspect."+strconv.Itoa(i+1)+".json"] = body
 		files["inspect.json"] = body
@@ -117,8 +122,12 @@ func runReady(t *testing.T, c readyCase) (string, string, error) {
 	cmd.Stderr = &stderr
 	start := time.Now()
 	err = cmd.Run()
-	if time.Since(start) > 20*time.Second {
-		t.Fatalf("readiness check ran %v", time.Since(start))
+	limit := 20 * time.Second
+	if c.maxRun > 0 {
+		limit = c.maxRun
+	}
+	if time.Since(start) > limit {
+		t.Fatalf("readiness check ran %v, limit %v", time.Since(start), limit)
 	}
 	calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
 	return strings.TrimSpace(string(calls)), stderr.String(), err
@@ -173,8 +182,15 @@ func TestStartScriptsWaitForTheSameContainers(t *testing.T) {
 			inspectJSON(t, running("pangolin"), running("gerbil"), running("traefik")),
 		}, wantOK: true, wantCalls: "compose up -d --wait --wait-timeout 180"},
 		// The readiness limit (3 seconds here) holds even when a single
-		// Docker call would end after it with the stack ready.
-		"slow poll past the deadline": {script: RestartSource, ids: ids, services: services, slow: "5", inspects: []string{
+		// Docker call would end after it with the stack ready: the check
+		// ends well before the 10-second call would, with room for a busy
+		// test machine.
+		"slow poll past the deadline": {script: RestartSource, ids: ids, services: services, slow: "10", maxRun: 7 * time.Second, inspects: []string{
+			inspectJSON(t, running("pangolin"), running("gerbil"), running("traefik")),
+		}, wantErr: "timed out"},
+		// The service list is read inside the same limit, so a slow
+		// docker compose config cannot stretch it.
+		"slow service list past the deadline": {script: RestartSource, ids: ids, services: services, slowList: "10", maxRun: 7 * time.Second, inspects: []string{
 			inspectJSON(t, running("pangolin"), running("gerbil"), running("traefik")),
 		}, wantErr: "timed out"},
 		"cold destination unhealthy": {script: StartDestination, ids: "", idsAfter: ids, services: services, inspects: []string{

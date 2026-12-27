@@ -67,6 +67,26 @@ func TestEveryNotifiedEventHasItsText(t *testing.T) {
 	}
 }
 
+// A size_limit reason can come from any of three limits, and a move that
+// stopped at check-destination may never have started the destination, so
+// neither notice claims more than the controller knows.
+func TestNoticesDoNotOverstateTheCause(t *testing.T) {
+	size := describe(state.Entry{Action: "backup_unconfirmed", Subject: "size_limit"}).Next
+	for _, want := range []string{"PABU_MAX_ARCHIVE_MB", "1000 files and folders", "64 MiB of database", "over one of its size limits"} {
+		if !strings.Contains(size, want) {
+			t.Errorf("size_limit next step %q does not name %q", size, want)
+		}
+	}
+	if strings.Contains(size, "larger than the archive size limit") {
+		t.Errorf("size_limit next step claims the archive limit: %q", size)
+	}
+	move := describe(state.Entry{Action: "migration_finished", Subject: "check-destination 0/1 records"})
+	if strings.Contains(move.Detail, "after the destination started") || !strings.Contains(move.Detail, "unconfirmed") ||
+		!strings.Contains(move.Next, "stop it before restarting the source") {
+		t.Errorf("check-destination notice: %+v", move)
+	}
+}
+
 // The exact payload of every preset for every event and outcome is kept
 // in testdata, so a wording or field change is reviewed. Run
 // go test ./internal/notices -run Golden -update to rewrite it.
