@@ -50,7 +50,11 @@ func moveHostAnswer(facts string, readOK, checkOK bool) func(string, io.Reader, 
 			if err != nil {
 				return 1
 			}
-			lastProofNonce.Store(strings.TrimSpace(string(b)))
+			words := strings.Fields(string(b))
+			if len(words) != 2 || words[0] != "9.9.9.9" {
+				return 2
+			}
+			lastProofNonce.Store(words[1])
 			_, _ = io.WriteString(out, "outside\n")
 			return 0
 		case cmd == hostcheck.Command():

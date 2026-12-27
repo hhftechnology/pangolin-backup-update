@@ -246,6 +246,8 @@ type fakeMoveHost struct {
 	calls []string
 	mu    sync.Mutex
 	nonce string
+	// selected is the address the proof listener was told to count.
+	selected string
 	// local makes the proof listener report that only this host read it.
 	local bool
 	// hold keeps the proof listener open this long, as the real one stays
@@ -254,6 +256,14 @@ type fakeMoveHost struct {
 	// peerOf, on a source, is the destination whose nonce its peer read
 	// returns; nil means the source can't reach the destination.
 	peerOf *fakeMoveHost
+}
+
+// proofSelected is the address the fake destination's listener was told to
+// count outside readers on.
+func (f *fakeMoveHost) proofSelected() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.selected
 }
 
 // proofNonce is the nonce the fake destination received over "SSH".
@@ -267,7 +277,7 @@ func (f *fakeMoveHost) proofNonce() string {
 // the source's public address go quiet once stopped.
 func withProofs(p *movePlan, dst *fakeMoveHost) {
 	p.answer = func(_ context.Context, ip string) string {
-		if ip != p.dstIP || dst.proofNonce() == "" {
+		if ip != p.dstIP || dst.proofNonce() == "" || dst.proofSelected() != ip {
 			return ""
 		}
 		return "pabu-proof " + dst.proofNonce()
@@ -291,8 +301,13 @@ func (f *fakeMoveHost) run(cmd string, in io.Reader, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		// The real listener takes the selected address, then the nonce.
+		words := strings.Fields(string(b))
+		if len(words) != 2 {
+			return io.ErrUnexpectedEOF
+		}
 		f.mu.Lock()
-		f.nonce = strings.TrimSpace(string(b))
+		f.selected, f.nonce = words[0], words[1]
 		f.mu.Unlock()
 		time.Sleep(f.hold)
 		if f.local {
