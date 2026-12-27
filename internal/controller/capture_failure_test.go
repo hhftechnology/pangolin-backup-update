@@ -250,3 +250,78 @@ func TestManualCaptureSizeBoundary(t *testing.T) {
 		})
 	}
 }
+
+// A snapshot that exits 3 as the capture deadline expires is a timeout, not
+// a database over the VPS's limit: the deadline stays in the chain.
+func TestRemoteSnapshotExitAtTheDeadlineIsTimeout(t *testing.T) {
+	f := newManagedFixture(t, nil)
+	host, err := f.db.PutHost(t.Context(), state.Host{Name: "Primary", Role: "source", IP: "1.1.1.1", SSHPort: 22, SSHUser: "pabu", HostKeyFingerprint: "SHA256:" + strings.Repeat("A", 43)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &remoteSource{Host: host, transport: func(ctx context.Context, _ *remoteSource, cmd string, w io.Writer) error {
+		switch {
+		case strings.Contains(cmd, "os_id"):
+			_, err := io.WriteString(w, readyHostFacts)
+			return err
+		case cmd == snapshotSQLite:
+			<-ctx.Done()
+			return exitStatus(3)
+		}
+		return errors.New("unexpected command")
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	err = b.capture(ctx, f.db, f.m.jobs, filepath.Join(t.TempDir(), "stage"), 1<<30)
+	if got := classifyCapture(err); got.Reason != "timeout" || got.Message != captureFailures["timeout"].Message {
+		t.Fatalf("got %+v from %v", got, err)
+	}
+}
+
+// An archive over its file and folder limit names that limit, not the
+// configured byte limit that PABU_MAX_ARCHIVE_MB would raise.
+func TestEntryLimitNamesTheEntryLimit(t *testing.T) {
+	f := classifyCapture(fmt.Errorf("%w: %w", errCaptureSeal, backup.ErrEntryLimit)).withLimit(64 << 20)
+	if f.Reason != "size_limit" || !strings.Contains(f.Message, "1000 files and folders") || strings.Contains(f.Message, "64 MiB") ||
+		!strings.Contains(f.Next, "does not change this limit") || strings.Contains(f.Next, "Raise") {
+		t.Fatalf("entry limit misnamed: %+v", f)
+	}
+	if timeout := classifyCapture(errors.Join(backup.ErrEntryLimit, context.DeadlineExceeded)); timeout.Message != captureFailures["timeout"].Message {
+		t.Fatalf("entry text replaced a timeout: %+v", timeout)
+	}
+}
+
+// End to end: a manual capture of 1001 empty files trips the entry limit.
+func TestManualCaptureOverTheEntryLimit(t *testing.T) {
+	root := t.TempDir()
+	stage, vault := filepath.Join(root, "stage"), filepath.Join(root, "vault")
+	for _, dir := range []string{stage, vault} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range captureMaxEntries + 1 {
+		if err := os.WriteFile(filepath.Join(stage, fmt.Sprintf("empty-%04d", i)), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, endpoints := inventoryFixture(t, InventoryOptions{StageArchive: StageArchiveOptions{
+		ID: "fixture", StageDirectory: stage, VaultDirectory: vault, Recipient: key.Recipient().String(), MaxArchiveMB: "64",
+	}})
+	response := inventoryRequest(t, h, http.MethodPost, stageArchivePath, nil, inventoryOrigin, true)
+	var body struct{ Error, Reason string }
+	if response.Code != http.StatusBadGateway || json.Unmarshal(response.Body.Bytes(), &body) != nil || body.Reason != "size_limit" ||
+		!strings.Contains(body.Error, "1000 files and folders") || strings.Contains(body.Error, "64 MiB archive size limit") {
+		t.Fatalf("%d %s", response.Code, response.Body)
+	}
+	if attempt, _ := endpoints.archive.db.StageArchive(t.Context(), "fixture"); attempt == nil || attempt.Failure != "size_limit" {
+		t.Fatalf("attempt %+v", attempt)
+	}
+	if items, _ := os.ReadDir(vault); len(items) != 0 {
+		t.Fatalf("refused capture left %v in the vault", items)
+	}
+}

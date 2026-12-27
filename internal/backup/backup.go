@@ -42,8 +42,12 @@ type Limits struct {
 // size_limit with its remedy rather than as an unexplained failure.
 var ErrSizeLimit = errors.New("backup exceeds the archive size limit")
 
+// ErrEntryLimit is the size limit on the number of files and folders. It is
+// kept apart from the byte limits because a larger PABU_MAX_ARCHIVE_MB does
+// not lift it.
+var ErrEntryLimit = fmt.Errorf("backup entry limit exceeded: %w", ErrSizeLimit)
+
 var (
-	errEntryLimit    = fmt.Errorf("backup entry limit exceeded: %w", ErrSizeLimit)
 	errByteLimit     = fmt.Errorf("backup byte limit exceeded: %w", ErrSizeLimit)
 	errManifestLimit = fmt.Errorf("backup manifest limit exceeded: %w", ErrSizeLimit)
 )
@@ -131,7 +135,7 @@ func Create(dst io.Writer, stagedDir string, limits Limits) (m Manifest, err err
 			return errors.New("invalid staging path")
 		}
 		if len(m.Entries) >= limits.MaxFiles {
-			return errEntryLimit
+			return ErrEntryLimit
 		}
 		native, err := filepath.Localize(name)
 		if err != nil {
@@ -523,7 +527,7 @@ func scanTreeManifest(ctx context.Context, stagedDir string, limits Limits) (m M
 			return errors.New("invalid staging path")
 		}
 		if len(m.Entries) >= limits.MaxFiles {
-			return errEntryLimit
+			return ErrEntryLimit
 		}
 		native, err := filepath.Localize(name)
 		if err != nil {
