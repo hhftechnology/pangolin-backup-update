@@ -152,7 +152,7 @@
       }
     },
     "backup_unconfirmed size_limit": {
-      "content": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder. (2026-12-26T08:00:00Z)",
+      "content": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: The backup is over one of its size limits. If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to 2048) or remove large files from the Pangolin config folder. A backup also holds at most 1000 files and folders, and a backup over SSH carries at most 64 MiB of database, which PABU_MAX_ARCHIVE_MB does not change: for those, remove files that are not needed or make the database smaller, for example by pruning old logs in Pangolin. (2026-12-26T08:00:00Z)",
       "event": {
         "id": 34,
         "at": "2026-12-26T08:00:00Z",
@@ -161,7 +161,7 @@
       },
       "details": {
         "title": "Backup not confirmed",
-        "nextStep": "The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder."
+        "nextStep": "The backup is over one of its size limits. If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to 2048) or remove large files from the Pangolin config folder. A backup also holds at most 1000 files and folders, and a backup over SSH carries at most 64 MiB of database, which PABU_MAX_ARCHIVE_MB does not change: for those, remove files that are not needed or make the database smaller, for example by pruning old logs in Pangolin."
       }
     },
     "backup_unconfirmed stack_files": {
@@ -216,7 +216,7 @@
       }
     },
     "migration_finished check-destination": {
-      "content": "Pangolin Backup: VPS move finished (migration_finished). The move stopped after the destination started. DNS was not changed. Next: Keep the source stopped, check the destination, and stop it before restarting the source. (2026-12-26T08:00:00Z)",
+      "content": "Pangolin Backup: VPS move finished (migration_finished). The move stopped after destination startup was attempted; whether the destination started is unconfirmed. DNS was not changed. Next: Keep the source stopped, check the destination, and stop it before restarting the source. (2026-12-26T08:00:00Z)",
       "event": {
         "id": 52,
         "at": "2026-12-26T08:00:00Z",
@@ -226,7 +226,7 @@
         "title": "VPS move finished",
         "result": "failed",
         "outcome": "check-destination",
-        "detail": "The move stopped after the destination started. DNS was not changed.",
+        "detail": "The move stopped after destination startup was attempted; whether the destination started is unconfirmed. DNS was not changed.",
         "nextStep": "Keep the source stopped, check the destination, and stop it before restarting the source."
       }
     },
@@ -737,7 +737,7 @@
       }
     },
     "scheduled_backup_unconfirmed size_limit": {
-      "content": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder. (2026-12-26T08:00:00Z)",
+      "content": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: The backup is over one of its size limits. If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to 2048) or remove large files from the Pangolin config folder. A backup also holds at most 1000 files and folders, and a backup over SSH carries at most 64 MiB of database, which PABU_MAX_ARCHIVE_MB does not change: for those, remove files that are not needed or make the database smaller, for example by pruning old logs in Pangolin. (2026-12-26T08:00:00Z)",
       "event": {
         "id": 35,
         "at": "2026-12-26T08:00:00Z",
@@ -746,7 +746,7 @@
       },
       "details": {
         "title": "Scheduled backup not confirmed",
-        "nextStep": "The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder."
+        "nextStep": "The backup is over one of its size limits. If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to 2048) or remove large files from the Pangolin config folder. A backup also holds at most 1000 files and folders, and a backup over SSH carries at most 64 MiB of database, which PABU_MAX_ARCHIVE_MB does not change: for those, remove files that are not needed or make the database smaller, for example by pruning old logs in Pangolin."
       }
     },
     "scheduled_backup_unconfirmed stack_files": {
@@ -1228,7 +1228,7 @@
     },
     "backup_unconfirmed size_limit": {
       "title": "Pangolin Backup",
-      "message": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder. (2026-12-26T08:00:00Z)",
+      "message": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: The backup is over one of its size limits. If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to 2048) or remove large files from the Pangolin config folder. A backup also holds at most 1000 files and folders, and a backup over SSH carries at most 64 MiB of database, which PABU_MAX_ARCHIVE_MB does not change: for those, remove files that are not needed or make the database smaller, for example by pruning old logs in Pangolin. (2026-12-26T08:00:00Z)",
       "action": "backup_unconfirmed",
       "reason": "size_limit",
       "at": "2026-12-26T08:00:00Z"
@@ -1262,7 +1262,7 @@
     },
     "migration_finished check-destination": {
       "title": "Pangolin Backup",
-      "message": "Pangolin Backup: VPS move finished (migration_finished). The move stopped after the destination started. DNS was not changed. Next: Keep the source stopped, check the destination, and stop it before restarting the source. (2026-12-26T08:00:00Z)",
+      "message": "Pangolin Backup: VPS move finished (migration_finished). The move stopped after destination startup was attempted; whether the destination started is unconfirmed. DNS was not changed. Next: Keep the source stopped, check the destination, and stop it before restarting the source. (2026-12-26T08:00:00Z)",
       "action": "migration_finished",
       "result": "failed",
       "outcome": "check-destination",
@@ -1535,7 +1535,7 @@
     },
     "scheduled_backup_unconfirmed size_limit": {
       "title": "Pangolin Backup",
-      "message": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder. (2026-12-26T08:00:00Z)",
+      "message": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: The backup is over one of its size limits. If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to 2048) or remove large files from the Pangolin config folder. A backup also holds at most 1000 files and folders, and a backup over SSH carries at most 64 MiB of database, which PABU_MAX_ARCHIVE_MB does not change: for those, remove files that are not needed or make the database smaller, for example by pruning old logs in Pangolin. (2026-12-26T08:00:00Z)",
       "action": "scheduled_backup_unconfirmed",
       "reason": "size_limit",
       "at": "2026-12-26T08:00:00Z"
@@ -1715,7 +1715,7 @@
       }
     },
     "backup_unconfirmed size_limit": {
-      "text": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder. (2026-12-26T08:00:00Z)",
+      "text": "Pangolin Backup: Backup not confirmed (backup_unconfirmed). Next: The backup is over one of its size limits. If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to 2048) or remove large files from the Pangolin config folder. A backup also holds at most 1000 files and folders, and a backup over SSH carries at most 64 MiB of database, which PABU_MAX_ARCHIVE_MB does not change: for those, remove files that are not needed or make the database smaller, for example by pruning old logs in Pangolin. (2026-12-26T08:00:00Z)",
       "event": {
         "id": 34,
         "at": "2026-12-26T08:00:00Z",
@@ -1724,7 +1724,7 @@
       },
       "details": {
         "title": "Backup not confirmed",
-        "nextStep": "The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder."
+        "nextStep": "The backup is over one of its size limits. If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to 2048) or remove large files from the Pangolin config folder. A backup also holds at most 1000 files and folders, and a backup over SSH carries at most 64 MiB of database, which PABU_MAX_ARCHIVE_MB does not change: for those, remove files that are not needed or make the database smaller, for example by pruning old logs in Pangolin."
       }
     },
     "backup_unconfirmed stack_files": {
@@ -1779,7 +1779,7 @@
       }
     },
     "migration_finished check-destination": {
-      "text": "Pangolin Backup: VPS move finished (migration_finished). The move stopped after the destination started. DNS was not changed. Next: Keep the source stopped, check the destination, and stop it before restarting the source. (2026-12-26T08:00:00Z)",
+      "text": "Pangolin Backup: VPS move finished (migration_finished). The move stopped after destination startup was attempted; whether the destination started is unconfirmed. DNS was not changed. Next: Keep the source stopped, check the destination, and stop it before restarting the source. (2026-12-26T08:00:00Z)",
       "event": {
         "id": 52,
         "at": "2026-12-26T08:00:00Z",
@@ -1789,7 +1789,7 @@
         "title": "VPS move finished",
         "result": "failed",
         "outcome": "check-destination",
-        "detail": "The move stopped after the destination started. DNS was not changed.",
+        "detail": "The move stopped after destination startup was attempted; whether the destination started is unconfirmed. DNS was not changed.",
         "nextStep": "Keep the source stopped, check the destination, and stop it before restarting the source."
       }
     },
@@ -2300,7 +2300,7 @@
       }
     },
     "scheduled_backup_unconfirmed size_limit": {
-      "text": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder. (2026-12-26T08:00:00Z)",
+      "text": "Pangolin Backup: Scheduled backup not confirmed (scheduled_backup_unconfirmed). Next: The backup is over one of its size limits. If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to 2048) or remove large files from the Pangolin config folder. A backup also holds at most 1000 files and folders, and a backup over SSH carries at most 64 MiB of database, which PABU_MAX_ARCHIVE_MB does not change: for those, remove files that are not needed or make the database smaller, for example by pruning old logs in Pangolin. (2026-12-26T08:00:00Z)",
       "event": {
         "id": 35,
         "at": "2026-12-26T08:00:00Z",
@@ -2309,7 +2309,7 @@
       },
       "details": {
         "title": "Scheduled backup not confirmed",
-        "nextStep": "The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder."
+        "nextStep": "The backup is over one of its size limits. If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to 2048) or remove large files from the Pangolin config folder. A backup also holds at most 1000 files and folders, and a backup over SSH carries at most 64 MiB of database, which PABU_MAX_ARCHIVE_MB does not change: for those, remove files that are not needed or make the database smaller, for example by pruning old logs in Pangolin."
       }
     },
     "scheduled_backup_unconfirmed stack_files": {
@@ -2475,7 +2475,7 @@
       "subject": "size_limit",
       "details": {
         "title": "Backup not confirmed",
-        "nextStep": "The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder."
+        "nextStep": "The backup is over one of its size limits. If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to 2048) or remove large files from the Pangolin config folder. A backup also holds at most 1000 files and folders, and a backup over SSH carries at most 64 MiB of database, which PABU_MAX_ARCHIVE_MB does not change: for those, remove files that are not needed or make the database smaller, for example by pruning old logs in Pangolin."
       }
     },
     "backup_unconfirmed stack_files": {
@@ -2525,7 +2525,7 @@
         "title": "VPS move finished",
         "result": "failed",
         "outcome": "check-destination",
-        "detail": "The move stopped after the destination started. DNS was not changed.",
+        "detail": "The move stopped after destination startup was attempted; whether the destination started is unconfirmed. DNS was not changed.",
         "nextStep": "Keep the source stopped, check the destination, and stop it before restarting the source."
       }
     },
@@ -2931,7 +2931,7 @@
       "subject": "size_limit",
       "details": {
         "title": "Scheduled backup not confirmed",
-        "nextStep": "The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder."
+        "nextStep": "The backup is over one of its size limits. If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to 2048) or remove large files from the Pangolin config folder. A backup also holds at most 1000 files and folders, and a backup over SSH carries at most 64 MiB of database, which PABU_MAX_ARCHIVE_MB does not change: for those, remove files that are not needed or make the database smaller, for example by pruning old logs in Pangolin."
       }
     },
     "scheduled_backup_unconfirmed stack_files": {

@@ -280,25 +280,23 @@ PY`
 // check, healthy. When IDS is not "-", the stack must still have exactly
 // those containers. It fails at once on an exited, dead, paused or
 // restarting container, a failing health check, a container of an unknown
-// service or a changed container set, and on timeout. Each Docker call is
-// bounded by the time left, and a poll that ends after the deadline fails
-// even if it found the stack ready, so SECONDS is a hard limit. It only reads
-// Docker's state.
+// service or a changed container set, and on timeout. The limit starts
+// before the service list is read, each Docker call is bounded by the time
+// left, and a poll that ends after the deadline fails even if it found the
+// stack ready, so SECONDS is a hard limit. It only reads Docker's state.
 const composeReady = `import json,subprocess,sys,time
-end=None
+end=time.monotonic()+float(sys.argv[1])
 def stop(why):
     sys.stderr.write("compose readiness: "+why+"\n")
     sys.exit(1)
 def docker(*a):
-    left=30 if end is None else min(30,end-time.monotonic())
+    left=min(30,end-time.monotonic())
     if left<=0: stop("timed out")
     try: return subprocess.check_output(["docker",*a],text=True,timeout=left)
     except subprocess.TimeoutExpired: stop("timed out")
-limit=float(sys.argv[1])
 pinned=sorted(sys.argv[2].split()) if sys.argv[2]!="-" else None
 expected=set(docker("compose","config","--services").split())
 if not expected: stop("no services")
-end=time.monotonic()+limit
 while True:
     ids=sorted(docker("compose","ps","-aq").split())
     if pinned is not None and ids!=pinned: stop("containers changed")

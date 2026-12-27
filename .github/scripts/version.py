@@ -24,9 +24,26 @@ def next_version(previous, labels):
     return f"v{major}.{minor}.{patch+1}"
 
 
+# Hand-written upgrade steps for a release, such as reinstalling pabu-host.
+UPGRADE_NOTES = ".github/release-notes/upgrade.md"
+
+
+def upgrade_notes(ref, previous):
+    """The upgrade notes file at ref, when this release changed it."""
+    if not git("ls-tree", "--name-only", ref, "--", UPGRADE_NOTES):
+        return ""
+    # A note written for an earlier release is not repeated in later ones.
+    if previous and not git("diff", "--name-only", previous, ref, "--", UPGRADE_NOTES):
+        return ""
+    return git("show", f"{ref}:{UPGRADE_NOTES}")
+
+
 def section(version, ref, previous):
     span = f"{previous}..{ref}" if previous else ref
     lines = [f"## {version} ({git('log', '-1', '--format=%cs', ref)})", ""]
+    notes = upgrade_notes(ref, previous)
+    if notes:
+        lines += ["### Upgrade notes", "", notes, "", "### Commits", ""]
     commits = git("log", "--no-merges", "--format=%h %s", span)
     for line in (commits or git("log", "-1", "--format=%h %s", ref)).splitlines():
         sha, _, title = line.partition(" ")

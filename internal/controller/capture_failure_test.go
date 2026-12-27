@@ -166,6 +166,16 @@ func TestSizeLimitIsTypedEverywhere(t *testing.T) {
 	if f.Message != "The backup is larger than the 64 MiB archive size limit." || !strings.Contains(f.Next, "above 64") {
 		t.Fatalf("limit not named: %+v", f)
 	}
+	// At the largest limit PABU_MAX_ARCHIVE_MB accepts, raising it is not
+	// offered: every larger value fails configuration checks.
+	top := classifyCapture(fmt.Errorf("%w: %w", errCaptureSeal, backup.ErrSizeLimit)).withLimit(maxConfigurableArchiveMB << 20)
+	if top.Message != "The backup is larger than the 2048 MiB archive size limit." || strings.Contains(top.Next, "Raise") ||
+		strings.Contains(top.Next, "above") || !strings.Contains(top.Next, "Remove large files") {
+		t.Fatalf("raise offered at the maximum: %+v", top)
+	}
+	if below := classifyCapture(backup.ErrSizeLimit).withLimit((maxConfigurableArchiveMB - 1) << 20); !strings.Contains(below.Next, "above 2047 (up to 2048)") {
+		t.Fatalf("raise not offered below the maximum: %+v", below)
+	}
 	remote := classifyCapture(errCaptureRemoteSize).withLimit(128 << 20)
 	if !strings.Contains(remote.Message, "64 MiB a backup over SSH") || strings.Contains(remote.Message, "128") {
 		t.Fatalf("remote limit misnamed: %+v", remote)

@@ -93,11 +93,17 @@ func classifyCapture(err error) captureFailure {
 }
 
 // withLimit names the configured archive size limit in a size_limit
-// failure, so the dashboard and alerts say which limit was reached.
+// failure, so the dashboard and alerts say which limit was reached. At the
+// highest value PABU_MAX_ARCHIVE_MB accepts, raising it is not offered,
+// because every larger value fails configuration checks.
 func (f captureFailure) withLimit(maxBytes int64) captureFailure {
 	if f.Reason == "size_limit" && f.Message == captureFailures["size_limit"].Message && maxBytes > 0 {
-		f.Message = fmt.Sprintf("The backup is larger than the %d MiB archive size limit.", maxBytes>>20)
-		f.Next = fmt.Sprintf("Raise PABU_MAX_ARCHIVE_MB above %d (up to 2048), or remove large files from the Pangolin config folder, then back up again.", maxBytes>>20)
+		mib := maxBytes >> 20
+		f.Message = fmt.Sprintf("The backup is larger than the %d MiB archive size limit.", mib)
+		f.Next = fmt.Sprintf("Raise PABU_MAX_ARCHIVE_MB above %d (up to %d), or remove large files from the Pangolin config folder, then back up again.", mib, maxConfigurableArchiveMB)
+		if mib >= maxConfigurableArchiveMB {
+			f.Next = fmt.Sprintf("Remove large files from the Pangolin config folder, then back up again. %d MiB is the largest archive size limit PABU_MAX_ARCHIVE_MB allows.", maxConfigurableArchiveMB)
+		}
 	}
 	return f
 }

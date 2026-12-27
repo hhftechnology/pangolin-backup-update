@@ -43,7 +43,10 @@ var noticeCatalog = map[string]notice{
 	"host_prerequisites_missing":   {Title: "VPS prerequisites missing", Next: "Run Check prerequisites in Hosts & DNS and install what it lists."},
 }
 
-// The reason codes a failed backup records, with what to do next.
+// The reason codes a failed backup records, with what to do next. The
+// stored size_limit does not say which limit failed (archive bytes, 1000
+// files and folders, or 64 MiB of database over SSH), so its text names each
+// and asserts none, as the dashboard does.
 var backupReasonNext = map[string]string{
 	"busy":               "Wait for the update or move to finish, then back up again.",
 	"enrollment_changed": "Review the VPS in Hosts & DNS, then turn backups on again in Settings.",
@@ -52,7 +55,7 @@ var backupReasonNext = map[string]string{
 	"prerequisites":      "Run Check prerequisites in Hosts & DNS, install what it lists, then back up again.",
 	"database":           "Run Check prerequisites and check that Pangolin's database is readable by the backup user or helper.",
 	"stack_files":        "Check that docker-compose.yml and config/config.yml exist in the Pangolin folder, then back up again.",
-	"size_limit":         "The backup is larger than the archive size limit. Raise PABU_MAX_ARCHIVE_MB or remove large files from the Pangolin config folder.",
+	"size_limit":         "The backup is over one of its size limits. If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to 2048) or remove large files from the Pangolin config folder. A backup also holds at most 1000 files and folders, and a backup over SSH carries at most 64 MiB of database, which PABU_MAX_ARCHIVE_MB does not change: for those, remove files that are not needed or make the database smaller, for example by pruning old logs in Pangolin.",
 	"timeout":            "Check the VPS's connection and load, then back up again.",
 	"seal":               "Check free space and permissions of the vault folder, then back up again.",
 	"unknown":            "Check Activity and the controller logs, then back up again.",
@@ -71,12 +74,14 @@ var upgradeOutcomes = map[string]notice{
 	"unknown":               {Result: "unknown", Detail: "The result is not known.", Next: "Check Pangolin on the VPS and the Updates page."},
 }
 
+// A move records check-destination before it starts the destination, so a
+// failed start or a lost reply also ends there: startup is unconfirmed.
 var moveOutcomes = map[string]notice{
 	"complete":          {Result: "succeeded", Detail: "The destination serves Pangolin and the source is stopped.", Next: "Check routes, Newt connections and protection, then update the inventory and backup target."},
 	"restored":          {Result: "rolled_back", Detail: "The move did not finish, and the source is running again. DNS was not changed.", Next: "Check the move's report before trying again."},
 	"unchanged":         {Result: "failed", Detail: "The checks before the move failed. Nothing was changed.", Next: "Check the reported requirement, then review the move again."},
 	"check-source":      {Result: "failed", Detail: "The move stopped with the source down. DNS was not changed.", Next: "Check the source now. Restart it only after confirming the destination is offline."},
-	"check-destination": {Result: "failed", Detail: "The move stopped after the destination started. DNS was not changed.", Next: "Keep the source stopped, check the destination, and stop it before restarting the source."},
+	"check-destination": {Result: "failed", Detail: "The move stopped after destination startup was attempted; whether the destination started is unconfirmed. DNS was not changed.", Next: "Keep the source stopped, check the destination, and stop it before restarting the source."},
 	"check-writers":     {Result: "failed", Detail: "The controller could not confirm that the source stopped.", Next: "Stop writes on both VPSs now, then check data and every DNS record before serving from one VPS."},
 	"check-dns":         {Result: "failed", Detail: "The destination is running, but DNS does not point to it everywhere.", Next: "Keep the source stopped and check each DNS record."},
 	"interrupted":       {Result: "unknown", Detail: "A controller restart interrupted the move.", Next: "Check both VPSs and DNS before doing anything else."},

@@ -18,15 +18,23 @@ export const captureFailureText: Record<string, { message: string; next: string 
 }
 
 const MiB = 1024 * 1024
+// The largest PABU_MAX_ARCHIVE_MB the controller accepts
+// (maxConfigurableArchiveMB in the controller).
+const maxArchiveMB = 2048
 
 // With the controller's archive size limit, a size_limit failure names it
-// as one of the limits, without saying it was the one exceeded.
+// as one of the limits, without saying it was the one exceeded. At the
+// largest limit, raising it is not offered, because no larger value is
+// accepted.
 export function captureFailure(reason?: string, maxArchiveBytes?: number) {
   if (!reason || !Object.hasOwn(captureFailureText, reason)) return undefined
   const text = captureFailureText[reason]
   if (text && reason === 'size_limit' && maxArchiveBytes !== undefined && maxArchiveBytes >= MiB) {
     const mib = Math.floor(maxArchiveBytes / MiB)
-    return { ...text, next: text.next.replace('If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to 2048)', `If it is over the ${mib} MiB archive size limit, raise PABU_MAX_ARCHIVE_MB above ${mib} (up to 2048)`) }
+    const advice = mib >= maxArchiveMB
+      ? `If it is over the ${mib} MiB archive size limit, the largest PABU_MAX_ARCHIVE_MB allows, remove large files from the Pangolin config folder`
+      : `If it is over the ${mib} MiB archive size limit, raise PABU_MAX_ARCHIVE_MB above ${mib} (up to ${maxArchiveMB}) or remove large files from the Pangolin config folder`
+    return { ...text, next: text.next.replace(`If it is over the archive size limit, raise PABU_MAX_ARCHIVE_MB (up to ${maxArchiveMB}) or remove large files from the Pangolin config folder`, advice) }
   }
   return text
 }
