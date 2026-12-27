@@ -18,18 +18,28 @@ func (d DraftInput) options() Options {
 
 // Restore enrolls the last explicitly selected receiver at controller startup.
 func (s *NotificationDrafts) Restore(ctx context.Context, store Store, fallback Options) (*Webhook, int64, error) {
-	active, key, err := s.loadRecord(s.stem+".active", s.activeAAD(), true)
-	defer clear(key)
+	opts, revision, err := s.EffectiveReceiver(fallback)
 	if err != nil {
 		return nil, 0, err
 	}
-	var revision int64
-	if active != nil {
-		fallback = active.options()
-		revision = active.Revision
-	}
-	hook, err := ConfigureWithOptions(ctx, fallback, store)
+	hook, err := ConfigureWithOptions(ctx, opts, store)
 	return hook, revision, err
+}
+
+// EffectiveReceiver returns the receiver Restore would enroll: the saved
+// selection (an explicit disable included) replaces the environment
+// fallback. It writes nothing, so the config check can validate the same
+// receiver that startup will use.
+func (s *NotificationDrafts) EffectiveReceiver(fallback Options) (Options, int64, error) {
+	active, key, err := s.loadRecord(s.stem+".active", s.activeAAD(), true)
+	defer clear(key)
+	if err != nil {
+		return Options{}, 0, err
+	}
+	if active == nil {
+		return fallback, 0, nil
+	}
+	return active.options(), active.Revision, nil
 }
 
 func (s *NotificationDrafts) Activate(ctx context.Context, store Store, draftRevision int64) (*Webhook, error) {

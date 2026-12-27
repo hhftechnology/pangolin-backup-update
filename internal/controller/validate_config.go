@@ -21,9 +21,6 @@ func ValidateManagedOptions(web fs.FS, defaults Overview, token, origin string, 
 	if _, err := parseEnrollments(opts.Inventory.EnrollmentsJSON); err != nil {
 		return err
 	}
-	if err := notices.ValidateOptions(opts.Receiver); err != nil {
-		return err
-	}
 	if opts.Inventory.MoveChecksJSON != "" && !validMoveChecksShape(opts.Inventory.MoveChecksJSON) {
 		return errors.New("PABU_MOVE_CHECKS must be the JSON route roster with a dashboard and 1 to 8 routes")
 	}
@@ -50,8 +47,13 @@ func ValidateManagedOptions(web fs.FS, defaults Overview, token, origin string, 
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = resolved
 	}
-	config, err := savedWorkerConfig(opts)
+	config, receiver, err := savedWorkerConfig(opts)
 	if err != nil {
+		return err
+	}
+	// Check the receiver startup will enroll: a saved selection replaces
+	// the environment's, so a stale environment file there is unused.
+	if err := notices.ValidateOptions(receiver); err != nil {
 		return err
 	}
 	// A saved SSH source gets its managed archive folders inside the
@@ -77,10 +79,12 @@ func ValidateManagedOptions(web fs.FS, defaults Overview, token, origin string, 
 	return err
 }
 
-// savedWorkerConfig reads the saved worker settings as startup does. The
-// controller opens its private storage only after this check, so open it
-// here read-only; when it cannot be opened, startup goes on without it.
-func savedWorkerConfig(opts ManagedOptions) (_ workerConfig, result error) {
+// savedWorkerConfig reads the saved worker settings and the effective
+// notification receiver as startup does. The controller opens its private
+// storage only after this check, so open it here read-only; when it cannot
+// be opened, startup goes on without it, and loadWorkerConfig refuses if a
+// saved selection exists, so the environment receiver is then the one used.
+func savedWorkerConfig(opts ManagedOptions) (_ workerConfig, _ notices.Options, result error) {
 	d := opts.Inventory.NotificationDrafts
 	if d == nil && opts.StatePath != "" {
 		if opened, err := notices.OpenNotificationDrafts(opts.StatePath); err == nil {
@@ -88,7 +92,17 @@ func savedWorkerConfig(opts ManagedOptions) (_ workerConfig, result error) {
 			defer func() { result = errors.Join(result, opened.Close()) }()
 		}
 	}
-	return loadWorkerConfig(d, opts.StatePath)
+	config, err := loadWorkerConfig(d, opts.StatePath)
+	if err != nil {
+		return workerConfig{}, notices.Options{}, err
+	}
+	receiver := opts.Receiver
+	if d != nil {
+		if receiver, _, err = d.EffectiveReceiver(opts.Receiver); err != nil {
+			return workerConfig{}, notices.Options{}, err
+		}
+	}
+	return config, receiver, nil
 }
 
 // validMoveChecksShape checks the route roster's form. Its fit with a saved
