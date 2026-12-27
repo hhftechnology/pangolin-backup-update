@@ -4,7 +4,9 @@ package backup
 
 import (
 	"encoding/json"
+	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,6 +54,13 @@ func TestPythonStockLinkMatchesGo(t *testing.T) {
 		{"config/crowdsec/x", "/etc/crowdsec/hub/" + strings.Repeat("a", 82)},
 		{"config/crowdsec/x", "/etc/crowdsec/hub/" + strings.Repeat("a", 83)},
 		{"config/crowdsec/x", "/etc/crowdsec/hub/é" + strings.Repeat("a", 80)},
+		{"config/crowdsec/selected", "hub/a/b/jump/../../../../passwd"},
+		{"config/crowdsec/leak.txt", "hub/jump/../../secret.txt"},
+		{"config/crowdsec/x", "/etc/crowdsec/hub/jump/../../y"},
+		{"config/crowdsec/x", "/etc/../etc/crowdsec/y"},
+		{"config/crowdsec/x", "/etc"},
+		{"config/crowdsec/x", "hub/"},
+		{"config/crowdsec/a/x", "../../crowdsec/y"},
 	}...)
 	in, err := json.Marshal(cases)
 	if err != nil {
@@ -65,30 +74,47 @@ func TestPythonStockLinkMatchesGo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got []*string
+	var got []*pyLink
 	if err := json.Unmarshal(out, &got); err != nil || len(got) != len(cases) {
 		t.Fatalf("python answered %s: %v", out, err)
 	}
 	for i, c := range cases {
-		resolved, data, ok := stockLink(c[0], c[1])
-		var want *string
+		resolved, via, data, ok := stockLink(c[0], c[1])
+		var want *pyLink
 		switch {
 		case !ok:
 		case data:
-			empty := ""
-			want = &empty
+			want = &pyLink{}
 		default:
-			want = &resolved
+			want = &pyLink{resolved, via}
 		}
-		if (want == nil) != (got[i] == nil) || (want != nil && *want != *got[i]) {
+		if (want == nil) != (got[i] == nil) || (want != nil && (want.resolved != got[i].resolved || !slices.Equal(want.via, got[i].via))) {
 			t.Errorf("%s -> %q: Go %v, Python %v", c[0], c[1], deref(want), deref(got[i]))
 		}
 	}
 }
 
-func deref(s *string) string {
-	if s == nil {
+// pyLink is the Python stock_link's answer: the path a hub link resolves to
+// and the folders on the way, or nothing for a data link.
+type pyLink struct {
+	resolved string
+	via      []string
+}
+
+func (l *pyLink) UnmarshalJSON(b []byte) error {
+	var pair []json.RawMessage
+	if err := json.Unmarshal(b, &pair); err != nil || len(pair) != 2 {
+		return fmt.Errorf("not a pair: %s", b)
+	}
+	if err := json.Unmarshal(pair[0], &l.resolved); err != nil {
+		return err
+	}
+	return json.Unmarshal(pair[1], &l.via)
+}
+
+func deref(l *pyLink) string {
+	if l == nil {
 		return "<refused>"
 	}
-	return *s
+	return fmt.Sprintf("%q via %q", l.resolved, l.via)
 }

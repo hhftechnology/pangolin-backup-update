@@ -96,15 +96,12 @@ func CheckStackOwner(root string, uid uint32) (StackOwnerReport, error) {
 	if err != nil {
 		return StackOwnerReport{}, fmt.Errorf("read restored folder: %w", err)
 	}
-	plain := make(map[string]bool, len(entries))
+	kinds := make(map[string]Entry, len(entries))
 	for _, e := range entries {
-		plain[e.Path] = e.Link == ""
+		kinds[e.Path] = e
 	}
 	for _, e := range entries {
-		if e.Link == "" {
-			continue
-		}
-		if resolved, data, ok := stockLink(e.Path, e.Link); !ok || (!data && !plain[resolved]) {
+		if e.Link != "" && !stockLinkOK(kinds, e) {
 			add(&r.Unsafe, e.Path)
 		}
 	}

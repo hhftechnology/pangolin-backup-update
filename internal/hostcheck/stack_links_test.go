@@ -296,3 +296,55 @@ func TestStockConfigLinksProgram(t *testing.T) {
 		}
 	})
 }
+
+// A ".." after a link climbs from where that link points, so a target that
+// cleaned as text names a decoy inside CrowdSec's folder can resolve outside
+// it. Both programs walk the target as the kernel does and refuse it, while
+// the hub link it climbs through (a link to a plain folder) still passes.
+func TestStackLinksRefuseAClimbThroughALink(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	type link struct{ at, target string }
+	for name, c := range map[string]struct {
+		jump, escape link
+		decoy        string
+	}{
+		"through a deep hub link": {link{"config/crowdsec/hub/a/b/jump", "../../../empty"},
+			link{"config/crowdsec/selected", "hub/a/b/jump/../../../../passwd"}, "config/crowdsec/passwd"},
+		"through a short hub link": {link{"config/crowdsec/hub/jump", "../empty"},
+			link{"config/crowdsec/leak.txt", "hub/jump/../../secret.txt"}, "config/crowdsec/secret.txt"},
+		"absolute through a hub link": {link{"config/crowdsec/hub/jump", "../empty"},
+			link{"config/crowdsec/leak.txt", "/etc/crowdsec/hub/jump/../../secret.txt"}, "config/crowdsec/secret.txt"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := stockCrowdSec(t)
+			addLink := func(l link) {
+				p := filepath.Join(d, l.at)
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(l.target, p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Mkdir(filepath.Join(d, "config/crowdsec/empty"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(d, c.decoy), []byte("decoy"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			addLink(c.jump)
+			compose := composeFor(d, "crowdsecurity/crowdsec:v1.8.3", stockBinds(d))
+			expectLinks(t, d, compose, "crowdsec")
+			if out, err := exec.Command("python3", "-I", "-c", StockConfigLinksProgram, d).Output(); err != nil || strings.TrimSpace(string(out)) != "crowdsec" {
+				t.Fatalf("config links with only the hub link: %q %v", out, err)
+			}
+			addLink(c.escape)
+			if out, err := exec.Command("python3", "-I", "-c", StockConfigLinksProgram, d).Output(); err != nil || strings.TrimSpace(string(out)) != "yes" {
+				t.Fatalf("config links: %q %v", out, err)
+			}
+			expectLinks(t, d, compose, "other")
+		})
+	}
+}
