@@ -76,11 +76,8 @@ func readCredential(name string) (string, error) {
 // Only a fresh Compose installation can bootstrap an operator credential.
 // Never replace a missing password for an existing controller.
 func bootstrapOperator(path, statePath string) error {
-	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+	if pending, err := operatorBootstrapPending(path, statePath); !pending {
 		return err
-	}
-	if _, err := os.Lstat(statePath); !os.IsNotExist(err) {
-		return errors.New("operator credential missing for existing state, restore the original credential")
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -88,6 +85,19 @@ func bootstrapOperator(path, statePath string) error {
 	}
 	_, err = fmt.Fprintln(f, rand.Text()+rand.Text())
 	return errors.Join(err, f.Sync(), f.Close())
+}
+
+// operatorBootstrapPending reports whether startup would generate the
+// operator credential: none exists yet and neither does controller state.
+// It writes nothing, so check-config can apply the same refusals.
+func operatorBootstrapPending(path, statePath string) (bool, error) {
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		return false, err
+	}
+	if _, err := os.Lstat(statePath); !os.IsNotExist(err) {
+		return false, errors.New("operator credential missing for existing state, restore the original credential")
+	}
+	return true, nil
 }
 
 func controllerListen(listen, origin string, privateBind bool) (*net.TCPAddr, error) {
@@ -337,9 +347,20 @@ func checkConfigCommand(out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	token, err := readCredential(cfg.tokenPath)
-	if err != nil {
-		return err
+	pending := false
+	if cfg.generateToken {
+		if pending, err = operatorBootstrapPending(cfg.tokenPath, cfg.statePath); err != nil {
+			return err
+		}
+	}
+	// On a first Compose start the controller generates a random
+	// credential, so check against a stand-in of the same form and create
+	// nothing.
+	token := rand.Text() + rand.Text()
+	if !pending {
+		if token, err = readCredential(cfg.tokenPath); err != nil {
+			return err
+		}
 	}
 	if err := cfg.validate(token); err != nil {
 		return err

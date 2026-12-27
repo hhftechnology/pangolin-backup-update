@@ -133,29 +133,19 @@ func NewManaged(ctx context.Context, web fs.FS, defaults Overview, token, origin
 	defer cancel()
 	var hook *notices.Webhook
 	var revision int64
-	var err error
-	if d := opts.Inventory.NotificationDrafts; d != nil {
-		raw, readErr := d.LoadWorkers()
-		if readErr != nil {
-			return nil, readErr
-		}
-		if raw != nil {
-			defer clear(raw)
-			if json.Unmarshal(raw, &m.config) != nil {
-				return nil, errors.New("invalid saved worker settings")
-			}
-		}
-		if m.config.Backup != nil {
-			m.config.Backup.transport = opts.backupTransport
-			m.config.Backup.enrollments = m.enrollments
-		}
+	d := opts.Inventory.NotificationDrafts
+	config, err := loadWorkerConfig(d, opts.StatePath)
+	if err != nil {
+		return nil, err
+	}
+	m.config = config
+	if m.config.Backup != nil {
+		m.config.Backup.transport = opts.backupTransport
+		m.config.Backup.enrollments = m.enrollments
+	}
+	if d != nil {
 		hook, revision, err = d.Restore(setup, db, opts.Receiver)
 	} else {
-		for _, suffix := range []string{".active", ".workers"} {
-			if _, err := os.Lstat(opts.StatePath + ".notification-draft" + suffix); !os.IsNotExist(err) {
-				return nil, errors.New("private worker settings unavailable")
-			}
-		}
 		hook, err = notices.ConfigureWithOptions(setup, opts.Receiver, db)
 	}
 	if err != nil {
@@ -176,11 +166,36 @@ func (m *Managed) paths(name string) string {
 	return filepath.Join(filepath.Dir(m.opts.StatePath), "managed-"+name)
 }
 
-func (m *Managed) prepare(c workerConfig, hook *notices.Webhook, revision int64) (*runtimeSet, error) {
-	o := m.opts.Inventory
-	o.managed = m
-	schedule := m.opts.Schedule
-	version := m.opts.Version
+// loadWorkerConfig reads the worker settings saved in Settings. Without
+// private storage it refuses when saved settings exist, so they are never
+// quietly replaced by the environment.
+func loadWorkerConfig(d *notices.NotificationDrafts, statePath string) (workerConfig, error) {
+	var c workerConfig
+	if d == nil {
+		for _, suffix := range []string{".active", ".workers"} {
+			if _, err := os.Lstat(statePath + ".notification-draft" + suffix); !os.IsNotExist(err) {
+				return c, errors.New("private worker settings unavailable")
+			}
+		}
+		return c, nil
+	}
+	raw, err := d.LoadWorkers()
+	if err != nil || raw == nil {
+		return c, err
+	}
+	defer clear(raw)
+	if json.Unmarshal(raw, &c) != nil {
+		return workerConfig{}, errors.New("invalid saved worker settings")
+	}
+	return c, nil
+}
+
+// effectiveWorkerOptions lays saved worker settings over the environment:
+// a saved SSH source replaces the environment's staged archive and
+// schedule, keeping its safety settings, and a saved version replaces the
+// environment's. It writes nothing, so the config check shares it.
+func effectiveWorkerOptions(opts ManagedOptions, c workerConfig, paths func(string) string) (InventoryOptions, BackupScheduleOptions, string) {
+	o, schedule, version := opts.Inventory, opts.Schedule, opts.Version
 	if c.Version != nil {
 		version = *c.Version
 	}
@@ -189,20 +204,38 @@ func (m *Managed) prepare(c workerConfig, hook *notices.Webhook, revision int64)
 		o.StageArchive = StageArchiveOptions{}
 		schedule = BackupScheduleOptions{}
 		if b.ID != "" {
-			for _, dir := range []string{"scratch", "source", "vault"} {
-				if err := os.Mkdir(m.paths(dir), 0700); err != nil && !os.IsExist(err) {
-					return nil, err
-				}
-				if _, ok := canonicalArchiveDirectory(m.paths(dir), true); !ok {
-					return nil, errors.New("managed archive directory is unavailable")
-				}
-			}
-			o.StageArchive = managedArchiveOptions(b, env, m.paths)
+			o.StageArchive = managedArchiveOptions(b, env, paths)
 			if b.Time != "" {
-				schedule = managedScheduleOptions(b, m.opts.Schedule)
+				schedule = managedScheduleOptions(b, opts.Schedule)
 			}
 		}
 	}
+	return o, schedule, version
+}
+
+// makeManagedDirectories creates the private archive folders that a saved
+// SSH source uses.
+func makeManagedDirectories(c workerConfig, paths func(string) string) error {
+	if c.Backup == nil || c.Backup.ID == "" {
+		return nil
+	}
+	for _, dir := range []string{"scratch", "source", "vault"} {
+		if err := os.Mkdir(paths(dir), 0700); err != nil && !os.IsExist(err) {
+			return err
+		}
+		if _, ok := canonicalArchiveDirectory(paths(dir), true); !ok {
+			return errors.New("managed archive directory is unavailable")
+		}
+	}
+	return nil
+}
+
+func (m *Managed) prepare(c workerConfig, hook *notices.Webhook, revision int64) (*runtimeSet, error) {
+	if err := makeManagedDirectories(c, m.paths); err != nil {
+		return nil, err
+	}
+	o, schedule, version := effectiveWorkerOptions(m.opts, c, m.paths)
+	o.managed = m
 	var err error
 	o.BackupSchedule, err = NewBackupSchedule(schedule)
 	if err != nil {
