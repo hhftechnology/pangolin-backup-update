@@ -17,6 +17,13 @@ package hostcheck
 //     /staging/var/lib/crowdsec/data/ followed by its own name, which the
 //     image's start script makes for files it ships (never the database).
 //
+// The managed updater keeps each pre-update snapshot of config/ in
+// .pabu/<job>/config, and a rolled-back candidate's config in
+// .pabu/<job>/failed/config, with these links kept as links. A move copies
+// the whole folder, so for each such copy (job named as the updater names
+// it) the mounts under config/ are mirrored into it and its links are judged
+// by the same two rules against the copy's own folders, never the live ones.
+//
 // Every other link (dangling, outside its mount, through another link,
 // into another mount, or anywhere else in the folder) and every device,
 // pipe or socket is unsupported, so the move refuses it. It reads docker
@@ -43,11 +50,24 @@ for name,s in (p.get("services") or {}).items():
       if alias and (src==alias or src.startswith(alias+"/")): src=d+src[len(alias):]
       src=os.path.realpath(src)
       if src.startswith(d+"/") and os.path.isdir(src): roots.append((src,m["target"]))
-roots.sort(key=lambda r:-len(r[0]))
 def inside(path,root): return path==root or path.startswith(root+"/")
 def plain_dir(path):
   try: return stat.S_ISDIR(os.lstat(path).st_mode)
   except OSError: return False
+def job(name): return len(name)==31 and name.startswith("pabu-") and all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567" for c in name[5:])
+errors=[]
+live=list(roots)
+pabu=d+"/.pabu"
+if plain_dir(pabu):
+  try: jobs=[n for n in os.listdir(pabu) if job(n)]
+  except OSError as e: jobs=[];errors.append(e)
+  for n in jobs:
+    for base in (pabu+"/"+n,pabu+"/"+n+"/failed"):
+      for src,target in live:
+        if not inside(src,d+"/config"): continue
+        copy=base+src[len(d):]
+        if plain_dir(copy) and os.path.realpath(copy)==copy: roots.append((copy,target))
+roots.sort(key=lambda r:-len(r[0]))
 def supported(path,top):
   root=next((r for r in roots if inside(path,r[0])),None)
   if root is None: return False
@@ -74,7 +94,6 @@ def supported(path,top):
   try: st=os.lstat(host)
   except OSError: return False
   return stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)
-errors=[]
 links=other=0
 for top,dirs,files in os.walk(d,onerror=errors.append):
   for name in dirs+files:

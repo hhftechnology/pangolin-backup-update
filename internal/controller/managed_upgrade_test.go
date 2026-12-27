@@ -1,10 +1,13 @@
 package controller
 
 import (
+	"encoding/json"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
 	"github.com/hhftechnology/pangolin-backup-update/internal/upstream"
 )
 
@@ -116,7 +119,8 @@ if links and mode != "escape":
         assert os.readlink(backup / name) == dest, name
     assert json.loads((backup / "manifest.json").read_text())[list(stock)[0]] == "link:" + list(stock.values())[0]
 if mode == "success":
-    assert sorted(p.name for p in backup.parent.iterdir()) == ["mock", "pabu-old1", "pabu-old2", "pabu-old3"]
+    # The three newest snapshots stay, this job's among them.
+    assert sorted(p.name for p in backup.parent.iterdir()) == sorted([job, "pabu-old2", "pabu-old3"])
 if mode == "backup":
     assert not (backup / "config").exists()
 if mode == "unhealthy":
@@ -141,6 +145,8 @@ else:
     assert not stopped
 assert result == expected, result
 `
+	// The updater's job ids look like this one (hostops jobPattern).
+	const job = "pabu-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	for _, tc := range []struct {
 		mode, code string
 		links      bool
@@ -162,10 +168,33 @@ assert result == expected, result
 			if tc.links {
 				links = "True"
 			}
-			cmd.Stdin = strings.NewReader("old,target,job,stack,mode,expected,links='1.2.3','1.2.4','mock','/unused','" + tc.mode + "'," + tc.code + "," + links + "\n" + script + mock)
+			cmd.Stdin = strings.NewReader("old,target,job,stack,mode,expected,links='1.2.3','1.2.4','" + job + "','/unused','" + tc.mode + "'," + tc.code + "," + links + "\n" + script + mock)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%s: %v", out, err)
 			}
+			if tc.links && tc.mode != "escape" {
+				expectMovable(t, py, cmd.Dir)
+			}
 		})
+	}
+}
+
+// expectMovable runs the move's link check on a folder the updater has just
+// left behind: its recovery copies under .pabu/ keep CrowdSec's stock links,
+// and the next move must still accept them.
+func expectMovable(t *testing.T, py, d string) {
+	t.Helper()
+	compose, _ := json.Marshal(map[string]any{"services": map[string]any{"crowdsec": map[string]any{
+		"image": "crowdsecurity/crowdsec:v1.8.3",
+		"volumes": []map[string]string{
+			{"type": "bind", "source": filepath.Join(d, "config/crowdsec"), "target": "/etc/crowdsec"},
+			{"type": "bind", "source": filepath.Join(d, "config/crowdsec/db"), "target": "/var/lib/crowdsec/data"},
+		},
+	}}})
+	cmd := exec.Command(py, "-I", "-c", hostcheck.StackLinksProgram, d, "probe")
+	cmd.Stdin = strings.NewReader(string(compose))
+	out, err := cmd.Output()
+	if err != nil || strings.TrimSpace(string(out)) != "stack_links=crowdsec" {
+		t.Fatalf("after the update the move check says %q (%v), want stack_links=crowdsec", out, err)
 	}
 }
