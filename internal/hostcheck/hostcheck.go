@@ -503,7 +503,7 @@ func Evaluate(f Facts, user string) Result {
 	stackLinks := Check{ID: "stack_links", Label: "Only CrowdSec's own links in " + dir, OK: f["stack_links"] != "other"}
 	switch f["stack_links"] {
 	case "other":
-		stackLinks.Detail = dir + " holds a link, device, pipe or socket that a move can't copy safely. Moves keep only the links CrowdSec's stock image makes in its config and data folders."
+		stackLinks.Detail = dir + " holds a link, device, pipe or socket that a move can't copy safely. Moves keep only the links CrowdSec's stock image makes in its config and data folders, and the same links in the updater's recovery copies under .pabu/."
 		stackLinks.Fix = "List them with: sudo find " + dir + " ! -type d ! -type f   then replace each with the real file or folder, or move it out of " + dir + "."
 	case "crowdsec":
 		stackLinks.Detail = "CrowdSec's own hub and data links are kept as they are"

@@ -355,3 +355,85 @@ func TestStackLinksRefuseAClimbThroughALink(t *testing.T) {
 		})
 	}
 }
+
+// recoveryCopy copies config/ the way the updater's snapshot() does
+// (shutil.copytree with symlinks=True) into base/config, so CrowdSec's stock
+// links are kept as links in the copy.
+func recoveryCopy(t *testing.T, d, base string) {
+	t.Helper()
+	dst := filepath.Join(d, base, "config")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("python3", "-I", "-c", "import shutil,sys;shutil.copytree(sys.argv[1],sys.argv[2],symlinks=True)", filepath.Join(d, "config"), dst)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("copy: %v %s", err, out)
+	}
+}
+
+// A successful managed update keeps its pre-update snapshot under
+// .pabu/<job>/config, and a rolled-back one also keeps the candidate's config
+// under .pabu/<job>/failed/config. Both hold CrowdSec's stock links, and the
+// move copies the whole folder, so the next move must accept them by the same
+// rule, judged against the copy's own CrowdSec folders.
+func TestStackLinksAcceptUpdateRecoveryCopies(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	const job = ".pabu/pabu-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	d := stockCrowdSec(t)
+	recoveryCopy(t, d, job)
+	recoveryCopy(t, d, job+"/failed")
+	compose := composeFor(d, "crowdsecurity/crowdsec:v1.8.3", stockBinds(d))
+	expectLinks(t, d, compose, "crowdsec")
+	// The staged copy on the destination still names the final folder.
+	final := "/opt/pangolin-not-here"
+	staged := composeFor(d, "crowdsecurity/crowdsec:v1.8.3", map[string]string{final + "/config/crowdsec": "/etc/crowdsec", final + "/config/crowdsec/db": "/var/lib/crowdsec/data"})
+	expectLinks(t, d, staged, "crowdsec", final)
+}
+
+// Only the updater's own job folders count as recovery copies, and inside
+// them every link that is not a stock CrowdSec link is still refused.
+func TestStackLinksRefuseOtherLinksInRecoveryCopies(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	const job = ".pabu/pabu-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	for name, c := range map[string]struct{ base, target, at string }{
+		"outside the stack":         {job, "/etc/passwd", job + "/config/crowdsec/parsers/passwd"},
+		"climb out of the copy":     {job, "../../config.yml", job + "/config/crowdsec/parsers/c.yml"},
+		"into the live stack":       {job, "../../../../../config/config.yml", job + "/config/crowdsec/live.yml"},
+		"dangling in the copy":      {job, "/etc/crowdsec/hub/missing.yaml", job + "/config/crowdsec/parsers/missing.yaml"},
+		"in the copy's own config":  {job, "config.yml", job + "/config/other.yml"},
+		"in the job folder":         {job, "config/config.yml", job + "/config.yml"},
+		"in a folder not a job":     {".pabu/other", "/etc/crowdsec/hub/collections", ".pabu/other/config/crowdsec/c"},
+		"in a look-alike job":       {".pabu/pabu-abcdefghijklmnopqrstuvwxyz", "/etc/crowdsec/hub/collections", ".pabu/pabu-abcdefghijklmnopqrstuvwxyz/config/crowdsec/c"},
+		"in a copy's other folder":  {job, "/etc/crowdsec/hub/collections", job + "/failed/x/config/crowdsec/c"},
+		"staging link renamed":      {job, "/staging/var/lib/crowdsec/data/other.mmdb", job + "/config/crowdsec/db/GeoLite2-ASN.mmdb"},
+		"staging link to the db":    {job, "/staging/var/lib/crowdsec/data/crowdsec.db", job + "/config/crowdsec/db/crowdsec.db-wal"},
+		"staging link outside data": {job, "/staging/var/lib/crowdsec/data/y.txt", job + "/config/crowdsec/y.txt"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := stockCrowdSec(t)
+			recoveryCopy(t, d, c.base)
+			p := filepath.Join(d, c.at)
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(c.target, p); err != nil {
+				t.Fatal(err)
+			}
+			expectLinks(t, d, composeFor(d, "crowdsecurity/crowdsec:v1.8.3", stockBinds(d)), "other")
+		})
+	}
+	t.Run("copy folder is a link", func(t *testing.T) {
+		d := stockCrowdSec(t)
+		if err := os.MkdirAll(filepath.Join(d, job), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("../../config", filepath.Join(d, job, "config")); err != nil {
+			t.Fatal(err)
+		}
+		expectLinks(t, d, composeFor(d, "crowdsecurity/crowdsec:v1.8.3", stockBinds(d)), "other")
+	})
+}
