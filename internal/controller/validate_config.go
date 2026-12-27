@@ -13,9 +13,10 @@ import (
 )
 
 // ValidateManagedOptions runs the same checks that NewManaged makes on the
-// controller environment, against a throwaway state store, and starts no
-// worker. The controller calls it before it opens its state, and
-// check-config calls it too, so the two can never disagree.
+// controller environment and the worker settings saved in Settings, against
+// a throwaway state store, and starts no worker. The controller calls it
+// before it opens its state, and check-config calls it too, so the two can
+// never disagree.
 func ValidateManagedOptions(web fs.FS, defaults Overview, token, origin string, opts ManagedOptions) (result error) {
 	if _, err := parseEnrollments(opts.Inventory.EnrollmentsJSON); err != nil {
 		return err
@@ -44,21 +45,50 @@ func ValidateManagedOptions(web fs.FS, defaults Overview, token, origin string, 
 			result = errors.Join(result, errors.New("could not remove the temporary configuration check"))
 		}
 	}()
+	// The managed archive folders must be canonical, so resolve a system
+	// temporary directory that sits behind a link.
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	config, err := savedWorkerConfig(opts)
+	if err != nil {
+		return err
+	}
+	// A saved SSH source gets its managed archive folders inside the
+	// throwaway directory, never beside the live state.
+	paths := func(name string) string { return filepath.Join(dir, "managed-"+name) }
+	if err := makeManagedDirectories(config, paths); err != nil {
+		return err
+	}
 	db, err := state.Open(filepath.Join(dir, "check.sqlite"))
 	if err != nil {
 		return err
 	}
 	defer func() { result = errors.Join(result, db.Close()) }()
-	o := opts.Inventory
-	if o.BackupSchedule, err = NewBackupSchedule(opts.Schedule); err != nil {
+	o, schedule, version := effectiveWorkerOptions(opts, config, paths)
+	if o.BackupSchedule, err = NewBackupSchedule(schedule); err != nil {
 		return err
 	}
-	if o.AutomaticUpdate, err = NewAutomaticUpdate(opts.Version, db); err != nil {
+	if o.AutomaticUpdate, err = NewAutomaticUpdate(version, db); err != nil {
 		return err
 	}
 	o.NotificationDrafts = nil
 	_, err = WithSettings(web, defaults, token, origin, db, o)
 	return err
+}
+
+// savedWorkerConfig reads the saved worker settings as startup does. The
+// controller opens its private storage only after this check, so open it
+// here read-only; when it cannot be opened, startup goes on without it.
+func savedWorkerConfig(opts ManagedOptions) (_ workerConfig, result error) {
+	d := opts.Inventory.NotificationDrafts
+	if d == nil && opts.StatePath != "" {
+		if opened, err := notices.OpenNotificationDrafts(opts.StatePath); err == nil {
+			d = opened
+			defer func() { result = errors.Join(result, opened.Close()) }()
+		}
+	}
+	return loadWorkerConfig(d, opts.StatePath)
 }
 
 // validMoveChecksShape checks the route roster's form. Its fit with a saved
