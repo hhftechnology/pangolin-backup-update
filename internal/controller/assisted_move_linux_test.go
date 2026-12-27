@@ -59,7 +59,7 @@ func TestAssistedMoveWaitsForOperatorDNS(t *testing.T) {
 		if !waited || !slices.Contains(dns.names, "second.example.org=9.9.9.9") {
 			t.Fatalf("never reported the wait: %+v %v", reports, dns.names)
 		}
-		if slices.Contains(src.calls, restartSource) {
+		if slices.Contains(src.callLog(), restartSource) {
 			t.Fatal("restarted the source")
 		}
 	})
@@ -80,7 +80,7 @@ func TestAssistedMoveEndings(t *testing.T) {
 			outcome: "check-dns", stage: "but its checks failed"},
 		"source comes back": {matchAfter: -1, setup: func(p *movePlan, src, _ *fakeMoveHost) {
 			p.observe = func(context.Context, string, netip.Addr) (dnsobserve.Observation, error) {
-				src.fail = sourceStopped
+				src.setFail(sourceStopped)
 				return dnsobserve.Observation{}, context.Canceled
 			}
 		}, outcome: "check-writers"},
