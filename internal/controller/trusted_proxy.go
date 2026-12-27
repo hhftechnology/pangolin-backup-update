@@ -104,31 +104,51 @@ func clientAddress(r *http.Request, trustedProxies []netip.Prefix) string {
 	if !remote.IsValid() {
 		return "unknown"
 	}
+	addr, _ := resolveClient(r, remote, trustedProxies)
+	return addr.String()
+}
+
+// resolvedClientAddress is the client address for authorization. It
+// reports false when clientAddress fell back to the nearest trusted proxy:
+// that fallback is a safe identity to rate-limit, but the proxy's own
+// private address must never let a public client pass a private-only gate.
+func resolvedClientAddress(r *http.Request, trustedProxies []netip.Prefix) (netip.Addr, bool) {
+	remote := remoteAddrIP(r.RemoteAddr)
+	if !remote.IsValid() {
+		return netip.Addr{}, false
+	}
+	return resolveClient(r, remote, trustedProxies)
+}
+
+// resolveClient walks the forwarded chain behind a valid remote peer. The
+// bool is false when the chain could not be read in full and the address
+// returned is only the nearest trusted proxy.
+func resolveClient(r *http.Request, remote netip.Addr, trustedProxies []netip.Prefix) (netip.Addr, bool) {
 	if len(trustedProxies) == 0 || !ipInPrefixes(remote, trustedProxies) {
-		return remote.String()
+		return remote, true
 	}
 	values := r.Header.Values("X-Forwarded-For")
 	joined := strings.Join(values, ",")
 	if len(values) == 0 || len(joined) > maxForwardedBytes {
-		return remote.String()
+		return remote, false
 	}
 	parts := strings.Split(joined, ",")
 	if len(parts) > maxForwardedHops {
-		return remote.String()
+		return remote, false
 	}
 	nearest := remote
 	for i := len(parts) - 1; i >= 0; i-- {
 		addr, err := netip.ParseAddr(strings.TrimSpace(parts[i]))
 		if err != nil || addr.Zone() != "" {
-			return nearest.String()
+			return nearest, false
 		}
 		addr = addr.Unmap()
 		if !ipInPrefixes(addr, trustedProxies) {
-			return addr.String()
+			return addr, true
 		}
 		nearest = addr
 	}
-	return nearest.String()
+	return nearest, true
 }
 
 // limiterIdentity is the key the sign-in limit counts failures under: the
