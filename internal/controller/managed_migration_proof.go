@@ -100,7 +100,8 @@ func listeningAt(ctx context.Context, addr string) bool {
 // cannot answer, so DNS is never pointed at an address the move did not prove.
 //
 // The controller's own read counts as independent only when the destination
-// saw it arrive from a public address that is not its own. Otherwise the
+// saw a connection to the selected address arrive from a public address that
+// is not its own. Otherwise the
 // source, another machine, must read the same nonce from the public address
 // while the listener is open, or the proof is local only.
 func (p movePlan) proveDestination(ctx context.Context, src, dst moveHost) proofResult {
@@ -122,7 +123,8 @@ func (p movePlan) proveDestination(ctx context.Context, src, dst moveHost) proof
 	listener := make(chan ended, 1)
 	go func() {
 		var out moveBuffer
-		err := dst.run(proveServiceAddress, strings.NewReader(nonce+"\n"), &out)
+		// The listener counts an outside reader only on the selected address.
+		err := dst.run(proveServiceAddress, strings.NewReader(p.dstIP+" "+nonce+"\n"), &out)
 		listener <- ended{err, strings.TrimSpace(out.String())}
 	}()
 	result := func(l ended, peer string) proofResult {

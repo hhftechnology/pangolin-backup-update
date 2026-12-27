@@ -260,3 +260,15 @@ func TestProofWaitsForTheSourceRead(t *testing.T) {
 		}
 	})
 }
+
+// The listener is told which address to count outside readers on: the
+// selected destination IPv4, ahead of the nonce.
+func TestProofNamesTheSelectedAddress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dst := &fakeMoveHost{hold: 20 * time.Second}
+		p := proofPlan(dst)
+		if got := p.proveDestination(t.Context(), &fakeMoveHost{}, dst); got != proofIndependent || dst.proofSelected() != p.dstIP {
+			t.Fatalf("proof %v, listener counted %q, want %q", got, dst.proofSelected(), p.dstIP)
+		}
+	})
+}

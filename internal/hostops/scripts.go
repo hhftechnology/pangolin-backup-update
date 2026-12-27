@@ -72,10 +72,23 @@ for r in checks["routes"]:
 // that the host owns the address, not that the Internet reaches it (F13).
 // So the listener prints "outside" when it answered at least one connection
 // from a public address that is not its own, and "local" otherwise.
+//
+// The listener answers on every address, so an outside connection counts
+// only when it arrived on the selected public IPv4, which the controller
+// sends ahead of the nonce. An outside reader of another address proves
+// nothing about the selected one. Behind 1:1 NAT the host never sees the
+// public address as its own, so it reports "local" and the source's read
+// must prove the address instead. The address comes first so that a helper
+// that expects only the nonce refuses the input rather than reporting on
+// connections to any address.
 const ProveServiceAddress = `python3 -I -c '
 import ipaddress,re,socket,sys,time
-nonce=sys.stdin.read(65).strip()
-if not re.fullmatch("[0-9a-f]{64}",nonce): sys.exit(2)
+words=sys.stdin.read(82).split()
+if len(words)!=2 or not re.fullmatch("[0-9a-f]{64}",words[1]): sys.exit(2)
+try: selected=ipaddress.IPv4Address(words[0])
+except ValueError: sys.exit(2)
+if not selected.is_global: sys.exit(2)
+selected,nonce=str(selected),words[1]
 def outside(ip):
     try: a=ipaddress.ip_address(ip)
     except ValueError: return False
@@ -102,7 +115,7 @@ while True:
         c.settimeout(2)
         try:
             c.sendall(("pabu-proof "+nonce+"\n").encode("ascii"))
-            seen=seen or outside(peer[0])
+            seen=seen or (c.getsockname()[0]==selected and outside(peer[0]))
         except OSError: pass
 print("outside" if seen else "local")
 '`
