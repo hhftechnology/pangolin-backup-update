@@ -149,3 +149,60 @@ func TestValidateRefusesUnreadableSavedSettings(t *testing.T) {
 		t.Fatal("broken saved settings accepted through an open store")
 	}
 }
+
+// A receiver selected in Settings, or an explicit disable there, replaces
+// the environment receiver at startup, so a stale environment receiver file
+// must not stop the check or startup. With no saved selection the
+// environment receiver is the one used, and it is still checked.
+func TestValidateUsesSavedNotificationReceiver(t *testing.T) {
+	file := savedWorkerState(t, workerConfig{})
+	opts := ManagedOptions{StatePath: file}
+	opts.Receiver.EndpointFile = filepath.Join(filepath.Dir(file), "missing-receiver-url")
+	if err := ValidateManagedOptions(files, Overview{}, secret, "", opts); err == nil || !strings.Contains(err.Error(), "PABU_NOTIFICATION_HTTPS_URL_FILE") {
+		t.Fatalf("stale environment receiver with no saved selection: %v", err)
+	}
+	db, err := state.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	drafts, err := notices.OpenNotificationDrafts(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = drafts.Close() }()
+	accepted := func(what string) {
+		t.Helper()
+		if err := ValidateManagedOptions(files, Overview{}, secret, "", opts); err != nil {
+			t.Fatalf("%s with a stale environment receiver refused: %v", what, err)
+		}
+		started := opts
+		started.Inventory.NotificationDrafts = drafts
+		m, err := NewManaged(t.Context(), fstest.MapFS{"index.html": {Data: []byte("fixture")}}, Overview{}, secret, "", db, started)
+		if err != nil {
+			t.Fatalf("startup refused %s: %v", what, err)
+		}
+		m.Close()
+	}
+	if err := drafts.Disable(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	accepted("saved disable")
+	saved, err := drafts.Save(notices.DraftInput{Endpoint: "https://receiver.example/fixture", PinnedIP: "1.1.1.1", Preset: "slack", SigningSecret: "synthetic-signing-material"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := drafts.Activate(t.Context(), db, saved.Revision); err != nil {
+		t.Fatal(err)
+	}
+	accepted("saved receiver")
+	// A saved selection that cannot be read stops the check as it stops
+	// startup, instead of falling back to the environment.
+	if err := os.WriteFile(file+".notification-draft.active", []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	opts.Receiver = notices.Options{}
+	if err := ValidateManagedOptions(files, Overview{}, secret, "", opts); err == nil || !strings.Contains(err.Error(), "authentication failed") {
+		t.Fatalf("unreadable saved receiver: %v", err)
+	}
+}
