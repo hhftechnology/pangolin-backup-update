@@ -80,7 +80,36 @@ var operations = map[string]operation{
 
 // StackFilesScript streams the Compose file, its optional override and .env,
 // and the config folder without the live database. S is the stack folder.
-const StackFilesScript = `cd /opt/pangolin && set -- docker-compose.yml config && for f in docker-compose.override.yml .env; do if [ -f "$f" ]; then set -- "$@" "$f"; fi; done && tar -cf - --exclude=config/db "$@"`
+// CrowdSec keeps writing its own SQLite database while this runs, so where
+// tar is GNU tar a stock config/crowdsec/db/crowdsec.db is sent as an online
+// SQLite backup taken first, under the same name, in place of the live file
+// and its sidecars, which could otherwise be read at different moments. Any
+// failure there fails the stream. BusyBox tar has no --transform and no
+// positional -C, so there the live file is sent as before. The script holds
+// no single quote, so it can be quoted for sh -c.
+const StackFilesScript = `cd /opt/pangolin && set -- docker-compose.yml config && for f in docker-compose.override.yml .env; do if [ -f "$f" ]; then set -- "$@" "$f"; fi; done && w= && c=config/crowdsec/db/crowdsec.db && if [ -f "$c" ] && [ ! -L "$c" ] && tar --version 2>/dev/null | grep -q "GNU tar"; then w=$(mktemp -d) && python3 -I - "$c" "$w/db" <<\PY || { rm -rf "$w"; exit 1; }
+` + crowdSecSnapshot + `
+PY
+set -- "--exclude=$c" "--exclude=$c-*" "--transform=s,^db\$,$c,S" "$@" -C "$w" db; fi && tar -cf - --exclude=config/db "$@"; s=$?; if [ -n "$w" ]; then rm -rf "$w"; fi; exit $s`
+
+// crowdSecSnapshot copies the SQLite database in argv[1] to argv[2] with the
+// online backup API, in one step so a busy CrowdSec cannot restart it, and
+// checks the copy. It refuses a linked path, a database larger than the
+// largest archive (2048 MiB) and a copy that takes over two minutes.
+const crowdSecSnapshot = `import os,pathlib,sqlite3,sys,time
+p=pathlib.Path(sys.argv[1]).absolute()
+if os.path.realpath(p)!=str(p) or not p.is_file(): sys.exit(1)
+src=sqlite3.connect(p.as_uri()+"?mode=ro",uri=True,timeout=10)
+if src.execute("pragma page_count").fetchone()[0]*src.execute("pragma page_size").fetchone()[0]>2147483648: sys.exit(1)
+end=time.monotonic()+120
+def check(status,left,total):
+    if time.monotonic()>end: raise TimeoutError()
+dst=sqlite3.connect(sys.argv[2])
+src.backup(dst,progress=check)
+ok=dst.execute("pragma quick_check").fetchall()==[("ok",)]
+dst.close()
+src.close()
+sys.exit(0 if ok else 1)`
 
 var (
 	versionPattern = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,6}){1,3}$`)

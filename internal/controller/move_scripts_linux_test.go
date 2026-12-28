@@ -93,6 +93,53 @@ func TestMoveScriptsCopyAStackOutsideOpt(t *testing.T) {
 	}
 }
 
+// An env_file named by its final path exists on the destination only after
+// the install's mv, so the link check before it must not load env files. This
+// runs the real docker compose config, which needs no Docker daemon.
+func TestMoveInstallsAStackWithAnAbsoluteEnvFile(t *testing.T) {
+	for _, tool := range []string{"bash", "python3", "tar"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " unavailable")
+		}
+	}
+	if err := exec.Command("docker", "compose", "version").Run(); err != nil {
+		t.Skip("docker compose unavailable")
+	}
+	from, to := t.TempDir(), t.TempDir()
+	src, dst := filepath.Join(from, "pangolin"), filepath.Join(to, "pangolin")
+	if !hostcheck.ValidStackPath(src) || !hostcheck.ValidStackPath(dst) {
+		t.Skip("temporary folders are not plain paths")
+	}
+	compose := "services:\n  pangolin:\n    image: fosrl/pangolin:1.0.0\n    env_file: " + filepath.Join(dst, "pangolin.env") +
+		"\n    volumes:\n      - ./config:/app/config\n"
+	for name, body := range map[string]string{"docker-compose.yml": compose, "pangolin.env": "A=1\n", "config/db/db.sqlite": "data"} {
+		p := filepath.Join(src, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := runMoveScript(t, src, backupSource, nil); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := os.ReadFile(filepath.Join(from, ".pabu-source", "stack.tar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runMoveScript(t, dst, receiveBackup, archive); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-euo", "pipefail", "-c", stackVars(dst)+"umask 077\n"+installBackup)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	if data, err := os.ReadFile(filepath.Join(dst, "pangolin.env")); err != nil || string(data) != "A=1\n" {
+		t.Fatalf("installed env file: %q %v", data, err)
+	}
+}
+
 // stockCrowdSecStack writes a stack whose CrowdSec folders hold the links
 // the stock image makes, and the Compose file docker compose config would
 // print for it at folder.

@@ -267,6 +267,18 @@ func TestStockConfigLinksProgram(t *testing.T) {
 	if got := run(plain); got != "no" {
 		t.Fatalf("plain config: %q", got)
 	}
+	// A linked config/ holding only plain files: os.walk follows the root,
+	// but a backup stream carries the link itself, which restores refuse.
+	linked := t.TempDir()
+	if err := os.Symlink(filepath.Join(plain, "config"), filepath.Join(linked, "config")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plain, "config", "config.yml"), []byte("app: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(linked); got != "yes" {
+		t.Fatalf("linked config: %q", got)
+	}
 	d := stockCrowdSec(t)
 	if got := run(d); got != "crowdsec" {
 		t.Fatalf("stock CrowdSec: %q", got)
