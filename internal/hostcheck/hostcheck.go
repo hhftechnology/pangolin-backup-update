@@ -537,15 +537,17 @@ func Evaluate(f Facts, user string) Result {
 	if !write.OK {
 		write.Fix = fix
 	}
-	// Backups and the pre-update snapshot keep CrowdSec's stock links in
-	// config/crowdsec and refuse every other link, device, pipe or socket.
+	// Backups keep CrowdSec's stock links in config/crowdsec and refuse every
+	// other link, device, pipe or socket. Updates are held on the same check,
+	// although their snapshot copies only Pangolin's own files, so an update
+	// never starts on a stack that backups cannot copy.
 	links := Check{ID: "config_links", Label: "Only CrowdSec's own links in " + dir + "/config", OK: f["config_links"] == "no" || f["config_links"] == "crowdsec"}
 	switch f["config_links"] {
 	case "no":
 	case "crowdsec":
 		links.Detail = "CrowdSec's own hub and data links are kept as they are"
 	case "yes":
-		links.Detail = dir + "/config holds a link, device, pipe or socket that backups and the pre-update snapshot can't copy safely. They keep only the links CrowdSec's stock image makes in config/crowdsec."
+		links.Detail = dir + "/config holds a link, device, pipe or socket that backups can't copy safely, so backups and updates are held. Backups keep only the links CrowdSec's stock image makes in config/crowdsec."
 		links.Fix = "List them with: sudo find " + dir + "/config ! -type d ! -type f   then replace each with the real file or folder."
 	default:
 		links.Detail = "Could not inspect " + dir + "/config"
