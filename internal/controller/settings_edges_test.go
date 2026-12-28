@@ -84,6 +84,44 @@ func TestActivityAndTestNotificationEdges(t *testing.T) {
 	}
 }
 
+// Browsers compare the Origin header as text, so an IPv6 literal is valid
+// only in the form they serialize (URL Standard): CodeRabbit review of #65.
+func TestIPv6OriginsMustUseBrowserForm(t *testing.T) {
+	for origin, want := range map[string]bool{
+		"http://[::1]":                     true,
+		"http://[::1]:8088":                true,
+		"http://[::ffff:7f00:1]:8088":      true,
+		"https://[2001:db8::1]":            true,
+		"https://[2001:db8:0:1:1:1:1:1]":   true,
+		"http://[0:0:0:0:0:0:0:1]":         false,
+		"http://[0:0:0:0:0:0:0:1]:8088":    false,
+		"http://[::ffff:127.0.0.1]:8088":   false,
+		"http://[::0001]:8088":             false,
+		"https://[2001:DB8::1]":            false,
+		"https://[2001:db8::0:1]":          false,
+		"https://[2001:db8:0:1:1:1:1:1::]": false,
+	} {
+		if got := ValidOrigin(origin); got != want {
+			t.Errorf("ValidOrigin(%q) = %t, want %t", origin, got, want)
+		}
+	}
+	for in, want := range map[string]string{
+		"http://[0:0:0:0:0:0:0:1]:8088":  "http://[::1]:8088",
+		"http://[::ffff:127.0.0.1]:8088": "http://[::ffff:7f00:1]:8088",
+		"https://[2001:DB8::1]":          "https://[2001:db8::1]",
+		"https://[1:0:0:2:0:0:0:3]":      "https://[1:0:0:2::3]",
+	} {
+		if got, ok := BrowserIPv6Origin(in); !ok || got != want {
+			t.Errorf("BrowserIPv6Origin(%q) = %q, %t; want %q", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"http://[::1]:8088", "http://192.168.1.10:8088", "http://[2001:db8::1]"} {
+		if got, ok := BrowserIPv6Origin(in); ok {
+			t.Errorf("BrowserIPv6Origin(%q) suggested %q", in, got)
+		}
+	}
+}
+
 func TestLoopbackOrigins(t *testing.T) {
 	for origin, want := range map[string]bool{
 		"http://localhost:8080":       true,

@@ -106,6 +106,9 @@ func controllerListen(listen, origin string, privateBind bool) (*net.TCPAddr, er
 		return nil, errors.New("PABU_LISTEN must specify a TCP address with a nonzero port")
 	}
 	if origin != "" && !controller.ValidOrigin(origin) {
+		if fixed, ok := controller.BrowserIPv6Origin(origin); ok {
+			return nil, fmt.Errorf("PABU_PUBLIC_ORIGIN must write the IPv6 address as browsers send it: use %s", fixed)
+		}
 		return nil, errors.New(controller.OriginRuleMessage)
 	}
 	if !addr.IP.IsLoopback() && (!privateBind || origin == "") {
