@@ -341,8 +341,10 @@ func loopbackHost(host string) bool {
 	if name == "localhost" {
 		return true
 	}
-	if name == "[::1]" {
-		name = "::1"
+	// A portless IPv6 host keeps its brackets, such as [::1] or the
+	// IPv4-mapped [::ffff:7f00:1], so strip them before parsing.
+	if len(name) > 2 && name[0] == '[' && name[len(name)-1] == ']' {
+		name = name[1 : len(name)-1]
 	}
 	addr, err := netip.ParseAddr(name)
 	return err == nil && addr.IsLoopback()
