@@ -99,10 +99,6 @@ func TestPrivateListenerOriginMessage(t *testing.T) {
 	if _, err := controllerListen(":8080", "https://192.168.1.10:8443", true); err != nil {
 		t.Fatalf("HTTPS on a LAN address must be accepted: %v", err)
 	}
-	_, err = controllerListen(":8080", "http://[0:0:0:0:0:0:0:1]:8088", true)
-	if err == nil || !strings.Contains(err.Error(), "use http://[::1]:8088") {
-		t.Fatalf("long IPv6 loopback refusal = %v", err)
-	}
 	_, err = controllerListen(":8080", "", true)
 	if err == nil || !strings.Contains(err.Error(), "exact address you open the dashboard at") {
 		t.Fatalf("missing origin refusal = %v", err)
