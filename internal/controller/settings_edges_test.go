@@ -86,13 +86,17 @@ func TestActivityAndTestNotificationEdges(t *testing.T) {
 
 func TestLoopbackOrigins(t *testing.T) {
 	for origin, want := range map[string]bool{
-		"http://localhost:8080":  true,
-		"http://[::1]:8080":      true,
-		"http://127.0.0.1":       true,
-		"http://10.0.0.1":        false,
-		"https://pabu.example":   true,
-		"https://pabu.example/":  false,
-		"https://user@pabu.test": false,
+		"http://localhost:8080":       true,
+		"http://[::1]:8080":           true,
+		"http://[::1]":                true,
+		"http://[::ffff:7f00:1]":      true,
+		"http://[::ffff:7f00:1]:8088": true,
+		"http://[::ffff:a00:1]":       false,
+		"http://127.0.0.1":            true,
+		"http://10.0.0.1":             false,
+		"https://pabu.example":        true,
+		"https://pabu.example/":       false,
+		"https://user@pabu.test":      false,
 	} {
 		if got := ValidOrigin(origin); got != want {
 			t.Errorf("ValidOrigin(%q) = %t", origin, got)

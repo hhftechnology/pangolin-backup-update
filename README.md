@@ -81,14 +81,14 @@ Keep the `ports` line on `127.0.0.1` and pick one of these:
    docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$(docker compose ps -q controller)"
    ```
 
-   Then put both settings in `.env`, using the gateway address it printed, and run `docker compose up -d`:
+   Then put both settings in `.env`, using the gateway address it printed, and run `docker compose up -d`. On an installation from before v1.0.5, download `compose.yml` again first (step 1 of the install), because older copies don't pass `PABU_TRUSTED_PROXIES` to the controller:
 
    ```sh
    PABU_PUBLIC_ORIGIN=https://192.168.1.10:8443
    PABU_TRUSTED_PROXIES=172.18.0.1
    ```
 
-   Only list the gateway: the controller then reads the browser's address and `https` from the headers Caddy adds, and Caddy replaces any such headers a browser sends. Install and trust Caddy's local certificate authority on the browser device before signing in. Do not bypass certificate warnings. A hostname with a real certificate, or [Tailscale Serve](docs/phone-recovery.md), avoids the warning. To check it, open **Notifications**: if it says "Receiver review is not enabled on this controller" and you haven't set notifications in `.env`, the controller isn't trusting the proxy yet.
+   Only list the gateway: the controller then reads the browser's address and `https` from the headers Caddy adds, and Caddy replaces any such headers a browser sends. Install and trust Caddy's local certificate authority on the browser device before signing in. Do not bypass certificate warnings. A hostname with a real certificate, or [Tailscale Serve](docs/phone-recovery.md), avoids the warning. To check it, open **Notifications** from a computer on your private network. If it says "Receiver review is not enabled on this controller", a missing or wrong `PABU_TRUSTED_PROXIES` is one possible cause. The same message also appears when notifications are set in `.env`, when the controller runs read-only (`PABU_READ_ONLY=1`), or when the request comes from a public address.
 
 Don't change the `ports` line to listen on every address (for example `8088:8080`): that puts the plain-HTTP port on your whole network, and sign-in from it is refused anyway.
 
