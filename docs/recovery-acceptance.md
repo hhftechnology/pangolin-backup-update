@@ -84,7 +84,12 @@ pangolin-backup prepare-https-rescue --source-version 1.28.3 \
 Keep the newly generated project private. It contains plaintext recovery
 state and keys. It uses an internal Docker network with no published ports or
 Docker socket, and an internal TLS listener on port 8443; the original origin
-is preserved in application settings. The generated project does not reuse
+is preserved in application settings. When the origin uses another port,
+including the default 443, the isolated edge also listens on that port inside
+the internal network only, so clients that dial the origin themselves reach
+it unchanged. For a port below 1024 the edge gets the
+`net.ipv4.ip_unprivileged_port_start` sysctl for its own network namespace;
+it gets no added capability and publishes no host port. The generated project does not reuse
 archived Compose, arbitrary runtime settings or scripts. The command itself
 only prepares files. Use the project only on a disposable Linux host for
 rehearsal, once the two pinned images are loaded. This profile does not launch
@@ -117,8 +122,11 @@ a Newt peer, prove tunnel routing, or restore CrowdSec.
 The optional `--newt-fixture-file` adds a narrow, offline tunnel proof to
 `rehearse-https-rescue`. Use a private mode-0600 JSON file with the existing
 isolated site's `id` and `secret`; it never registers a new site or contacts
-a real origin. This fixture needs the unchanged HTTPS origin on port 8443,
-the independently trusted CA, and the verified relay above. The archived
+a real origin. This fixture needs the unchanged HTTPS origin, on the default
+port 443, an explicit port such as `:443`, or any other port, the
+independently trusted CA, and the verified relay above. Do not change the
+origin to `:8443` for the rehearsal; Newt must see the same origin as in
+production. The archived
 configuration must already contain a raw TCP route from port 18081 to Newt's
 private target 172.30.238.4:18080. The fixed private subnet
 172.30.238.0/28 must be free on the disposable Docker engine.

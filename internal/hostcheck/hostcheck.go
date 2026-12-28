@@ -73,7 +73,10 @@ if $R bash -c 'exit 0' >/dev/null 2>&1; then v bash ok; else v bash missing; fi
 if $R sh -c 'for cmd in df du mv cut tail sort sha256sum find; do "$cmd" --version 2>/dev/null | grep -q GNU || exit 1; done'; then v tools ok; else v tools missing; fi
 if [ -n "$R" ] && $R python3 -I -c 'import sqlite3,sys; sys.exit(sys.version_info < (3,8))' >/dev/null 2>&1; then v sudo_sqlite ok; fi
 if $R python3 -I -c 'import grp,hashlib,json,pwd,ssl,sys; sys.exit(sys.version_info < (3,8))' >/dev/null 2>&1; then v move_python ok; else v move_python missing; fi
-if $R docker info >/dev/null 2>&1 && $R docker compose start --help 2>/dev/null | grep -q -- '--wait-timeout'; then v move_docker ok; else v move_docker missing; fi
+if $R docker info >/dev/null 2>&1 && $R docker compose start --help >/dev/null 2>&1; then
+  v move_docker ok
+  if $R docker compose start --help 2>/dev/null | grep -q -- '--wait-timeout'; then v compose_wait native; else v compose_wait poll; fi
+else v move_docker missing; fi
 if ports=$($R ss -Hlnut 'sport = :80 or sport = :443 or sport = :51820 or sport = :21820' 2>/dev/null); then
   v ss ok
   if [ -z "$ports" ]; then v ports free; else v ports busy; fi
@@ -109,6 +112,7 @@ for s in (p.get("services") or {}).values():
       if src!=d and not src.startswith(d+"/"): out+=1
 print("named_volumes="+("yes" if named else "no"))
 print("outside_mounts=%d"%min(out,999))' "$d" 2>/dev/null
+  $R docker compose --project-directory "$d" "$@" config --format json 2>/dev/null | $R python3 -I -c '` + StackLinksProgram + `' "$d" probe 2>/dev/null
 fi
 db="$d/config/db/db.sqlite"
 if [ -f "$db" ] && [ -r "$db" ] && [ -r "$d/config/db" ]; then v db readable
@@ -119,7 +123,9 @@ if [ -d "$d" ] && [ -w "$d" ]; then v stack_write ok
 elif [ -n "$R" ] && $R test -d "$d" && $R test -w "$d"; then v stack_write sudo
 else v stack_write no; fi
 if ! $R test -L "$d" && $R test -d "$d/config"; then
-  if links=$($R find "$d/config" -type l -print -quit 2>/dev/null); then
+  if links=$($R python3 -I -c '` + StockConfigLinksProgram + `' "$d" 2>/dev/null); then
+    v config_links "$links"
+  elif links=$($R find "$d/config" -type l -print -quit 2>/dev/null); then
     if [ -n "$links" ]; then v config_links yes; else v config_links no; fi
   fi
   if size=$($R du -sk "$d/config" 2>/dev/null); then
@@ -444,16 +450,14 @@ func Evaluate(f Facts, user string) Result {
 	moveCompose := compose
 	if docker.OK && compose.OK && f["move_docker"] != "ok" {
 		moveCompose.OK = false
-		moveCompose.Detail = "Check Docker access under sudo and Compose support for start --wait-timeout."
+		moveCompose.Detail = "Docker or Docker Compose did not answer under sudo."
 		moveCompose.Fix = "Check the administrator's Docker and Compose installation with sudo -n docker compose start --help."
-		if version := f["compose_version"]; version != "" {
-			moveCompose.Detail = "Docker Compose " + version + " has no start --wait-timeout, which moves use to confirm each service started. Some distribution packages, such as Ubuntu's docker-compose-v2, lag behind Docker's own plugin."
-			if family == "debian" {
-				moveCompose.Fix = "With Docker's apt repository enabled, install its Compose plugin: sudo apt-get install docker-compose-plugin (to go back: sudo apt-get install docker-compose-v2). Then check again; the check passes once docker compose start --help lists --wait-timeout."
-			} else {
-				moveCompose.Fix = "Install Docker's own Compose plugin: " + install(family, "compose") + " Then check again; the check passes once docker compose start --help lists --wait-timeout."
-			}
+	} else if moveCompose.OK && f["compose_wait"] == "poll" {
+		version := f["compose_version"]
+		if version == "" {
+			version = "on this VPS"
 		}
+		moveCompose.Detail = "Docker Compose " + version + " can't wait for services itself, so moves check for up to 3 minutes that containers are running and healthy where they have a health check. Rolling back the source starts its existing containers and requires the same ones; the destination's containers are created with up -d. Installing Docker's own Compose plugin is not needed."
 	}
 	ports := Check{ID: "ports", Label: "Ports 80, 443, 51820 and 21820 available", OK: f["ports"] == "free"}
 	if !ports.OK {
@@ -493,6 +497,20 @@ func Evaluate(f Facts, user string) Result {
 	} else if f["named_volumes"] == "" {
 		mounts.Detail = "Could not read the stack's Compose mounts. The move checks them again before it changes anything."
 	}
+	// Moves keep CrowdSec's stock hub and data links and refuse every other
+	// link, device, pipe or socket. Only a confirmed one blocks here, since
+	// the move step checks again before it stops anything.
+	stackLinks := Check{ID: "stack_links", Label: "Only CrowdSec's own links in " + dir, OK: f["stack_links"] != "other"}
+	switch f["stack_links"] {
+	case "other":
+		stackLinks.Detail = dir + " holds a link, device, pipe or socket that a move can't copy safely. Moves keep only the links CrowdSec's stock image makes in its config and data folders, and the same links in the updater's recovery copies under .pabu/."
+		stackLinks.Fix = "List them with: sudo find " + dir + " ! -type d ! -type f   then replace each with the real file or folder, or move it out of " + dir + "."
+	case "crowdsec":
+		stackLinks.Detail = "CrowdSec's own hub and data links are kept as they are"
+	case "none":
+	default:
+		stackLinks.Detail = "Could not inspect the links in " + dir + ". The move checks them again before it changes anything."
+	}
 	backupMounts := Check{ID: mounts.ID, Label: mounts.Label, OK: true}
 	if confirmed {
 		backupMounts.Detail = mounts.Detail + " Backups don't include that data, so back it up separately."
@@ -519,11 +537,19 @@ func Evaluate(f Facts, user string) Result {
 	if !write.OK {
 		write.Fix = fix
 	}
-	links := Check{ID: "config_links", Label: "No symbolic links in " + dir + "/config", OK: f["config_links"] == "no"}
-	if f["config_links"] == "yes" {
-		links.Detail = "The pre-update snapshot cannot copy symbolic links safely"
-		links.Fix = "List them with: sudo find " + dir + "/config -type l   then replace each with the real file or folder."
-	} else if !links.OK {
+	// Backups keep CrowdSec's stock links in config/crowdsec and refuse every
+	// other link, device, pipe or socket. Updates are held on the same check,
+	// although their snapshot copies only Pangolin's own files, so an update
+	// never starts on a stack that backups cannot copy.
+	links := Check{ID: "config_links", Label: "Only CrowdSec's own links in " + dir + "/config", OK: f["config_links"] == "no" || f["config_links"] == "crowdsec"}
+	switch f["config_links"] {
+	case "no":
+	case "crowdsec":
+		links.Detail = "CrowdSec's own hub and data links are kept as they are"
+	case "yes":
+		links.Detail = dir + "/config holds a link, device, pipe or socket that backups can't copy safely, so backups and updates are held. Backups keep only the links CrowdSec's stock image makes in config/crowdsec."
+		links.Fix = "List them with: sudo find " + dir + "/config ! -type d ! -type f   then replace each with the real file or folder."
+	default:
 		links.Detail = "Could not inspect " + dir + "/config"
 		links.Fix = fix
 	}
@@ -531,7 +557,7 @@ func Evaluate(f Facts, user string) Result {
 	// since a backup that cannot inspect the folder still tries and reports.
 	backupLinks := links
 	backupLinks.OK = f["config_links"] != "yes"
-	if backupLinks.OK {
+	if backupLinks.OK && f["config_links"] != "crowdsec" {
 		backupLinks.Detail, backupLinks.Fix = "", ""
 	}
 	free, freeOK := number(f, "opt_free")
@@ -569,7 +595,7 @@ func Evaluate(f Facts, user string) Result {
 	features := map[string]Feature{
 		Backups:              feature(stack, db, python, sqliteFor(DatabaseNeedsSudo(f)), backupLinks, backupMounts),
 		Upgrades:             feature(nonRoot, stack, db, python, sqliteFor(NeedsSudo(f)), docker, compose, write, links, space("disk", "Free space for the pre-update snapshot", "config_bytes", 2)),
-		MigrationSource:      feature(nonRoot, sudoCheck, stack, mounts, movePython, bash, tools, docker, moveCompose, tar, staging("source", parent+"/.pabu-source"), space("disk", "Free space for the stack copy", "stack_bytes", 2)),
+		MigrationSource:      feature(nonRoot, sudoCheck, stack, mounts, stackLinks, movePython, bash, tools, docker, moveCompose, tar, staging("source", parent+"/.pabu-source"), space("disk", "Free space for the stack copy", "stack_bytes", 2)),
 		MigrationDestination: feature(nonRoot, sudoCheck, empty, movePython, bash, tools, docker, moveCompose, tar, ss, ports, staging("stage", parent+"/.pabu-stage"), freeDest),
 	}
 	return Result{OS: osName, Family: family, Features: features}

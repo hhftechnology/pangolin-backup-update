@@ -77,7 +77,12 @@ func (e *inventoryEndpoints) reviewMoveAccess(w http.ResponseWriter, r *http.Req
 		problem(w, 409, "Check non-interactive sudo, the source directory mode, matching user and group IDs, and an unused "+stack+" under a writable root-owned "+hostcheck.StackParent(stack)+".")
 		return
 	}
-	if !plan.proveDestination(ctx, &dst) {
+	switch plan.proveDestination(ctx, &src, &dst) {
+	case proofIndependent:
+	case proofLocalOnly:
+		problem(w, 409, "The destination's public IPv4 "+plan.dstIP+" answered, but only from the destination itself, so reachability from the Internet is unverified. This controller may run on the destination. Allow TCP 443 on the destination from the source's public IPv4 while you check, then check again.")
+		return
+	default:
 		problem(w, 409, "The destination's public IPv4 "+plan.dstIP+" did not answer from this destination. Check the address, its firewall for port 443 from this controller, and that nothing else uses port 443 there.")
 		return
 	}

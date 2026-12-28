@@ -79,6 +79,9 @@ func TestNotificationSetupReview(t *testing.T) {
 		{"trusted proxy missing client", inventoryOrigin, "10.0.0.2:12345", "", candidate, proxied, true, http.StatusForbidden},
 		{"trusted proxy public client", inventoryOrigin, "10.0.0.2:12345", "8.8.8.8", candidate, proxied, true, http.StatusForbidden},
 		{"trusted proxy private client", inventoryOrigin, "10.0.0.2:12345", "100.101.102.103", candidate, proxied, true, http.StatusOK},
+		// 16 forged private hops before the proxy's real public entry: a
+		// 17-hop chain under 512 bytes must not resolve to the proxy.
+		{"trusted proxy over-long chain", inventoryOrigin, "10.0.0.2:12345", strings.Repeat("10.0.0.2, ", 16) + "8.8.8.8", candidate, proxied, true, http.StatusForbidden},
 		{"private receiver", inventoryOrigin, privateClient, "", strings.Replace(candidate, "1.1.1.1", "127.0.0.1", 1), open, true, http.StatusBadRequest},
 		{"plain HTTP receiver", inventoryOrigin, privateClient, "", strings.Replace(candidate, "https://receiver", "http://receiver", 1), open, true, http.StatusBadRequest},
 		{"no secret field", inventoryOrigin, privateClient, "", `{"signingSecret":"synthetic"}`, open, true, http.StatusBadRequest},

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
 	"github.com/hhftechnology/pangolin-backup-update/internal/state"
 )
@@ -283,5 +284,79 @@ func TestBackupActivationChecks(t *testing.T) {
 	utc, err := f.m.checkSource(ctx, good)
 	if err != nil || utc.Timezone != "" || utc.zone() != "UTC" || utc.scopeID() != b.scopeID() {
 		t.Fatalf("plain source: %+v %v", utc, err)
+	}
+}
+
+// writeCrowdSecStackFiles answers the stack files command like a stack with
+// CrowdSec's stock layout, plus one extra link.
+func writeCrowdSecStackFiles(w io.Writer, extraAt, extraTarget string) error {
+	tw := tar.NewWriter(w)
+	type item struct{ name, body, link string }
+	items := []item{
+		{name: "docker-compose.yml", body: "services: {}\n"}, {name: "config/"}, {name: "config/config.yml", body: "app: {}\n"},
+		{name: "config/crowdsec/"}, {name: "config/crowdsec/hub/"}, {name: "config/crowdsec/hub/a.yaml", body: "parser\n"},
+		{name: "config/crowdsec/a.yaml", link: "/etc/crowdsec/hub/a.yaml"},
+		{name: "config/crowdsec/db/"}, {name: "config/crowdsec/db/GeoLite2-City.mmdb", link: "/staging/var/lib/crowdsec/data/GeoLite2-City.mmdb"},
+	}
+	if extraAt != "" {
+		items = append(items, item{name: extraAt, link: extraTarget})
+	}
+	for _, e := range items {
+		h := &tar.Header{Name: e.name, Mode: 0o600, Size: int64(len(e.body)), Typeflag: tar.TypeReg}
+		switch {
+		case strings.HasSuffix(e.name, "/"):
+			h.Typeflag, h.Mode = tar.TypeDir, 0o700
+		case e.link != "":
+			h.Typeflag, h.Linkname, h.Mode = tar.TypeSymlink, e.link, 0o777
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(tw, e.body); err != nil {
+			return err
+		}
+	}
+	return tw.Close()
+}
+
+// F12: a backup of a stock CrowdSec stack keeps CrowdSec's links and seals
+// them as a version 2 bundle. Any other link stops the backup with
+// stack_files before anything is written.
+func TestRemoteCaptureKeepsCrowdSecLinks(t *testing.T) {
+	f := newManagedFixture(t, nil)
+	host, err := f.db.PutHost(t.Context(), state.Host{Name: "Primary", Role: "source", IP: "1.1.1.1", SSHPort: 22, SSHUser: "pabu", HostKeyFingerprint: "SHA256:" + strings.Repeat("A", 43)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := sqliteFixtureBytes(t)
+	source := func(extraAt, extraTarget string) *remoteSource {
+		return &remoteSource{Host: host, transport: func(_ context.Context, _ *remoteSource, cmd string, w io.Writer) error {
+			switch {
+			case cmd == hostcheck.Command():
+				_, err := io.WriteString(w, readyHostFacts)
+				return err
+			case isStackFiles(cmd):
+				return writeCrowdSecStackFiles(w, extraAt, extraTarget)
+			case cmd == snapshotSQLite:
+				_, err := w.Write(snapshot)
+				return err
+			}
+			return errors.New("unexpected command")
+		}}
+	}
+	stage := filepath.Join(t.TempDir(), "stage")
+	if err := source("", "").capture(t.Context(), f.db, f.m.jobs, stage, 1<<20); err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+	if got, err := os.Readlink(filepath.Join(stage, "config/crowdsec/a.yaml")); err != nil || got != "/etc/crowdsec/hub/a.yaml" {
+		t.Fatalf("hub link %q %v", got, err)
+	}
+	m, err := backup.Create(io.Discard, stage, backup.DefaultLimits())
+	if err != nil || m.Version != backup.ManifestVersionLinks {
+		t.Fatalf("sealed %d: %v", m.Version, err)
+	}
+	err = source("config/crowdsec/passwd", "/etc/passwd").capture(t.Context(), f.db, f.m.jobs, filepath.Join(t.TempDir(), "bad"), 1<<20)
+	if failure := classifyCapture(err); !errors.Is(err, backup.ErrUnsupportedLink) || failure.Reason != "stack_files" || !strings.Contains(failure.Message, "link") {
+		t.Fatalf("outside link: %v %+v", err, failure)
 	}
 }

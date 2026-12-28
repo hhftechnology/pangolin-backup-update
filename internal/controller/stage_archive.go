@@ -441,7 +441,7 @@ func (e *stagedArchiveEndpoints) create(w http.ResponseWriter, r *http.Request) 
 	var failed captureFailure
 	if err != nil {
 		digest = ""
-		failed = logCaptureFailure(stageID, err)
+		failed = logCaptureFailure(stageID, err).withLimit(e.maxArchiveBytes())
 	}
 	// Preserve the result of an accepted attempt even if the browser closed.
 	// A crash leaves reserved (unconfirmed); we never infer the file's state
@@ -472,8 +472,12 @@ func (e *stagedArchiveEndpoints) finishStageArchive(ctx context.Context, id, dig
 	return e.db.FinishStageArchive(ctx, id, digest, now)
 }
 
+// captureMaxEntries bounds the files and folders in a manual or scheduled
+// backup. PABU_MAX_ARCHIVE_MB does not change it.
+const captureMaxEntries = 1000
+
 func (e *stagedArchiveEndpoints) publishDetailed(ctx context.Context, id string) (_ string, _ string, resultErr error) {
-	limits := backup.Limits{MaxBytes: e.maxArchiveBytes(), MaxFiles: 1000}
+	limits := backup.Limits{MaxBytes: e.maxArchiveBytes(), MaxFiles: captureMaxEntries}
 	stage := e.config.StageDirectory
 	if e.config.SQLiteSourceDirectory != "" {
 		workspace, err := os.MkdirTemp(stage, ".pabu-capture-")
@@ -488,7 +492,7 @@ func (e *stagedArchiveEndpoints) publishDetailed(ctx context.Context, id string)
 			stage, err = backup.StagePangolinBundle(ctx, e.config.SQLiteSourceDirectory, e.config.StackStageDirectory, workspace, limits)
 		} else {
 			stage = filepath.Join(workspace, "snapshot")
-			err = backup.StagePangolinSQLite(ctx, e.config.SQLiteSourceDirectory, stage)
+			err = backup.StagePangolinSQLiteWithLimit(ctx, e.config.SQLiteSourceDirectory, stage, limits.MaxBytes)
 		}
 		if err != nil {
 			return "", "", err

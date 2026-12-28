@@ -48,6 +48,9 @@ func TestWebhookLegacyNoticesAreTriedOnce(t *testing.T) {
 	if err := db.EnrollWebhook(ctx, w.receiver); err != nil {
 		t.Fatal(err)
 	}
+	if err := w.take(ctx); err != nil || calls.Load() != 0 {
+		t.Fatalf("legacy store with no notice sent %d: %v", calls.Load(), err)
+	}
 	for _, id := range []string{"first-backup", "second-backup"} {
 		now := time.Now()
 		if err := db.ReserveStageArchive(ctx, id, now); err != nil {
@@ -96,5 +99,70 @@ func TestWebhookTestAndClientEdges(t *testing.T) {
 	if resp, err := resolver.Do(req); err == nil {
 		_ = resp.Body.Close()
 		t.Fatal("unresolvable receiver answered")
+	}
+}
+
+// racingOutboxStore records a notice just after an empty outbox batch, the
+// moment a controller goroutine can record one between the two queries.
+type racingOutboxStore struct {
+	*state.Store
+	record func()
+}
+
+func (s *racingOutboxStore) TakeWebhookBatch(ctx context.Context, receiver string, now int64, limit int) ([]state.WebhookOutboxItem, error) {
+	batch, err := s.Store.TakeWebhookBatch(ctx, receiver, now, limit)
+	if err == nil && len(batch) == 0 && s.record != nil {
+		s.record()
+		s.record = nil
+	}
+	return batch, err
+}
+
+func TestWebhookOutboxEmptyBatchSkipsLegacyPath(t *testing.T) {
+	ctx := t.Context()
+	temp := t.TempDir()
+	if err := os.Chmod(temp, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := state.Open(filepath.Join(temp, "state.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	store := &racingOutboxStore{Store: db, record: func() {
+		now := time.Now()
+		if err := db.ReserveStageArchive(ctx, "raced-backup", now); err != nil {
+			t.Error(err)
+		}
+		if err := db.FinishStageArchive(ctx, "raced-backup", strings.Repeat("a", 64), now); err != nil {
+			t.Error(err)
+		}
+	}}
+	w := &Webhook{
+		endpoint: "https://example.com/notice", receiver: "outbox-receiver", store: store,
+		client: pinnedClient("example.com", strings.TrimPrefix(server.URL, "https://"), &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}),
+	}
+	if err := db.EnrollWebhook(ctx, w.receiver); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := w.take(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("raced notice delivered %d times, want once", calls.Load())
+	}
+	got, err := w.Status(ctx)
+	if err != nil || got.Outcome != "delivered" || got.Pending != 0 {
+		t.Fatalf("raced notice left %+v %v", got, err)
 	}
 }

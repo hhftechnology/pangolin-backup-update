@@ -412,7 +412,7 @@ func checkStack(args []string, out io.Writer) error {
 			return err
 		}
 	} else if report.Ready {
-		_, err := fmt.Fprintf(out, "Ready: user %d owns every file, and nothing is a link or writable by others.\n", *owner)
+		_, err := fmt.Fprintf(out, "Ready: user %d owns every file, nothing is writable by others, and the only links are CrowdSec's stock links.\n", *owner)
 		return err
 	} else {
 		var b strings.Builder
@@ -435,7 +435,7 @@ func checkStack(args []string, out io.Writer) error {
 			fmt.Fprintf(&b, "Remove write access for others with: sudo chmod -R go-w -- %s\n", shellQuote(*stack))
 		}
 		if len(report.Unsafe) > 0 {
-			fmt.Fprintln(&b, "Remove the links or special files, which a backup never contains.")
+			fmt.Fprintln(&b, "Remove the links or special files, which a backup never contains. A backup keeps only CrowdSec's stock links in config/crowdsec.")
 		}
 		if _, err := io.WriteString(out, b.String()); err != nil {
 			return err
@@ -453,7 +453,7 @@ func writeRescueSummary(out io.Writer, manifest backup.Manifest, expected string
 	var files int
 	var bytes int64
 	for _, entry := range manifest.Entries {
-		if !entry.Directory {
+		if !entry.Directory && entry.Link == "" {
 			files++
 			bytes += entry.Size
 		}

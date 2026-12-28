@@ -3,6 +3,7 @@ package rescueboot
 import (
 	"context"
 	"errors"
+	"github.com/hhftechnology/pangolin-backup-update/internal/backup"
 	"io"
 	"slices"
 	"strings"
@@ -103,6 +104,20 @@ func TestVerifyGuardProbesThroughTheGuard(t *testing.T) {
 	for _, want := range []string{"--connect-to pangolin.fixture.test:8443:guard:8443", "--pinnedpubkey sha256//pin", "--cacert /tmp/pabu-guard-ca.pem"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("guard probe missing %q", want)
+		}
+	}
+	// F10: a standard 443 origin, named or not, reaches the guard the same way.
+	for origin, want := range map[string]string{
+		"https://pangolin.fixture.test":     "--connect-to pangolin.fixture.test:443:guard:8443",
+		"https://pangolin.fixture.test:443": "--connect-to pangolin.fixture.test:443:guard:8443",
+	} {
+		calls = nil
+		g = &guardFixture{marker: "tunnel-marker"}
+		if err := verifyGuard(t.Context(), compose, origin, "sha256//pin", g.marker); err != nil {
+			t.Fatalf("%s: %v", origin, err)
+		}
+		if joined := strings.Join(calls, "\n"); !strings.Contains(joined, want) || !strings.Contains(joined, origin+backup.RescueMarkerPath) {
+			t.Fatalf("%s probed %s", origin, joined)
 		}
 	}
 	if err := verifyGuard(t.Context(), compose, "://bad", "pin", g.marker); err == nil {

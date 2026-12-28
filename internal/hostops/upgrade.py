@@ -15,6 +15,17 @@ backup = root / ".pabu" / job
 override = Path("docker-compose.override.yml")
 marker = "# Managed by PABU\nservices:\n  pangolin:\n    image: fosrl/pangolin:"
 db = Path("config/db/db.sqlite")
+settings = Path("config/config.yml")
+
+
+def tree(paths):
+    # Each path and, for a folder, everything in it, without following links.
+    for path in paths:
+        yield path
+        if path.is_dir() and not path.is_symlink():
+            for top, dirs, files in os.walk(path):
+                for name in sorted(dirs) + sorted(files):
+                    yield Path(top, name)
 
 
 def check(condition):
@@ -62,7 +73,12 @@ def checksum(path):
 
 
 def snapshot_files():
-    files = [Path("docker-compose.yml"), Path("config")]
+    # Only the files a Pangolin update can change: the Compose files, .env,
+    # Pangolin's config.yml and its database folder. CrowdSec, Traefik and
+    # Gerbil keep their own files under config/, bind-mounted into containers
+    # that keep running, so the snapshot and a rollback never touch them or
+    # the config folder itself.
+    files = [Path("docker-compose.yml"), settings, db.parent]
     for path in (override, Path(".env")):
         if path.exists():
             files.append(path)
@@ -73,7 +89,7 @@ def inspect_tree():
     # Everything snapshot() copies must be a plain file or folder. Measure it
     # so a full disk or a symbolic link is caught before Pangolin stops.
     size = 0
-    for path in [*snapshot_files(), *Path("config").rglob("*")]:
+    for path in tree(snapshot_files()):
         check(not path.is_symlink())
         if path.is_dir():
             continue
@@ -96,12 +112,13 @@ def snapshot():
     files = snapshot_files()
     manifest = {}
     owners = {}
+    (backup / "config").mkdir(mode=0o700)
     for path in files:
         if path.is_dir():
             shutil.copytree(path, backup / path, symlinks=True)
         else:
             shutil.copy2(path, backup / path)
-    for path in [*files, *Path("config").rglob("*")]:
+    for path in tree(files):
         check(not path.is_symlink())
         info = path.stat()
         owners[str(path)] = [info.st_uid, info.st_gid, info.st_mode & 0o7777]
@@ -110,10 +127,10 @@ def snapshot():
         check(path.is_file())
         manifest[str(path)] = checksum(path)
         check(manifest[str(path)] == checksum(backup / path))
-    check(str(db) in manifest and "config/config.yml" in manifest)
+    check(str(db) in manifest and str(settings) in manifest)
     # Check a disposable copy so SQLite cannot change the recovery files.
     scratch = backup / "check"
-    shutil.copytree(backup / "config/db", scratch)
+    shutil.copytree(backup / db.parent, scratch)
     conn = sqlite3.connect(scratch / "db.sqlite")
     try:
         check(conn.execute("PRAGMA quick_check").fetchall() == [("ok",)])
@@ -127,15 +144,25 @@ def snapshot():
 
 
 def restore(previous):
-    # Put the exact pre-update files back. The candidate's config, which may
-    # hold a migrated database, is kept beside the snapshot for inspection.
+    # Put Pangolin's exact pre-update files back, in place. The config folder
+    # itself stays: Docker bind mounts follow a folder, so renaming it would
+    # leave CrowdSec, Traefik and Gerbil writing to the displaced copy and
+    # losing those writes at their next restart. Only Pangolin mounts its
+    # database folder (current() checks its single /app/config mount), so
+    # that folder is swapped whole. The candidate's database and config.yml,
+    # which may hold a migration, are kept beside the snapshot for inspection.
+    # Moving them aside, never writing through them, means a link the
+    # candidate left there is not followed.
     manifest = json.loads((backup / "manifest.json").read_text())
     owners = json.loads((backup / "owners.json").read_text())
     failed = backup / "failed"
     failed.mkdir(mode=0o700)
-    os.rename("config", failed / "config")
-    shutil.copytree(backup / "config", "config", symlinks=True)
-    for path in (Path("docker-compose.yml"), Path(".env")):
+    (failed / "config").mkdir(mode=0o700)
+    for path in (settings, db.parent):
+        if os.path.lexists(path):
+            os.rename(path, failed / path)
+    shutil.copytree(backup / db.parent, db.parent, symlinks=True)
+    for path in (Path("docker-compose.yml"), Path(".env"), settings):
         if (backup / path).is_file():
             shutil.copy2(backup / path, path)
     if previous is None:
@@ -143,8 +170,8 @@ def restore(previous):
             override.unlink()
     else:
         override.write_text(previous)
-    restored = {str(p) for p in Path("config").rglob("*") if not p.is_dir()}
-    check(restored == {name for name in manifest if name.startswith("config/")})
+    restored = {str(p) for p in tree([db.parent]) if p.is_symlink() or not p.is_dir()}
+    check(restored == {name for name in manifest if name.startswith(str(db.parent) + "/")})
     for name, (uid, gid, mode) in owners.items():
         path = Path(name)
         if path == override:
@@ -169,7 +196,7 @@ def upgrade():
         for path in Path(".").iterdir():
             if path.name.startswith(("compose.", "docker-compose.")) and path.suffix in (".yml", ".yaml"):
                 check(path in (Path("docker-compose.yml"), override))
-        for path in (Path("config"), db.parent, db, override, Path(".env"), Path("docker-compose.yml"), backup.parent):
+        for path in (Path("config"), db.parent, db, settings, override, Path(".env"), Path("docker-compose.yml"), backup.parent):
             check(not path.is_symlink())
         backup.parent.mkdir(mode=0o700, exist_ok=True)
         check(backup.parent.stat().st_uid == os.geteuid() and backup.parent.stat().st_mode & 0o077 == 0)

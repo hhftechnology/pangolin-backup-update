@@ -53,6 +53,9 @@ func CheckStackOwner(root string, uid uint32) (StackOwnerReport, error) {
 			r.More++
 		}
 	}
+	// CrowdSec's stock links are part of a restored stack. They are checked
+	// with the whole tree once the walk ends; every other link is unsafe.
+	var entries []Entry
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -67,9 +70,20 @@ func CheckStackOwner(root string, uid uint32) (StackOwnerReport, error) {
 			return err
 		}
 		mode := info.Mode()
+		if mode&fs.ModeSymlink != 0 && name != "." {
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			entries = append(entries, Entry{Path: name, Link: target})
+			return nil
+		}
 		if !mode.IsRegular() && !mode.IsDir() {
 			add(&r.Unsafe, name)
 			return nil
+		}
+		if name != "." {
+			entries = append(entries, Entry{Path: name, Directory: mode.IsDir()})
 		}
 		if owner, ok := fileOwner(info); !ok || owner != uid {
 			add(&r.WrongOwner, name)
@@ -81,6 +95,15 @@ func CheckStackOwner(root string, uid uint32) (StackOwnerReport, error) {
 	})
 	if err != nil {
 		return StackOwnerReport{}, fmt.Errorf("read restored folder: %w", err)
+	}
+	kinds := make(map[string]Entry, len(entries))
+	for _, e := range entries {
+		kinds[e.Path] = e
+	}
+	for _, e := range entries {
+		if e.Link != "" && !stockLinkOK(kinds, e) {
+			add(&r.Unsafe, e.Path)
+		}
 	}
 	for _, list := range [][]string{r.WrongOwner, r.Writable, r.Unsafe} {
 		slices.Sort(list)

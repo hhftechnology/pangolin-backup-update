@@ -54,13 +54,13 @@ func TestMoveProvesAddressesBeforeChanges(t *testing.T) {
 				}
 				var result moveStatus
 				executeMove(t.Context(), p, src, dst, dns, func(string) bool { return true }, func(s moveStatus) { result = s })
-				if result.Outcome != tc.outcome || slices.Contains(src.calls, stopSource) != tc.stopped {
-					t.Fatalf("%+v source calls %d", result, len(src.calls))
+				if result.Outcome != tc.outcome || slices.Contains(src.callLog(), stopSource) != tc.stopped {
+					t.Fatalf("%+v source calls %d", result, len(src.callLog()))
 				}
 				if tc.outcome != "complete" && dns.changes != 0 {
 					t.Fatal("changed DNS without both proofs")
 				}
-				if tc.outcome == "restored" && !slices.Contains(src.calls, restartSource) {
+				if tc.outcome == "restored" && !slices.Contains(src.callLog(), restartSource) {
 					t.Fatal("did not restart the source after it kept answering")
 				}
 			})
@@ -153,4 +153,122 @@ func TestPreflightNeedsDestinationProof(t *testing.T) {
 	if w.Code != 409 || !strings.Contains(w.Body.String(), "9.9.9.9 did not answer") {
 		t.Fatalf("preflight returned %d %s", w.Code, w.Body.String())
 	}
+}
+
+// F13: a nonce read only by the destination itself proves the host owns the
+// address, not that anything else reaches it. The proof is independent only
+// when the destination saw an outside reader or the source read it too.
+func TestDestinationProofNeedsAnIndependentReader(t *testing.T) {
+	wrongPeer := &fakeMoveHost{nonce: strings.Repeat("0", 64)}
+	for name, tc := range map[string]struct {
+		local bool
+		peer  func(dst *fakeMoveHost) *fakeMoveHost
+		want  proofResult
+	}{
+		"outside reader":             {local: false, want: proofIndependent},
+		"local, source reads it":     {local: true, peer: func(dst *fakeMoveHost) *fakeMoveHost { return dst }, want: proofIndependent},
+		"local, source can't reach":  {local: true, want: proofLocalOnly},
+		"local, source reads others": {local: true, peer: func(*fakeMoveHost) *fakeMoveHost { return wrongPeer }, want: proofLocalOnly},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				dst := &fakeMoveHost{local: tc.local, hold: 20 * time.Second}
+				src := &fakeMoveHost{}
+				if tc.peer != nil {
+					src.peerOf = tc.peer(dst)
+				}
+				p := proofPlan(dst)
+				if got := p.proveDestination(t.Context(), src, dst); got != tc.want {
+					t.Fatalf("proof %v, want %v", got, tc.want)
+				}
+			})
+		})
+	}
+}
+
+// A move whose destination proof is local only stops before anything stops,
+// says why, and never touches DNS.
+func TestMoveStopsOnALocalOnlyProof(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src, dst, dns := &fakeMoveHost{}, &fakeMoveHost{local: true, hold: 20 * time.Second}, &fakeMoveProvider{}
+		p := proofPlan(dst)
+		var stages []string
+		var result moveStatus
+		executeMove(t.Context(), p, src, dst, dns, func(string) bool { return true }, func(s moveStatus) {
+			stages = append(stages, s.Stage)
+			result = s
+		})
+		if result.Outcome != "unchanged" || result.Stage != localProofStage || slices.Contains(src.callLog(), stopSource) || dns.changes != 0 {
+			t.Fatalf("%+v stages %q", result, stages)
+		}
+		if !slices.Contains(src.callLog(), readPeerProof) {
+			t.Fatal("never asked the source to read the nonce")
+		}
+	})
+}
+
+// slowPeerHost is a source whose read of the destination's nonce ends only
+// when released.
+type slowPeerHost struct {
+	*fakeMoveHost
+	release chan struct{}
+	ended   chan struct{}
+}
+
+func (h slowPeerHost) run(cmd string, in io.Reader, out io.Writer) error {
+	if cmd != readPeerProof {
+		return h.fakeMoveHost.run(cmd, in, out)
+	}
+	<-h.release
+	close(h.ended)
+	return io.ErrUnexpectedEOF
+}
+
+// An outside read proves the address, but the proof still waits for the
+// source's own read to end, so it never overlaps the move's next steps on the
+// source. A read that never ends fails the proof once the cleanup wait runs
+// out.
+func TestProofWaitsForTheSourceRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dst := &fakeMoveHost{hold: 20 * time.Second}
+		src := slowPeerHost{fakeMoveHost: &fakeMoveHost{}, release: make(chan struct{}), ended: make(chan struct{})}
+		p := proofPlan(dst)
+		go func() {
+			time.Sleep(25 * time.Second)
+			close(src.release)
+		}()
+		if got := p.proveDestination(t.Context(), src, dst); got != proofIndependent {
+			t.Fatalf("proof %v, want %v", got, proofIndependent)
+		}
+		select {
+		case <-src.ended:
+		default:
+			t.Fatal("proof returned while the source was still reading")
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		dst := &fakeMoveHost{hold: 20 * time.Second}
+		src := slowPeerHost{fakeMoveHost: &fakeMoveHost{}, release: make(chan struct{}), ended: make(chan struct{})}
+		p := proofPlan(dst)
+		start := time.Now()
+		got := p.proveDestination(t.Context(), src, dst)
+		took := time.Since(start)
+		close(src.release)
+		<-src.ended
+		if got != proofFailed || took < proofCleanup || took > proofCleanup+time.Second {
+			t.Fatalf("proof %v after %v", got, took)
+		}
+	})
+}
+
+// The listener is told which address to count outside readers on: the
+// selected destination IPv4, ahead of the nonce.
+func TestProofNamesTheSelectedAddress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dst := &fakeMoveHost{hold: 20 * time.Second}
+		p := proofPlan(dst)
+		if got := p.proveDestination(t.Context(), &fakeMoveHost{}, dst); got != proofIndependent || dst.proofSelected() != p.dstIP {
+			t.Fatalf("proof %v, listener counted %q, want %q", got, dst.proofSelected(), p.dstIP)
+		}
+	})
 }

@@ -40,12 +40,22 @@ func proofAnswer(context.Context, string) string {
 func moveHostAnswer(facts string, readOK, checkOK bool) func(string, io.Reader, io.Writer) uint32 {
 	return func(cmd string, in io.Reader, out io.Writer) uint32 {
 		switch {
+		case strings.Contains(cmd, "sys.stdin.read(16)"):
+			// This fake's peer read can't reach the destination, so only the
+			// listener's own report makes the proof independent.
+			_, _ = io.Copy(io.Discard, in)
+			return 1
 		case strings.Contains(cmd, "pabu-proof"):
 			b, err := io.ReadAll(in)
 			if err != nil {
 				return 1
 			}
-			lastProofNonce.Store(strings.TrimSpace(string(b)))
+			words := strings.Fields(string(b))
+			if len(words) != 2 || words[0] != "9.9.9.9" {
+				return 2
+			}
+			lastProofNonce.Store(words[1])
+			_, _ = io.WriteString(out, "outside\n")
 			return 0
 		case cmd == hostcheck.Command():
 			_, _ = io.WriteString(out, facts)

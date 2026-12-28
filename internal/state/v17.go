@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -150,6 +152,33 @@ var webhookNotifyActions = map[string]bool{
 	"host_prerequisites_missing":   true,
 }
 
+// NotifyActions lists, in a stable order, the audit events the notification
+// worker sends. webhookNotifyActions is the one registry: the outbox, the
+// catch-up after a missing queue and the delivery status all read it.
+func NotifyActions() []string {
+	actions := make([]string, 0, len(webhookNotifyActions))
+	for action := range webhookNotifyActions {
+		actions = append(actions, action)
+	}
+	slices.Sort(actions)
+	return actions
+}
+
+// notifyActionSQL is NotifyActions as a SQL list of literals. Every action
+// is a fixed lowercase identifier, checked below, so it cannot carry quotes.
+var notifyActionSQL = func() string {
+	quoted := make([]string, 0, len(webhookNotifyActions))
+	for _, action := range NotifyActions() {
+		for _, r := range action {
+			if (r < 'a' || r > 'z') && r != '_' {
+				panic("notification action is not a plain identifier: " + action)
+			}
+		}
+		quoted = append(quoted, "'"+action+"'")
+	}
+	return strings.Join(quoted, ",")
+}()
+
 func ValidAuditAction(action string) bool { return allowedAuditActions[action] }
 
 // RecordAudit writes one redacted lifecycle event outside an existing domain transaction.
@@ -188,10 +217,19 @@ func (s *Store) auditLimit() int {
 	return maxHistory
 }
 
-// SetAuditRetention configures the persistent audit row cap (between 100 and 10000).
-func (s *Store) SetAuditRetention(limit int) error {
+// CheckAuditRetention reports whether limit is an allowed audit row cap
+// (between 100 and 10000), so check-config refuses what startup refuses.
+func CheckAuditRetention(limit int) error {
 	if limit < 100 || limit > 10000 {
 		return errors.New("audit retention must be between 100 and 10000 events")
+	}
+	return nil
+}
+
+// SetAuditRetention configures the persistent audit row cap (between 100 and 10000).
+func (s *Store) SetAuditRetention(limit int) error {
+	if err := CheckAuditRetention(limit); err != nil {
+		return err
 	}
 	s.historyLimit = limit
 	return nil

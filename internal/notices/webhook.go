@@ -186,10 +186,33 @@ func Configure(ctx context.Context, endpoint, address string, store Store) (*Web
 	return ConfigureWithOptions(ctx, Options{Endpoint: endpoint, Address: address}, store)
 }
 
+// ValidateOptions checks receiver settings exactly as ConfigureWithOptions
+// does, without enrolling the receiver or sending anything.
+func ValidateOptions(opts Options) error {
+	_, err := prepareWebhook(opts)
+	return err
+}
+
 func ConfigureWithOptions(ctx context.Context, opts Options, store Store) (*Webhook, error) {
 	if store == nil {
 		return nil, errors.New("notification delivery requires durable state")
 	}
+	w, err := prepareWebhook(opts)
+	if err != nil {
+		return nil, err
+	}
+	if w == nil {
+		return nil, store.EnrollWebhook(ctx, "")
+	}
+	w.store = store
+	if err := store.EnrollWebhook(ctx, w.receiver); err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+// prepareWebhook returns nil, nil when no receiver is configured.
+func prepareWebhook(opts Options) (*Webhook, error) {
 	endpoint := strings.TrimSpace(opts.Endpoint)
 	if opts.EndpointFile != "" {
 		if endpoint != "" {
@@ -202,7 +225,7 @@ func ConfigureWithOptions(ctx context.Context, opts Options, store Store) (*Webh
 		}
 	}
 	if endpoint == "" && opts.Address == "" {
-		return nil, store.EnrollWebhook(ctx, "")
+		return nil, nil
 	}
 	if strings.TrimSpace(opts.EgressProxy) != "" {
 		return nil, errors.New("PABU_EGRESS_PROXY is not supported for notifications; a direct HTTPS connection is required")
@@ -255,10 +278,6 @@ func ConfigureWithOptions(ctx context.Context, opts Options, store Store) (*Webh
 		secret:   []byte(secret),
 		preset:   preset,
 		client:   client,
-		store:    store,
-	}
-	if err := store.EnrollWebhook(ctx, w.receiver); err != nil {
-		return nil, err
 	}
 	return w, nil
 }
@@ -370,6 +389,10 @@ func (w *Webhook) SendTest(ctx context.Context) state.WebhookStatus {
 func (w *Webhook) take(ctx context.Context) error {
 	now := time.Now()
 	if outbox, ok := w.store.(OutboxStore); ok {
+		// An outbox store never falls back to the cursor-only path, even on an
+		// empty batch: an event recorded after the batch query has a pending
+		// outbox row, and reserving it by cursor would send it twice. The batch
+		// query already catches up audit rows that have no outbox row.
 		batch, err := outbox.TakeWebhookBatch(ctx, w.receiver, now.Unix(), 10)
 		if err != nil {
 			return err
@@ -390,9 +413,7 @@ func (w *Webhook) take(ctx context.Context) error {
 				return confirmErr
 			}
 		}
-		if len(batch) > 0 {
-			return nil
-		}
+		return nil
 	}
 	reserve, cancel := context.WithTimeout(ctx, 2*time.Second)
 	entry, err := w.store.TakeWebhookNotice(reserve, w.receiver)
@@ -411,28 +432,40 @@ func (w *Webhook) take(ctx context.Context) error {
 
 func (w *Webhook) encodePayload(entry state.Entry) ([]byte, error) {
 	// Audit subjects are local operator context, not notification payloads.
-	// The one exception is the fixed reason code of a failed backup, which
-	// holds nothing from the VPS and tells the reader what to check.
+	// The text comes from fixed tables; only allowlisted codes (a failed
+	// backup's reason, an update's final state, a move's outcome) are read
+	// from the subject, and only the backup reason is sent as "reason".
+	n := describe(entry)
 	reason := ""
-	if (entry.Action == "backup_unconfirmed" || entry.Action == "scheduled_backup_unconfirmed") && state.ValidCaptureFailure(entry.Subject) {
-		reason = entry.Subject
+	if entry.Action == "backup_unconfirmed" || entry.Action == "scheduled_backup_unconfirmed" {
+		reason = n.Outcome
 	}
 	entry.Subject = reason
-	summary := fmt.Sprintf("Pangolin Backup event: %s (%s)", entry.Action, entry.At)
-	if reason != "" {
-		summary = fmt.Sprintf("Pangolin Backup event: %s, reason %s (%s)", entry.Action, reason, entry.At)
+	summary := n.text(entry.Action, entry.At)
+	type details struct {
+		Title   string `json:"title"`
+		Result  string `json:"result,omitempty"`
+		Outcome string `json:"outcome,omitempty"`
+		Detail  string `json:"detail,omitempty"`
+		Next    string `json:"nextStep"`
+	}
+	d := details{Title: n.Title, Result: n.Result, Detail: n.Detail, Next: n.Next}
+	if reason == "" {
+		d.Outcome = n.Outcome
 	}
 	switch w.preset {
 	case "slack":
 		return json.Marshal(struct {
-			Text  string      `json:"text"`
-			Event state.Entry `json:"event"`
-		}{Text: summary, Event: entry})
+			Text    string      `json:"text"`
+			Event   state.Entry `json:"event"`
+			Details details     `json:"details"`
+		}{Text: summary, Event: entry, Details: d})
 	case "discord":
 		return json.Marshal(struct {
 			Content string      `json:"content"`
 			Event   state.Entry `json:"event"`
-		}{Content: summary, Event: entry})
+			Details details     `json:"details"`
+		}{Content: summary, Event: entry, Details: d})
 	case "ntfy":
 		return json.Marshal(struct {
 			Topic   string `json:"topic,omitempty"`
@@ -440,17 +473,24 @@ func (w *Webhook) encodePayload(entry state.Entry) ([]byte, error) {
 			Message string `json:"message"`
 			Action  string `json:"action"`
 			Reason  string `json:"reason,omitempty"`
+			Result  string `json:"result,omitempty"`
+			Outcome string `json:"outcome,omitempty"`
 			At      string `json:"at"`
-		}{Title: "Pangolin Backup", Message: summary, Action: entry.Action, Reason: reason, At: entry.At})
+		}{Title: "Pangolin Backup", Message: summary, Action: entry.Action, Reason: reason, Result: n.Result, Outcome: d.Outcome, At: entry.At})
 	case "healthchecks":
 		return json.Marshal(struct {
-			Status string `json:"status"`
-			Action string `json:"action"`
-			Reason string `json:"reason,omitempty"`
-			At     string `json:"at"`
-		}{Status: entry.Action, Action: entry.Action, Reason: reason, At: entry.At})
+			Status  string `json:"status"`
+			Action  string `json:"action"`
+			Reason  string `json:"reason,omitempty"`
+			Result  string `json:"result,omitempty"`
+			Outcome string `json:"outcome,omitempty"`
+			At      string `json:"at"`
+		}{Status: entry.Action, Action: entry.Action, Reason: reason, Result: n.Result, Outcome: d.Outcome, At: entry.At})
 	default:
-		return json.Marshal(entry)
+		return json.Marshal(struct {
+			state.Entry
+			Details details `json:"details"`
+		}{entry, d})
 	}
 }
 

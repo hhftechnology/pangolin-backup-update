@@ -21,9 +21,12 @@ func MatchPreparedRescue(ctx context.Context, dir string, trusted Manifest, limi
 	}
 	expected := make(map[string]Entry, len(trusted.Entries))
 	for _, e := range trusted.Entries {
-		if e.Directory {
+		switch {
+		case e.Directory:
 			e.Mode = 0700
-		} else {
+		case e.Link != "":
+			e.Mode = stockLinkMode
+		default:
 			e.Mode = 0600
 		}
 		expected[e.Path] = e

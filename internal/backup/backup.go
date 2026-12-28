@@ -37,6 +37,21 @@ type Limits struct {
 	MaxFiles int
 }
 
+// ErrSizeLimit marks every failure caused by a backup larger than its
+// configured archive size or file limit, so the attempt is reported as
+// size_limit with its remedy rather than as an unexplained failure.
+var ErrSizeLimit = errors.New("backup exceeds the archive size limit")
+
+// ErrEntryLimit is the size limit on the number of files and folders. It is
+// kept apart from the byte limits because a larger PABU_MAX_ARCHIVE_MB does
+// not lift it.
+var ErrEntryLimit = fmt.Errorf("backup entry limit exceeded: %w", ErrSizeLimit)
+
+var (
+	errByteLimit     = fmt.Errorf("backup byte limit exceeded: %w", ErrSizeLimit)
+	errManifestLimit = fmt.Errorf("backup manifest limit exceeded: %w", ErrSizeLimit)
+)
+
 func DefaultLimits() Limits {
 	return Limits{MaxBytes: 20 << 30, MaxFiles: maxFiles}
 }
@@ -54,6 +69,9 @@ type Entry struct {
 	Mode      uint32 `json:"mode"`
 	Directory bool   `json:"directory,omitempty"`
 	SHA256    string `json:"sha256,omitempty"`
+	// Link is a symbolic link's target. Only CrowdSec's stock links are
+	// kept (checkStockLinks), and only in a version 2 manifest.
+	Link string `json:"link,omitempty"`
 }
 
 type Manifest struct {
@@ -117,7 +135,7 @@ func Create(dst io.Writer, stagedDir string, limits Limits) (m Manifest, err err
 			return errors.New("invalid staging path")
 		}
 		if len(m.Entries) >= limits.MaxFiles {
-			return errors.New("backup entry limit exceeded")
+			return ErrEntryLimit
 		}
 		native, err := filepath.Localize(name)
 		if err != nil {
@@ -139,21 +157,31 @@ func Create(dst io.Writer, stagedDir string, limits Limits) (m Manifest, err err
 			Typeflag: tar.TypeDir,
 			Format:   tar.FormatUSTAR,
 		}
-		if !entry.Directory {
-			if !info.Mode().IsRegular() {
-				return errors.New("staging contains a link or special file")
+		switch {
+		case entry.Directory:
+		case info.Mode()&fs.ModeSymlink != 0:
+			if entry.Link, err = root.Readlink(native); err != nil {
+				return fmt.Errorf("read staged link: %w", err)
 			}
+			if _, _, _, ok := stockLink(name, entry.Link); !ok {
+				return fmt.Errorf("staging contains a link or special file: %w", ErrUnsupportedLink)
+			}
+			entry.Mode = stockLinkMode
+			header.Typeflag, header.Linkname, header.Mode = tar.TypeSymlink, entry.Link, stockLinkMode
+		case info.Mode().IsRegular():
 			entry.Size = info.Size()
 			if entry.Size < 0 || entry.Size > limits.MaxBytes-total {
-				return errors.New("backup byte limit exceeded")
+				return errByteLimit
 			}
 			total += entry.Size
 			header.Typeflag, header.Size = tar.TypeReg, entry.Size
+		default:
+			return errors.New("staging contains a link or special file")
 		}
 		if err := tw.WriteHeader(&header); err != nil {
 			return fmt.Errorf("write entry header: %w", err)
 		}
-		if !entry.Directory {
+		if !entry.Directory && entry.Link == "" {
 			entry.SHA256, err = copyStaged(tw, root, native, info)
 			if err != nil {
 				return err
@@ -168,12 +196,16 @@ func Create(dst io.Writer, stagedDir string, limits Limits) (m Manifest, err err
 	if len(m.Entries) == 0 {
 		return Manifest{}, errors.New("staging tree has no entries")
 	}
+	if err := checkStockLinks(m.Entries); err != nil {
+		return Manifest{}, err
+	}
+	m.Version = manifestVersion(m.Entries)
 	payload, err := json.Marshal(m)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("encode backup manifest: %w", err)
 	}
 	if len(payload) > maxManifest {
-		return Manifest{}, errors.New("backup manifest limit exceeded")
+		return Manifest{}, errManifestLimit
 	}
 	if err := tw.WriteHeader(&tar.Header{Name: manifestPath, Typeflag: tar.TypeReg, Mode: 0600, ModTime: time.Unix(0, 0).UTC(), Size: int64(len(payload)), Format: tar.FormatUSTAR}); err != nil {
 		return Manifest{}, fmt.Errorf("write manifest header: %w", err)
@@ -335,6 +367,12 @@ func read(src io.Reader, limits Limits, root *os.Root) (_ Manifest, err error) {
 			if header.Typeflag != tar.TypeReg || header.Size > maxManifest || len(m.Entries) == 0 {
 				return Manifest{}, errors.New("invalid backup manifest header")
 			}
+			// A backup with links must say so in its manifest, and keep only
+			// CrowdSec's stock links; one without links stays version 1.
+			m.Version = manifestVersion(m.Entries)
+			if err := checkStockLinks(m.Entries); err != nil {
+				return Manifest{}, err
+			}
 			if err := verifyFinalManifest(m, tr, header.Size, inflated, buffered, compressed); err != nil {
 				return Manifest{}, err
 			}
@@ -363,9 +401,19 @@ func read(src io.Reader, limits Limits, root *os.Root) (_ Manifest, err error) {
 			entry.Directory = true
 		case tar.TypeReg:
 			if entry.Size > limits.MaxBytes-total {
-				return Manifest{}, errors.New("backup byte limit exceeded")
+				return Manifest{}, errByteLimit
 			}
 			total += entry.Size
+		case tar.TypeSymlink:
+			// Checked against the whole manifest at its end, since a hub
+			// link may come before the file it points at.
+			if _, _, _, ok := stockLink(entryName, header.Linkname); !ok {
+				return Manifest{}, ErrUnsupportedLink
+			}
+			if entry.Size != 0 || entry.Mode != stockLinkMode {
+				return Manifest{}, errors.New("unsupported backup link header")
+			}
+			entry.Link = header.Linkname
 		default:
 			return Manifest{}, errors.New("backup links and special files are not supported")
 		}
@@ -380,7 +428,7 @@ func read(src io.Reader, limits Limits, root *os.Root) (_ Manifest, err error) {
 
 func restoreEntry(root *os.Root, tr *tar.Reader, entry Entry) (_ string, err error) {
 	if root == nil {
-		if entry.Directory {
+		if entry.Directory || entry.Link != "" {
 			return "", nil
 		}
 		return checksumCopy(io.Discard, tr, entry.Size)
@@ -392,6 +440,14 @@ func restoreEntry(root *os.Root, tr *tar.Reader, entry Entry) (_ string, err err
 	if entry.Directory {
 		if err := root.Mkdir(native, 0700); err != nil {
 			return "", fmt.Errorf("restore private directory: %w", err)
+		}
+		return "", nil
+	}
+	if entry.Link != "" {
+		// The link is never followed here: nothing is written through it,
+		// and no entry can sit below it.
+		if err := root.Symlink(entry.Link, native); err != nil {
+			return "", fmt.Errorf("restore CrowdSec link: %w", err)
 		}
 		return "", nil
 	}
@@ -471,7 +527,7 @@ func scanTreeManifest(ctx context.Context, stagedDir string, limits Limits) (m M
 			return errors.New("invalid staging path")
 		}
 		if len(m.Entries) >= limits.MaxFiles {
-			return errors.New("backup entry limit exceeded")
+			return ErrEntryLimit
 		}
 		native, err := filepath.Localize(name)
 		if err != nil {
@@ -482,13 +538,21 @@ func scanTreeManifest(ctx context.Context, stagedDir string, limits Limits) (m M
 			return err
 		}
 		entry := Entry{Path: name, Mode: uint32(info.Mode().Perm()), Directory: info.IsDir()}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			if entry.Link, err = root.Readlink(native); err != nil {
+				return err
+			}
+			entry.Mode = stockLinkMode
+			m.Entries = append(m.Entries, entry)
+			return nil
+		}
 		if !entry.Directory {
 			if !info.Mode().IsRegular() {
 				return errors.New("staging contains a link or special file")
 			}
 			entry.Size = info.Size()
 			if entry.Size < 0 || entry.Size > limits.MaxBytes-total {
-				return errors.New("backup byte limit exceeded")
+				return errByteLimit
 			}
 			total += entry.Size
 			entry.SHA256, err = copyStaged(cancelWriter{ctx, io.Discard}, root, native, info)
@@ -505,5 +569,9 @@ func scanTreeManifest(ctx context.Context, stagedDir string, limits Limits) (m M
 	if len(m.Entries) == 0 {
 		return Manifest{}, errors.New("staging tree has no entries")
 	}
+	if err := checkStockLinks(m.Entries); err != nil {
+		return Manifest{}, err
+	}
+	m.Version = manifestVersion(m.Entries)
 	return m, nil
 }

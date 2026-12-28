@@ -47,8 +47,8 @@ const retentionLabels: Record<RetentionHold, string> = {
   'needs-recovery-proof': 'Kept: verified recovery required',
 }
 
-function FailureReason({ entry }: { entry: ArchiveHistoryEntry }) {
-  const failure = captureFailure(entry.failure)
+function FailureReason({ entry, maxArchiveBytes }: { entry: ArchiveHistoryEntry; maxArchiveBytes?: number }) {
+  const failure = captureFailure(entry.failure, maxArchiveBytes)
   if (!failure) return null
   return <Text color="subtle" size="sm">{failure.message} {failure.next}</Text>
 }
@@ -200,7 +200,7 @@ export function StagedBackup({ readOnly = false }: { readOnly?: boolean }) {
   }, [generation])
 
   const attempt = value?.attempt
-  const failure = attempt?.status === 'unconfirmed' ? captureFailure(attempt.failure) : undefined
+  const failure = attempt?.status === 'unconfirmed' ? captureFailure(attempt.failure, value?.maxArchiveBytes) : undefined
   const inProgress = busy || allocating || protecting || Boolean(checking) || refreshing
   const writeDisabled = readOnly || inProgress || Boolean(problem)
   const isReserved = attempt?.status === 'reserved'

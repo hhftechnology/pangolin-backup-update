@@ -52,7 +52,7 @@ func (c sessionClient) login(password string, change func(*http.Request)) *httpt
 func sessionCookie(t *testing.T, w *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	for _, cookie := range w.Result().Cookies() {
-		if cookie.Name == sessionCookieSecure || cookie.Name == sessionCookiePlain {
+		if strings.HasPrefix(cookie.Name, sessionCookieSecure) || strings.HasPrefix(cookie.Name, sessionCookiePlain) {
 			return cookie
 		}
 	}
@@ -246,7 +246,7 @@ func TestBasicAuthStillServesScriptsAndOnlyChallengesNonBrowsers(t *testing.T) {
 	c := sessionClient{t: t, h: h, origin: "http://127.0.0.1:8080", remote: "127.0.0.1:5000"}
 	w := c.login(secret, nil)
 	cookie := sessionCookie(t, w)
-	if cookie.Name != sessionCookiePlain || cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
+	if cookie.Name != sessionCookiePlain+"_8080" || cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
 		t.Fatalf("loopback cookie %+v", cookie)
 	}
 	// A wrong cached Basic password does not hide a valid session.
@@ -256,10 +256,10 @@ func TestBasicAuthStillServesScriptsAndOnlyChallengesNonBrowsers(t *testing.T) {
 	}); w.Code != http.StatusOK {
 		t.Fatalf("session with stale Basic %d", w.Code)
 	}
-	if w := c.do(http.MethodGet, "/api/v1/session", "", withCookie(&http.Cookie{Name: sessionCookiePlain, Value: "short"})); w.Code != http.StatusUnauthorized {
+	if w := c.do(http.MethodGet, "/api/v1/session", "", withCookie(&http.Cookie{Name: sessionCookiePlain + "_8080", Value: "short"})); w.Code != http.StatusUnauthorized {
 		t.Fatalf("malformed cookie %d", w.Code)
 	}
-	if w := c.do(http.MethodGet, "/api/v1/session", "", withCookie(&http.Cookie{Name: sessionCookiePlain, Value: strings.Repeat("!", 43)})); w.Code != http.StatusUnauthorized {
+	if w := c.do(http.MethodGet, "/api/v1/session", "", withCookie(&http.Cookie{Name: sessionCookiePlain + "_8080", Value: strings.Repeat("!", 43)})); w.Code != http.StatusUnauthorized {
 		t.Fatalf("undecodable cookie %d", w.Code)
 	}
 	// Signing out a Basic client says the password still works.

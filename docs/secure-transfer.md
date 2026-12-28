@@ -46,9 +46,9 @@ The opt-in **Backups** screen can seal one operator-staged copy (up to 64 MiB ac
 - `PABU_ARCHIVE_PUBLIC_RECIPIENT`: 1 to 3 comma-separated public hybrid age recipient lines. Never set a recovery identity on the controller.
 
 Additional controller controls:
-- `pangolin-backup check-config` validates controller environment variables before starting.
+- `pangolin-backup check-config` runs the controller's startup checks on the environment, the operator credential, the UI build directory and the backup and update settings saved in Settings, and exits non-zero on any of these the controller would refuse. It changes nothing and does not open the live state database or test the listen address.
 - `pangolin-backup doctor` checks existing state SQLite offline without creating or migrating it, verifies configured paths, and checks whether an optional rescue worker heartbeat matches the enrolled profile. Stop the controller for a reliable SQLite inspection; sidecar files cause a hold.
-- `PABU_READ_ONLY=1` disables mutating UI/API actions while allowing read-only inspection and encrypted exports.
+- `PABU_READ_ONLY=1` disables mutating UI/API actions while allowing read-only inspection and encrypted exports. Any value other than `1`, `0` or unset stops the controller.
 - `PABU_ALLOW_QUARANTINE_DELETE=1` opts in to operator-triggered deletion of quarantined copies after closeout.
 
 Review the stage and select **Create encrypted archive**. It attempts to produce `<stage-id>.age` without overwriting anything. Concurrent or repeated requests for the same stage cannot start another attempt. The ledger records the reservation before file publication and completion only after publication and sync. An interrupted or unconfirmed result is not safe to retry blindly: inspect the vault separately. Keep the same SQLite state on restart. The schema is v9; preserve an earlier controller-state backup if you may need to run an earlier binary.
@@ -83,7 +83,18 @@ Database-only capture can be [scheduled daily or weekly](configuration.md#option
 
 With database capture configured, set `PABU_ARCHIVE_STACK_STAGE_DIRECTORY` to a separate owner-only directory mounted read-only. It must contain exactly one standard root Compose filename and `config/config.yml`. Include only immutable, reviewed copies from that deployment, such as the matching Traefik configuration, Gerbil key, certificates, and an **already consistent, offline** CrowdSec database and configuration if used. Remove logs and unrelated data before staging. Never include Pangolin's `config/db` directory or any SQLite WAL, SHM or rollback journal; capture creates the Pangolin database itself. The same total archive limits apply.
 
-Use **Review recovery bundle** and **Capture and encrypt bundle**. The new archive contains the staged files plus the online-consistent Pangolin database, with a checksum manifest. This captures neither custom/external storage nor other running services and cannot establish that manually staged files match the active stack. Keep the archive off-host and verify it with the separate recovery identity. The controller will not deploy or start the restored stack.
+Use **Review recovery bundle** and **Capture and encrypt bundle**. The new archive contains the staged files plus the online-consistent Pangolin database, with a checksum manifest. 
+
+#### CrowdSec's stock links and the archive format
+
+A backup holds plain files and folders, plus the links CrowdSec's stock image makes in a Pangolin installer's layout, and nothing else. CrowdSec's config folder is `config/crowdsec` (mounted at `/etc/crowdsec`) and its data folder is `config/crowdsec/db` (mounted at `/var/lib/crowdsec/data`). Exactly two kinds of link are kept:
+
+- **Hub links:** a link inside `config/crowdsec` whose target, absolute under `/etc/crowdsec/` or relative, names a plain file or folder in `config/crowdsec` of the same backup, with no link on the way. The target is read one part at a time, as the kernel reads it: every folder it passes through, including one it then leaves with `..`, must be a plain folder, and it never climbs out of `config/crowdsec`. `cscli` enables hub parsers, scenarios and collections this way.
+- **Data links:** a link directly in `config/crowdsec/db` whose target is `/staging/var/lib/crowdsec/data/` followed by its own name, never `crowdsec.db` or its sidecars. The image's start script makes these for the data files it ships, and they resolve only inside the CrowdSec container.
+
+Targets are at most 100 bytes of printable UTF-8. Any other link, a device, pipe or socket, a dangling hub link, a link through another link, or a file below a link stops the backup, and a crafted archive holding one is refused on verify, restore and rescue. Links are restored as links and never followed. `archive check-stack` accepts these two kinds and reports any other link as unsafe.
+
+A backup that holds links uses manifest version 2, and every link appears in the manifest with its target. A backup without links keeps manifest version 1, byte for byte the format earlier versions wrote, so every existing archive verifies and restores as before. Versions before this change refuse a version 2 archive ("links and special files are not supported"), so restore a CrowdSec backup with this version or later. The pre-update snapshot of a managed update does not copy `config/crowdsec` at all, and a rollback leaves it, links included, exactly as it is (see [Updates](managed-operations.md#updates)). This captures neither custom/external storage nor other running services and cannot establish that manually staged files match the active stack. Keep the archive off-host and verify it with the separate recovery identity. The controller will not deploy or start the restored stack.
 
 ### Prepare an offline Pangolin rescue
 

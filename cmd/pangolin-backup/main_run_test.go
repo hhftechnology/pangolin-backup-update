@@ -126,6 +126,9 @@ func TestRunRefusesBadOptionalSettings(t *testing.T) {
 
 func TestParseTrustedProxiesAndIntegers(t *testing.T) {
 	got, err := parseTrustedProxies(" 10.0.0.0/8, ,::ffff:192.0.2.7 ,2001:db8::/32")
+	if _, wide := parseTrustedProxies("0.0.0.0/0"); wide == nil {
+		t.Fatal("unbounded proxy trust accepted")
+	}
 	if err != nil || len(got) != 3 || got[1].String() != "192.0.2.7/32" {
 		t.Fatalf("got %v %v", got, err)
 	}
@@ -180,7 +183,7 @@ func TestHealthcheckCommand(t *testing.T) {
 func TestCheckConfigAndDoctor(t *testing.T) {
 	_, statePath := controllerEnv(t)
 	var out bytes.Buffer
-	if err := command(context.Background(), []string{"check-config"}, &out); err != nil || out.String() != "Configuration valid\n" {
+	if err := command(context.Background(), []string{"check-config"}, &out); err != nil || out.String() != "Configuration valid\nMode: writable\n" {
 		t.Fatalf("valid config: %v %q", err, out.String())
 	}
 	db, err := state.Open(statePath)
@@ -194,7 +197,6 @@ func TestCheckConfigAndDoctor(t *testing.T) {
 	if err := os.Chmod(vault, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PABU_ARCHIVE_VAULT_DIRECTORY", vault)
 	out.Reset()
 	if err := command(context.Background(), []string{"doctor"}, &out); err != nil {
 		t.Fatalf("doctor: %v %s", err, out.String())
@@ -203,7 +205,19 @@ func TestCheckConfigAndDoctor(t *testing.T) {
 		OK     bool
 		Checks map[string]string
 	}
-	if json.Unmarshal(out.Bytes(), &report) != nil || !report.OK || report.Checks["vault"] != "ok" || report.Checks["sqlite"] != "ok (offline)" {
+	if json.Unmarshal(out.Bytes(), &report) != nil || !report.OK || report.Checks["config"] != "ok" || report.Checks["sqlite"] != "ok (offline)" {
+		t.Fatalf("doctor report %s", out.String())
+	}
+	// A vault without the rest of the archive settings would stop the
+	// controller, so doctor's config check fails too while the vault itself
+	// is still reported as private.
+	t.Setenv("PABU_ARCHIVE_VAULT_DIRECTORY", vault)
+	out.Reset()
+	if err := command(context.Background(), []string{"doctor"}, &out); err == nil {
+		t.Fatalf("doctor passed an archive vault the controller refuses: %s", out.String())
+	}
+	if json.Unmarshal(out.Bytes(), &report) != nil || report.OK || report.Checks["vault"] != "ok" ||
+		!strings.Contains(report.Checks["config"], "staged archive") {
 		t.Fatalf("doctor report %s", out.String())
 	}
 

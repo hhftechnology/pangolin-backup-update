@@ -31,7 +31,7 @@ try {
   await page.type('input[name="password"]', password)
   await page.keyboard.press('Enter')
   await page.waitForFunction(() => document.querySelector('main')?.textContent?.includes('/data/backups'))
-  const [cookie] = (await page.cookies()).filter(item => item.name === 'pabu_session')
+  const [cookie] = (await page.cookies()).filter(item => item.name === 'pabu_session' || item.name.startsWith('pabu_session_'))
   assert.ok(cookie, 'sign-in sets the session cookie')
   assert.equal(cookie.httpOnly, true)
   assert.equal(cookie.sameSite, 'Strict')
@@ -76,7 +76,7 @@ try {
   const checkDisabled = await button('Run SSH preflight for Browser CI VPS').waitHandle()
   assert.equal(await checkDisabled.evaluate(element => element.disabled), true)
   // Sign out revokes the session on the controller, not just in this tab.
-  const ui = { 'x-requested-with': 'pabu-ui', cookie: 'pabu_session=' + cookie.value }
+  const ui = { 'x-requested-with': 'pabu-ui', cookie: cookie.name + '=' + cookie.value }
   assert.equal((await fetch(new URL('/api/v1/session', origin), { headers: ui })).status, 200)
   const loggedOut = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/logout')
   await page.$eval('[aria-label="Main navigation"]', nav => {

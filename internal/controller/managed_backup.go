@@ -274,6 +274,13 @@ func (b *remoteSource) capture(ctx context.Context, store inventoryStore, jobs *
 		return err
 	}
 	err = b.run(ctx, b.python(snapshotSQLite), &boundedSnapshot{dst: f, left: limit})
+	// The fixed snapshot exits 3, having written nothing, for a database
+	// over its size limit (an *ssh.ExitError over SSH). An expired deadline
+	// keeps its error chain instead, so the attempt reads as a timeout.
+	var exit interface{ ExitStatus() int }
+	if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitStatus() == 3 {
+		return errors.Join(errCaptureRemoteSize, f.Close())
+	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return fmt.Errorf("%w: %w", errCaptureDatabase, err)
 	}
