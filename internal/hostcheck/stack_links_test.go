@@ -229,8 +229,8 @@ func TestEvaluateStackLinks(t *testing.T) {
 			t.Errorf("stack_links=%q: fix %q does not list the entries", value, c.Fix)
 		}
 	}
-	// Backups and the pre-update snapshot keep CrowdSec's stock links and
-	// refuse any other link.
+	// Backups keep CrowdSec's stock links and refuse any other link, and
+	// updates are held on the same check.
 	for value, ok := range map[string]bool{"no": true, "crowdsec": true, "yes": false} {
 		f := good()
 		f["config_links"] = value
@@ -371,11 +371,12 @@ func recoveryCopy(t *testing.T, d, base string) {
 	}
 }
 
-// A successful managed update keeps its pre-update snapshot under
-// .pabu/<job>/config, and a rolled-back one also keeps the candidate's config
-// under .pabu/<job>/failed/config. Both hold CrowdSec's stock links, and the
-// move copies the whole folder, so the next move must accept them by the same
-// rule, judged against the copy's own CrowdSec folders.
+// Managed updaters before Pangolin-only snapshots kept a copy of the whole
+// config/ under .pabu/<job>/config, and a rolled-back one also kept the
+// candidate's config under .pabu/<job>/failed/config. Both hold CrowdSec's
+// stock links and stay on hosts until pruned, and the move copies the whole
+// folder, so the next move must accept them by the same rule, judged against
+// the copy's own CrowdSec folders.
 func TestStackLinksAcceptUpdateRecoveryCopies(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 is not installed")

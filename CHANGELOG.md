@@ -13,6 +13,7 @@ Each successful main release publishes [its release notes](https://github.com/hh
 - A backup over the 1000 file and folder limit now says so, instead of pointing at `PABU_MAX_ARCHIVE_MB`; a VPS snapshot cut off by the capture deadline is recorded as `timeout`; and the dashboard no longer says the configured archive limit was exceeded for every size failure.
 - A webhook notice recorded while the outbox was empty is no longer delivered twice. docs/runtime-status.md lists each preset's fields.
 - The destination proof now waits for the source's own read of the nonce before the move goes on, so it never overlaps the steps that stop the source.
+- A failed managed Pangolin update now puts back only Pangolin's own files (the Compose files, `.env`, `config/config.yml` and `config/db/`) in place. It no longer swaps the whole `config` folder, so CrowdSec, Traefik and Gerbil keep their files and anything they wrote during the update, such as CrowdSec's decisions and bouncer keys. Changes Pangolin makes elsewhere under `config` are not rolled back.
 - **Upgrade note:** these fixes change the move, link-check and snapshot scripts, so reinstall pabu-host on each VPS after upgrading, or its prerequisite check fails and its managed backups stop.
 
 ### v1.0.3 audit fixes

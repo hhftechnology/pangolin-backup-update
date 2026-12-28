@@ -1,12 +1,12 @@
 package hostcheck
 
 // StockConfigLinksProgram reports the links in a Pangolin folder's config/
-// that a backup or the pre-update snapshot can keep (F12). It walks config/
-// without following links and prints one word: "no" for no link or special
-// file, "crowdsec" when every one is a CrowdSec stock link that
-// backup.stockLink accepts, and "yes" otherwise. Its stock-links block is the
-// same text as the one in hostops/upgrade.py, which a test checks. It holds
-// no single quote, so the probe can quote it.
+// that a backup can keep (F12). It walks config/ without following links and
+// prints one word: "no" for no link or special file, "crowdsec" when every
+// one is a CrowdSec stock link that backup.stockLink accepts, and "yes"
+// otherwise. A test in internal/backup checks that its stock-links block
+// agrees with backup.stockLink. It holds no single quote, so the probe can
+// quote it.
 const StockConfigLinksProgram = `
 import os,posixpath,stat,sys
 # stock-links:begin

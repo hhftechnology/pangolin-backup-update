@@ -13,8 +13,7 @@ import (
 	"github.com/hhftechnology/pangolin-backup-update/internal/hostcheck"
 )
 
-// The host probe and the pre-update snapshot judge links with a Python copy
-// of stockLink. They must agree with it on every case, or a host check could
+// The host probe judges links with a Python copy of stockLink. They must agree with it on every case, or a host check could
 // pass a stack whose backup then fails, or the other way round.
 func TestPythonStockLinkMatchesGo(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {

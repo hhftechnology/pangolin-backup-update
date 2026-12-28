@@ -17,12 +17,14 @@ package hostcheck
 //     /staging/var/lib/crowdsec/data/ followed by its own name, which the
 //     image's start script makes for files it ships (never the database).
 //
-// The managed updater keeps each pre-update snapshot of config/ in
-// .pabu/<job>/config, and a rolled-back candidate's config in
-// .pabu/<job>/failed/config, with these links kept as links. A move copies
-// the whole folder, so for each such copy (job named as the updater names
-// it) the mounts under config/ are mirrored into it and its links are judged
-// by the same two rules against the copy's own folders, never the live ones.
+// The managed updater keeps each pre-update snapshot in .pabu/<job>/config,
+// and a rolled-back candidate's files in .pabu/<job>/failed/config. It now
+// copies only Pangolin's config.yml and database folder there, but updaters
+// before this one copied the whole config/, CrowdSec's links included, and
+// those copies stay until pruned. A move copies the whole folder, so for each
+// such copy (job named as the updater names it) the mounts under config/ are
+// mirrored into it and its links are judged by the same two rules against the
+// copy's own folders, never the live ones.
 //
 // Every other link (dangling, outside its mount, through another link,
 // into another mount, or anywhere else in the folder) and every device,
