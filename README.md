@@ -75,7 +75,20 @@ Keep the `ports` line on `127.0.0.1` and pick one of these:
    }
    ```
 
-   Then put `PABU_PUBLIC_ORIGIN=https://192.168.1.10:8443` in `.env` and run `docker compose up -d`. Install and trust Caddy's local certificate authority on the browser device before signing in. Do not bypass certificate warnings. A hostname with a real certificate, or [Tailscale Serve](docs/phone-recovery.md), avoids the warning.
+   The controller also has to trust the proxy, or sign-in works but host checks, notification setup and managed updates are refused, and every browser shares one sign-in limit. Behind the proxy, the controller sees requests coming from its Docker network's gateway. Find that address in the Compose directory:
+
+   ```sh
+   docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$(docker compose ps -q controller)"
+   ```
+
+   Then put both settings in `.env`, using the gateway address it printed, and run `docker compose up -d`:
+
+   ```sh
+   PABU_PUBLIC_ORIGIN=https://192.168.1.10:8443
+   PABU_TRUSTED_PROXIES=172.18.0.1
+   ```
+
+   Only list the gateway: the controller then reads the browser's address and `https` from the headers Caddy adds, and Caddy replaces any such headers a browser sends. Install and trust Caddy's local certificate authority on the browser device before signing in. Do not bypass certificate warnings. A hostname with a real certificate, or [Tailscale Serve](docs/phone-recovery.md), avoids the warning. To check it, open **Notifications**: if it says "Receiver review is not enabled on this controller" and you haven't set notifications in `.env`, the controller isn't trusting the proxy yet.
 
 Don't change the `ports` line to listen on every address (for example `8088:8080`): that puts the plain-HTTP port on your whole network, and sign-in from it is refused anyway.
 
@@ -296,6 +309,7 @@ Put these in a `.env` file next to `compose.yml`, then run `docker compose up -d
 | --- | --- | --- |
 | `PABU_IMAGE` | `hhftechnology/pangolin-backup-update:latest` | Which version of the dashboard runs |
 | `PABU_PUBLIC_ORIGIN` | `http://127.0.0.1:8088` | The exact address you type in your browser. Change it if you use another port or a private HTTPS address. Plain HTTP works only on loopback addresses; see [Open the dashboard from another computer](#open-the-dashboard-from-another-computer) |
+| `PABU_TRUSTED_PROXIES` | empty | The Docker network gateway, when an HTTPS proxy on this machine forwards to the dashboard. See [Open the dashboard from another computer](#open-the-dashboard-from-another-computer) |
 | `PABU_SSH_ENROLLMENTS` | empty | Exact SSH endpoint, user and pinned fingerprint enrollments for private/VPC/tailnet addresses; see [host setup](docs/host-and-domain-setup.md#configure-mounted-references) |
 | `PABU_MOVE_CHECKS` | empty | Route checks for VPS migration. See the [migration guide](docs/managed-operations.md#live-migration) |
 | `PABU_MOVE_MODES` | empty (all) | Which move modes the dashboard offers: `automatic`, `assisted`, `manual`, comma-separated. `manual` alone keeps native moves off. See the [migration guide](docs/managed-operations.md#move-modes) |
