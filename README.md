@@ -81,7 +81,7 @@ Keep the `ports` line on `127.0.0.1` and pick one of these:
    docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$(docker compose ps -q controller)"
    ```
 
-   Then put both settings in `.env`, using the gateway address it printed:
+   Then put both settings in `.env`, using the gateway address it printed. If your `compose.yml` sets `PABU_PUBLIC_ORIGIN` to a fixed address instead of `"${PABU_PUBLIC_ORIGIN:-…}"`, that address wins over `.env`, so change it there or point it back at `.env`:
 
    ```sh
    PABU_PUBLIC_ORIGIN=https://192.168.1.10:8443
