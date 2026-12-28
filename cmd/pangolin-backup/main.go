@@ -106,10 +106,10 @@ func controllerListen(listen, origin string, privateBind bool) (*net.TCPAddr, er
 		return nil, errors.New("PABU_LISTEN must specify a TCP address with a nonzero port")
 	}
 	if origin != "" && !controller.ValidOrigin(origin) {
-		return nil, errors.New("PABU_PUBLIC_ORIGIN must be the exact HTTPS origin or a loopback HTTP origin")
+		return nil, errors.New(controller.OriginRuleMessage)
 	}
 	if !addr.IP.IsLoopback() && (!privateBind || origin == "") {
-		return nil, errors.New("non-loopback PABU_LISTEN requires PABU_ALLOW_PRIVATE_BIND=1 and PABU_PUBLIC_ORIGIN; use only a private bridge or trusted TLS ingress")
+		return nil, errors.New("non-loopback PABU_LISTEN requires PABU_ALLOW_PRIVATE_BIND=1 and PABU_PUBLIC_ORIGIN set to the exact address you open the dashboard at; use only a private bridge or trusted TLS ingress")
 	}
 	return addr, nil
 }
