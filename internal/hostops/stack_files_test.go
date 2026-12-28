@@ -77,7 +77,11 @@ func TestStackFilesSnapshotCrowdSecDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	db.SetMaxOpenConns(1)
 	for _, q := range []string{"PRAGMA journal_mode=WAL", "PRAGMA wal_autocheckpoint=0", "CREATE TABLE decisions(value TEXT)", "INSERT INTO decisions VALUES ('ban 192.0.2.1')"} {
 		if _, err := db.Exec(q); err != nil {
@@ -100,7 +104,11 @@ func TestStackFilesSnapshotCrowdSecDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer copied.Close()
+	t.Cleanup(func() {
+		if err := copied.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	var value string
 	if err := copied.QueryRow("SELECT value FROM decisions").Scan(&value); err != nil || value != "ban 192.0.2.1" {
 		t.Fatalf("copied database: %q %v", value, err)
