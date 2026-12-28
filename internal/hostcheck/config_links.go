@@ -4,7 +4,7 @@ package hostcheck
 // that a backup can keep (F12). It walks config/ without following links and
 // prints one word: "no" for no link or special file, "crowdsec" when every
 // one is a CrowdSec stock link that backup.stockLink accepts, and "yes"
-// otherwise. A test in internal/backup checks that its stock-links block
+// otherwise, including for a config/ that is itself a link. A test in internal/backup checks that its stock-links block
 // agrees with backup.stockLink. It holds no single quote, so the probe can
 // quote it.
 const StockConfigLinksProgram = `
@@ -86,6 +86,11 @@ def stock_link_ok(top, rel):
 top=sys.argv[1]
 links=other=0
 def fail(e): raise e
+# os.walk follows a linked root, so check config itself first: a backup
+# refuses a linked config/ whatever it points at.
+if stat.S_ISLNK(os.lstat(os.path.join(top,"config")).st_mode):
+  print("yes")
+  sys.exit()
 for base,dirs,files in os.walk(os.path.join(top,"config"),onerror=fail):
   for name in dirs+files:
     path=os.path.join(base,name)

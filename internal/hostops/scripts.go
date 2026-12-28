@@ -236,12 +236,20 @@ mkdir -m700 .pabu-stage
 cd .pabu-stage
 cat > stack.tar
 sha256sum stack.tar | cut -d" " -f1`
+	// InstallBackup checks the received copy's links before it takes the
+	// stack's place. An env_file named by its final path exists only after
+	// the mv, so the check skips loading env files where Compose can; the
+	// mounts it reads do not depend on them.
 	InstallBackup = `cd "$P/.pabu-stage"
 tar --numeric-owner --acls --xattrs -xf stack.tar
 tar --numeric-owner --acls --xattrs -df stack.tar
 test ! -L "$N"
 test -d "$N"
-(cd "$N" && docker compose config --format json | python3 -I -c '` + hostcheck.StackLinksProgram + `' "$(pwd -P)" move "$S")
+noenv=
+case "$(docker compose config --help 2>/dev/null || true)" in
+*--no-env-resolution*) noenv=--no-env-resolution ;;
+esac
+(cd "$N" && docker compose config --format json $noenv | python3 -I -c '` + hostcheck.StackLinksProgram + `' "$(pwd -P)" move "$S")
 mv -nT "$N" "$S"
 test ! -e "$N"
 cd "$S"
