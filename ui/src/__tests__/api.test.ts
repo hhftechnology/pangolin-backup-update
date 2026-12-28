@@ -46,5 +46,8 @@ describe('api helpers', () => {
     expect(signInOriginMessage('http://127.0.0.1:8088', 'http://localhost:8088')).toContain('set PABU_PUBLIC_ORIGIN to http://localhost:8088')
     expect(signInOriginMessage(undefined, 'http://192.168.1.10:8085')).toContain('exact address set in PABU_PUBLIC_ORIGIN')
     expect(signInOriginMessage('http://127.0.0.1:8088', 'http://127.0.0.1:8088')).toContain('exact address set in PABU_PUBLIC_ORIGIN')
+    expect(signInOriginMessage('https://backup.example.test', 'http://[::ffff:7f00:1]:8088')).toContain('set PABU_PUBLIC_ORIGIN to http://[::ffff:7f00:1]:8088')
+    expect(signInOriginMessage('http://[::ffff:7f00:1]:8088', 'http://192.168.1.10:8088')).toContain('SSH tunnel')
+    expect(signInOriginMessage('https://backup.example.test', 'http://[::ffff:c0a8:10a]:8088')).toContain('Plain HTTP on a LAN address')
   })
 })

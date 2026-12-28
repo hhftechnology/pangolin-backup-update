@@ -89,10 +89,13 @@ export async function logoutSession(): Promise<void> {
   }
 }
 
+// Matches the controller's loopback rule (netip.Addr.IsLoopback): 127.0.0.0/8,
+// ::1, and IPv4-mapped 127.0.0.0/8, which URL writes as [::ffff:7fXX:XXXX].
 function isLoopbackOrigin(origin: string): boolean {
   try {
     const host = new URL(origin).hostname
-    return host === 'localhost' || host === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+    return host === 'localhost' || host === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
+      /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(host)
   } catch {
     return false
   }

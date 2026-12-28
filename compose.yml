@@ -16,6 +16,8 @@ services:
       PABU_LISTEN: ":8080"
       PABU_ALLOW_PRIVATE_BIND: "1"
       PABU_PUBLIC_ORIGIN: "${PABU_PUBLIC_ORIGIN:-http://127.0.0.1:8088}"
+      # Set only behind an HTTPS proxy on this machine; see the README.
+      PABU_TRUSTED_PROXIES: "${PABU_TRUSTED_PROXIES:-}"
       PABU_OPERATOR_TOKEN_FILE: /data/operator_token
       PABU_GENERATE_OPERATOR_TOKEN: "1"
       PABU_MOVE_CHECKS: "${PABU_MOVE_CHECKS:-}"
