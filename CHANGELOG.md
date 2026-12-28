@@ -4,6 +4,11 @@ Each successful main release publishes [its release notes](https://github.com/hh
 
 ## Unreleased (`dev`)
 
+### Sign-in from another computer (issue 61)
+- The README has a new section, **Open the dashboard from another computer**: plain HTTP is accepted only on `127.0.0.1` or `localhost`, so use an SSH tunnel or HTTPS in front, with a Caddy example for a LAN address. No security rule changed.
+- The startup error for a refused `PABU_PUBLIC_ORIGIN` now says what is accepted (HTTPS on any host, plain HTTP on loopback), why plain HTTP on a LAN address is refused, and what to do instead.
+- A sign-in refused because the page is open on another address now names both addresses. Opened from another computer against a loopback origin, it points to an SSH tunnel or HTTPS in front instead of telling you to open an address on your own machine.
+
 ### Review fixes before v1.0.4
 - `check-config` and the startup check now validate the settings the controller actually runs with. A daily SSH backup saved in Settings combined with `PABU_BACKUP_MAX_RETRIES` or `PABU_MAX_ARCHIVE_MB` in the environment no longer stops the controller from starting. The check also opens the configured UI build, checks `PABU_AUDIT_RETENTION`, and accepts a first Compose start in generated-token mode without creating the credential.
 - The private-network check for notification review, draft saves, host checks, updates, moves and worker changes now refuses an `X-Forwarded-For` chain it cannot read in full, so a client can no longer pass it with an over-long header through a trusted proxy. The sign-in limit is unchanged.

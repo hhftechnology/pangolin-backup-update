@@ -89,6 +89,37 @@ export async function logoutSession(): Promise<void> {
   }
 }
 
+function isLoopbackOrigin(origin: string): boolean {
+  try {
+    const host = new URL(origin).hostname
+    return host === 'localhost' || host === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Explains a sign-in refused because the page is open on another address
+ * than PABU_PUBLIC_ORIGIN. A loopback origin opened from another computer
+ * gets the two ways that work, since plain HTTP on a LAN address is refused.
+ */
+export function signInOriginMessage(expected: string | undefined, current: string): string {
+  if (!expected || !current || expected === current) {
+    return 'The controller only accepts sign-in from its own address. Open the dashboard at the exact address set in PABU_PUBLIC_ORIGIN.'
+  }
+  if (isLoopbackOrigin(expected) && !isLoopbackOrigin(current)) {
+    return 'This page is open at ' + current + ', but the controller only accepts sign-in at ' + expected +
+      ', which is the controller’s own machine. From another computer, open an SSH tunnel to that port and browse to ' + expected +
+      ', or put HTTPS in front of the controller and set PABU_PUBLIC_ORIGIN to that HTTPS address. Plain HTTP on a LAN address is not accepted.'
+  }
+  if (current.startsWith('http://') && !isLoopbackOrigin(current)) {
+    return 'This page is open at ' + current + ', but the controller only accepts sign-in at ' + expected +
+      '. Open ' + expected + ' instead. Plain HTTP on a LAN address is not accepted.'
+  }
+  return 'This page is open at ' + current + ', but the controller only accepts sign-in at ' + expected +
+    '. Open ' + expected + ', or set PABU_PUBLIC_ORIGIN to ' + current + ' and restart the controller.'
+}
+
 export type SignInResult =
   | { ok: true }
   | { ok: false; kind: 'password' | 'limited' | 'origin' | 'unavailable' | 'network'; message: string; expectedOrigin?: string }
@@ -114,9 +145,7 @@ export async function signIn(password: string, signal?: AbortSignal): Promise<Si
   if (response.status === 401) return { ok: false, kind: 'password', message: 'That password is not correct. Check the operator password and try again.' }
   if (response.status === 429) return { ok: false, kind: 'limited', message: 'Too many attempts. Wait a few seconds before you try again.' }
   if (response.status === 403) {
-    return { ok: false, kind: 'origin', message: problem.expectedOrigin
-      ? 'Sign in from ' + problem.expectedOrigin + '. The controller only accepts sign-in from its own address.'
-      : 'The controller only accepts sign-in from its own address.', expectedOrigin: problem.expectedOrigin }
+    return { ok: false, kind: 'origin', message: signInOriginMessage(problem.expectedOrigin, globalThis.location?.origin ?? ''), expectedOrigin: problem.expectedOrigin }
   }
   return { ok: false, kind: 'unavailable', message: problem.message }
 }

@@ -63,7 +63,27 @@ That's it. Keep the password somewhere safe, such as a password manager. A sign-
 > ssh -L 8088:127.0.0.1:8088 you@your-dashboard-server
 > ```
 >
-> For phone access, see [Reach the dashboard from your phone](docs/phone-recovery.md).
+> For other ways in, see [Open the dashboard from another computer](#open-the-dashboard-from-another-computer). For phone access, see [Reach the dashboard from your phone](docs/phone-recovery.md).
+
+### Open the dashboard from another computer
+
+The dashboard only accepts sign-in, and every change, at the exact address in `PABU_PUBLIC_ORIGIN`. That address can be plain HTTP only on the dashboard machine's own loopback address (`http://127.0.0.1:…` or `http://localhost:…`). Any other address must be HTTPS, because over plain HTTP the password and session cookie would cross your network unencrypted. So `http://192.168.1.10:8088` is refused, and the controller won't start with it.
+
+Keep the `ports` line on `127.0.0.1` and pick one of these:
+
+1. **SSH tunnel.** Nothing to change on the server. On your laptop run `ssh -L 8088:127.0.0.1:8088 you@your-dashboard-server` and open http://127.0.0.1:8088.
+2. **HTTPS in front.** Run a TLS proxy on the dashboard machine that forwards to `127.0.0.1:8088`, and set `PABU_PUBLIC_ORIGIN` to the exact HTTPS address you open, port included. With [Caddy](https://caddyserver.com/docs/caddyfile) on a LAN address, for example:
+
+   ```caddyfile
+   https://192.168.1.10:8443 {
+       tls internal
+       reverse_proxy 127.0.0.1:8088
+   }
+   ```
+
+   Then put `PABU_PUBLIC_ORIGIN=https://192.168.1.10:8443` in `.env` and run `docker compose up -d`. Your browser warns about the certificate until you trust Caddy's local certificate authority on that device. A hostname with a real certificate, or [Tailscale Serve](docs/phone-recovery.md), avoids the warning.
+
+Don't change the `ports` line to listen on every address (for example `8088:8080`): that puts the plain-HTTP port on your whole network, and sign-in from it is refused anyway.
 
 ## First-time setup
 
@@ -295,7 +315,7 @@ Put these in a `.env` file next to `compose.yml`, then run `docker compose up -d
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `PABU_IMAGE` | `hhftechnology/pangolin-backup-update:latest` | Which version of the dashboard runs |
-| `PABU_PUBLIC_ORIGIN` | `http://127.0.0.1:8088` | The exact address you type in your browser. Change it if you use another port or a private HTTPS address |
+| `PABU_PUBLIC_ORIGIN` | `http://127.0.0.1:8088` | The exact address you type in your browser. Change it if you use another port or a private HTTPS address. Plain HTTP works only on `127.0.0.1` or `localhost`; see [Open the dashboard from another computer](#open-the-dashboard-from-another-computer) |
 | `PABU_MOVE_CHECKS` | empty | Route checks for VPS migration. See the [migration guide](docs/managed-operations.md#live-migration) |
 | `PABU_MOVE_MODES` | empty (all) | Which move modes the dashboard offers: `automatic`, `assisted`, `manual`, comma-separated. `manual` alone keeps native moves off. See the [migration guide](docs/managed-operations.md#move-modes) |
 
@@ -318,6 +338,8 @@ To use another port, change both the `ports` line in `compose.yml` (for example 
 | The check says Docker Compose "can't wait for services itself" | Nothing to fix. Compose versions without `start --wait-timeout`, such as Ubuntu and Debian's own `docker-compose-v2` 2.40, are supported. The destination's copy has no containers yet, so a move creates them there with `docker compose up -d` and then checks, for up to 3 minutes, that every service is running and healthy where it has a health check. A rollback on the source starts the source's existing containers with plain `docker compose start` (never `up`, which could recreate them) and then checks, for up to 3 minutes, that the same containers are running and healthy. Docker's own plugin from [Docker's apt repository](https://docs.docker.com/engine/install/ubuntu/) (`sudo apt-get install docker-compose-plugin`) also works and uses Compose's own wait. |
 | Something is missing on the VPS | Run the commands shown on **Overview** or **Hosts & DNS** on that VPS, then choose **Check again**. |
 | Settings won't save | Open the dashboard at exactly the address in `PABU_PUBLIC_ORIGIN`, including the port. |
+| Sign-in says the controller only accepts sign-in at `http://127.0.0.1:…` | You opened the dashboard at another address, such as the server's LAN IP. Use an SSH tunnel or HTTPS in front, as in [Open the dashboard from another computer](#open-the-dashboard-from-another-computer). |
+| The controller won't start: `PABU_PUBLIC_ORIGIN must be the exact address…` | Plain HTTP is accepted only on `127.0.0.1` or `localhost`. Use an `https://` address behind a TLS proxy, or keep the loopback address and use an SSH tunnel. |
 | A backup failed | **Backups** and **Activity** say why (for example the VPS's host key changed, the database snapshot failed, or the Pangolin folder files could not be copied) and what to do next. Alerts for a failed backup carry the same reason code. Fix that, then prepare another manual backup from **Backups**. |
 
 Still stuck? Ask in the [HHF community forum](https://forum.hhf.technology/) or [open an issue](https://github.com/hhftechnology/pangolin-backup-update/issues).

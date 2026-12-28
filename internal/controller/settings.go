@@ -72,7 +72,7 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 		return nil, errors.New("settings store required")
 	}
 	if origin != "" && !ValidOrigin(origin) {
-		return nil, errors.New("PABU_PUBLIC_ORIGIN must be a canonical HTTPS origin or a loopback HTTP origin")
+		return nil, errors.New(OriginRuleMessage)
 	}
 	settings := &settingsEndpoints{
 		defaults:        defaults,
@@ -315,6 +315,14 @@ func (e *settingsEndpoints) put(w http.ResponseWriter, r *http.Request) {
 	}
 	respondJSON(w, http.StatusOK, e.effective(next))
 }
+
+// OriginRuleMessage is the startup error for a PABU_PUBLIC_ORIGIN that
+// ValidOrigin refuses. It says what is accepted and what to do instead,
+// because the common case is plain HTTP on a LAN address (issue 61).
+const OriginRuleMessage = "PABU_PUBLIC_ORIGIN must be the exact address you open the dashboard at: " +
+	"an HTTPS address (any host, such as https://192.168.1.10:8443 behind a TLS proxy) or plain HTTP on a loopback address (such as http://127.0.0.1:8088). " +
+	"Plain HTTP on a LAN or public IP is refused because the password would cross the network unencrypted; " +
+	"use an SSH tunnel or put HTTPS in front (README: Open the dashboard from another computer)"
 
 func ValidOrigin(value string) bool {
 	u, err := url.Parse(value)
