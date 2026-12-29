@@ -266,7 +266,7 @@ func (a *sessionAuth) sameOrigin(r *http.Request) bool {
 		return false
 	}
 	if a.settings.canonicalOrigin != "" {
-		return got == a.settings.canonicalOrigin
+		return a.settings.originMatches(got)
 	}
 	return got == effectiveRequestOrigin(r, a.settings.trustedProxies)
 }

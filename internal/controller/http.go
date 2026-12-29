@@ -200,7 +200,7 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 			ExpiresAt     *time.Time `json:"expiresAt,omitempty"`
 			ReadOnly      bool       `json:"readOnly,omitempty"`
 			Origin        string     `json:"origin,omitempty"`
-		}{Authenticated: true, Method: current.method, ExpiresAt: optionalTime(current.expiresAt), ReadOnly: settings.readOnly, Origin: settings.origin})
+		}{Authenticated: true, Method: current.method, ExpiresAt: optionalTime(current.expiresAt), ReadOnly: settings.readOnly, Origin: settings.expectedOriginHint()})
 	})
 	mux.HandleFunc("GET /api/v1/overview", settings.overview)
 	mux.HandleFunc("GET /api/v1/controller-release", settings.controllerRelease)
@@ -325,8 +325,11 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 		// Enforce Host/Origin consistency on requests with an explicit configured origin (C-9).
 		if settings.origin != "" && r.Host != "" && !loopbackHost(r.Host) && len(settings.trustedProxies) > 0 {
 			reqOrigin := effectiveRequestOrigin(r, settings.trustedProxies)
-			if reqOrigin != "" && reqOrigin != settings.origin && r.Header.Get("Origin") != "" {
-				problemWithHint(w, http.StatusForbidden, "Request host does not match configured controller origin", settings.origin)
+			// Compare canonical forms: the effective origin drops a default
+			// port and is written as the browser wrote the host, so a raw
+			// "https://host:443" setting must not refuse its own browser.
+			if reqOrigin != "" && !settings.originMatches(reqOrigin) && r.Header.Get("Origin") != "" {
+				problemWithHint(w, http.StatusForbidden, "Request host does not match configured controller origin", settings.expectedOriginHint())
 				return
 			}
 		}
