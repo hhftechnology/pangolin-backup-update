@@ -203,8 +203,7 @@ func (e *inventoryEndpoints) listHostChecks(w http.ResponseWriter, r *http.Reque
 // checkHostPrerequisites probes one saved host with a one-time key or, for
 // the enrolled backup source, the stored backup key. It changes nothing.
 func (e *inventoryEndpoints) checkHostPrerequisites(w http.ResponseWriter, r *http.Request) {
-	if !e.settings.acceptsPrivateNotificationSetup(r) {
-		problem(w, http.StatusForbidden, "Check hosts from the private controller origin")
+	if e.settings.refusePrivate(w, r, "Check hosts from the private controller origin") {
 		return
 	}
 	id, ok := requestID(w, r)
