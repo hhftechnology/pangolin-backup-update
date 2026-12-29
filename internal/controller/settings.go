@@ -48,7 +48,6 @@ type settingsEndpoints struct {
 	defaults            Overview
 	origin              string
 	canonicalOrigin     string
-	browserOrigin       string
 	db                  SettingsStore
 	inventory           *inventoryEndpoints
 	automatic           *AutomaticUpdate
@@ -79,7 +78,6 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 		defaults:        defaults,
 		origin:          origin,
 		canonicalOrigin: canonicalOriginString(origin),
-		browserOrigin:   browserOriginString(origin),
 		db:              db,
 	}
 	if len(options) > 1 {
@@ -241,21 +239,17 @@ func (e *settingsEndpoints) acceptsMutation(r *http.Request) bool {
 }
 
 // originMatches reports whether an origin, already in canonical form, is the
-// configured one. It accepts the configured spelling, for scripts that send
-// it as written, and the form a browser sends for the same address: an IPv6
-// host such as [0:0:0:0:0:0:0:1] or [::ffff:127.0.0.1] reaches the controller
-// from a browser as [::1] or [::ffff:7f00:1].
+// configured one. Both sides are canonical, so any spelling of an IPv6
+// address, such as [0:0:0:0:0:0:0:1] or [::FFFF:127.0.0.1], matches the form
+// a browser sends for it ([::1], [::ffff:7f00:1]).
 func (e *settingsEndpoints) originMatches(got string) bool {
-	return got != "" && (got == e.canonicalOrigin || got == e.browserOrigin)
+	return got != "" && got == e.canonicalOrigin
 }
 
 // expectedOriginHint is the address to open, as a browser writes it, so the
 // dashboard's own mismatch checks compare like with like.
 func (e *settingsEndpoints) expectedOriginHint() string {
-	if e.origin != "" {
-		return e.browserOrigin
-	}
-	return ""
+	return e.canonicalOrigin
 }
 
 func (e *settingsEndpoints) testNotification(w http.ResponseWriter, r *http.Request) {
@@ -342,27 +336,6 @@ const OriginRuleMessage = "PABU_PUBLIC_ORIGIN must be the exact address you open
 	"an HTTPS address (any host, such as https://192.168.1.10:8443 behind a TLS proxy) or plain HTTP on a loopback address (such as http://127.0.0.1:8088). " +
 	"Plain HTTP on a LAN or public IP is refused because the password would cross the network unencrypted; " +
 	"use an SSH tunnel or put HTTPS in front (README: Open the dashboard from another computer)"
-
-// browserOriginString is canonicalOriginString with an IPv6 host written as
-// the URL Standard serializes it, which is what browsers put in Origin and
-// Host: lowercase, the first longest run of zero groups compressed, and an
-// IPv4-mapped address in hex. Any other origin comes back unchanged.
-func browserOriginString(raw string) string {
-	canonical := canonicalOriginString(raw)
-	u, err := url.Parse(canonical)
-	if err != nil {
-		return canonical
-	}
-	addr, err := netip.ParseAddr(u.Hostname())
-	if err != nil || !addr.Is6() || addr.Zone() != "" {
-		return canonical
-	}
-	host := "[" + whatwgIPv6(addr) + "]"
-	if port := u.Port(); port != "" {
-		host += ":" + port
-	}
-	return u.Scheme + "://" + host
-}
 
 // whatwgIPv6 writes an IPv6 address the way the URL Standard serializes it.
 func whatwgIPv6(addr netip.Addr) string {
