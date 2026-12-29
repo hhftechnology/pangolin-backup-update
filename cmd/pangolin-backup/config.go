@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 
 	"github.com/hhftechnology/pangolin-backup-update/internal/controller"
 	"github.com/hhftechnology/pangolin-backup-update/internal/notices"
@@ -197,4 +198,16 @@ func (c controllerConfig) validate(token string) (result error) {
 		}
 	}()
 	return controller.ValidateManagedOptions(root.FS(), c.defaults, token, c.origin, c.managed)
+}
+
+// httpsOriginWithoutProxyWarning covers issue 73. The controller listens on
+// plain HTTP, so an HTTPS origin means a TLS proxy sits in front. Unless the
+// controller trusts that proxy, sign-in works through it but host checks,
+// notification setup and managed updates are refused, which is easy to
+// miss until the first Check prerequisites.
+func httpsOriginWithoutProxyWarning(origin string, trustedProxies int) string {
+	if trustedProxies > 0 || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(origin)), "https://") {
+		return ""
+	}
+	return "PABU_PUBLIC_ORIGIN is HTTPS but PABU_TRUSTED_PROXIES is empty: sign-in works through the HTTPS proxy, but host checks, notification setup and managed updates will be refused. Set PABU_TRUSTED_PROXIES to the proxy's address as the controller sees it, usually the Compose network gateway (see the README)."
 }

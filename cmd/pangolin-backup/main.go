@@ -287,6 +287,9 @@ func run(ctx context.Context) (result error) {
 		return fmt.Errorf("listen: %w", err)
 	}
 	slog.Info("controller listening", "address", listener.Addr().String(), "origin_configured", cfg.origin != "", "read_only", opts.Inventory.ReadOnly, "version", version)
+	if warning := httpsOriginWithoutProxyWarning(cfg.origin, len(opts.Inventory.TrustedProxies)); warning != "" {
+		slog.Warn(warning)
+	}
 	exit := make(chan error, 1)
 	go func() {
 		err := server.Serve(listener)
