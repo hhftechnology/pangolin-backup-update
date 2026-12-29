@@ -100,14 +100,16 @@ func (e *settingsEndpoints) acceptsPrivateNotificationSetup(r *http.Request) boo
 	if !e.privateNotificationReview(r) || len(origins) != 1 {
 		return false
 	}
-	if e.canonicalOrigin == "" {
-		return origins[0] == effectiveRequestOrigin(r, e.trustedProxies)
-	}
-	// With an origin configured, use the same rule as sign-in and changes,
-	// so the request address and the Origin header may each use either the
-	// browser's or the configured spelling of an IPv6 origin.
+	// The same rule as sign-in and changes: an exact Origin header that is
+	// the configured origin, or, with none configured, the request address.
 	got, exact := exactOrigin(origins[0])
-	return exact && e.originMatches(got)
+	if !exact {
+		return false
+	}
+	if e.canonicalOrigin != "" {
+		return e.originMatches(got)
+	}
+	return got == effectiveRequestOrigin(r, e.trustedProxies)
 }
 
 func (e *settingsEndpoints) saveNotificationDraft(w http.ResponseWriter, r *http.Request) {

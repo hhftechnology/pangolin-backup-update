@@ -150,6 +150,9 @@ func effectiveRequestOrigin(r *http.Request, trustedProxies []netip.Prefix) stri
 	return canonicalOriginString(proto + "://" + host)
 }
 
+// canonicalOriginString writes an origin in the form browsers send: lowercase
+// scheme and host, no default port, and an IPv6 host as the URL Standard
+// serializes it. It returns "" for anything that is not an http(s) origin.
 func canonicalOriginString(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
@@ -161,6 +164,12 @@ func canonicalOriginString(raw string) string {
 		port = ""
 	}
 	if strings.Contains(host, ":") {
+		// One spelling per IPv6 address: the one browsers send, so
+		// [2001:DB8::1], [2001:db8:0:0:0:0:0:1] and [2001:db8::1] all
+		// compare equal wherever an origin is checked.
+		if addr, err := netip.ParseAddr(host); err == nil && addr.Is6() && addr.Zone() == "" {
+			host = whatwgIPv6(addr)
+		}
 		host = "[" + host + "]"
 	}
 	if port != "" {
