@@ -35,7 +35,7 @@ func (e *settingsEndpoints) privateNotificationReview(r *http.Request) bool {
 	if e.canonicalOrigin == "" {
 		return client.IsLoopback() && peer.IsLoopback() && loopbackHost(r.Host)
 	}
-	if requestOrigin != e.canonicalOrigin {
+	if !e.originMatches(requestOrigin) {
 		return false
 	}
 	// The loopback-only Compose port is NATed from the private bridge.
