@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -266,7 +267,7 @@ func (a *sessionAuth) sameOrigin(r *http.Request) bool {
 		return false
 	}
 	if a.settings.canonicalOrigin != "" {
-		return got == a.settings.canonicalOrigin
+		return a.settings.originMatches(got)
 	}
 	return got == effectiveRequestOrigin(r, a.settings.trustedProxies)
 }
@@ -274,10 +275,33 @@ func (a *sessionAuth) sameOrigin(r *http.Request) bool {
 // exactOrigin accepts an Origin header only in the exact form browsers send
 // (RFC 6454): lowercase scheme and host, no default port, no path or
 // trailing slash. The contract is exact, not normalizing (F05), so
-// "HTTPS://Host" or "https://host/" is refused rather than rewritten.
+// "HTTPS://Host" or "https://host/" is refused rather than rewritten. The one
+// exception is the spelling of an IPv6 address, which names the same address
+// in any case or length: [2001:DB8::1] and [2001:db8:0:0:0:0:0:1] are
+// accepted as [2001:db8::1].
 func exactOrigin(header string) (string, bool) {
 	canonical := canonicalOriginString(header)
-	return canonical, canonical != "" && canonical == header
+	return canonical, canonical != "" && canonical == withCanonicalIPv6(header)
+}
+
+// withCanonicalIPv6 rewrites only a bracketed IPv6 literal in an origin
+// header to its canonical spelling and leaves every other byte as sent, so
+// exactOrigin stays strict about everything else.
+func withCanonicalIPv6(header string) string {
+	open := strings.Index(header, "://[")
+	if open < 0 {
+		return header
+	}
+	start := open + len("://[")
+	end := strings.IndexByte(header[start:], ']')
+	if end < 0 {
+		return header
+	}
+	addr, err := netip.ParseAddr(header[start : start+end])
+	if err != nil || !addr.Is6() || addr.Zone() != "" {
+		return header
+	}
+	return header[:start] + whatwgIPv6(addr) + header[start+end:]
 }
 
 // fromDashboard reports whether a request carries the header the dashboard

@@ -72,7 +72,7 @@ func WithSettings(web fs.FS, defaults Overview, token, origin string, db Setting
 		return nil, errors.New("settings store required")
 	}
 	if origin != "" && !ValidOrigin(origin) {
-		return nil, errors.New("PABU_PUBLIC_ORIGIN must be a canonical HTTPS origin or a loopback HTTP origin")
+		return nil, errors.New(OriginRuleMessage)
 	}
 	settings := &settingsEndpoints{
 		defaults:        defaults,
@@ -229,14 +229,27 @@ func (e *settingsEndpoints) acceptsMutation(r *http.Request) bool {
 		return false
 	}
 	got, exact := exactOrigin(origins[0])
-	return exact && got == origin
+	if !exact {
+		return false
+	}
+	if e.canonicalOrigin != "" {
+		return e.originMatches(got)
+	}
+	return got == origin
 }
 
+// originMatches reports whether an origin, already in canonical form, is the
+// configured one. Both sides are canonical, so any spelling of an IPv6
+// address, such as [0:0:0:0:0:0:0:1] or [::FFFF:127.0.0.1], matches the form
+// a browser sends for it ([::1], [::ffff:7f00:1]).
+func (e *settingsEndpoints) originMatches(got string) bool {
+	return got != "" && got == e.canonicalOrigin
+}
+
+// expectedOriginHint is the address to open, as a browser writes it, so the
+// dashboard's own mismatch checks compare like with like.
 func (e *settingsEndpoints) expectedOriginHint() string {
-	if e.origin != "" {
-		return e.origin
-	}
-	return ""
+	return e.canonicalOrigin
 }
 
 func (e *settingsEndpoints) testNotification(w http.ResponseWriter, r *http.Request) {
@@ -316,11 +329,64 @@ func (e *settingsEndpoints) put(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, e.effective(next))
 }
 
+// OriginRuleMessage is the startup error for a PABU_PUBLIC_ORIGIN that
+// ValidOrigin refuses. It says what is accepted and what to do instead,
+// because the common case is plain HTTP on a LAN address (issue 61).
+const OriginRuleMessage = "PABU_PUBLIC_ORIGIN must be the exact address you open the dashboard at: " +
+	"an HTTPS address (any host, such as https://192.168.1.10:8443 behind a TLS proxy) or plain HTTP on a loopback address (such as http://127.0.0.1:8088), with any port written from 1 to 65535 without leading zeros. " +
+	"Plain HTTP on a LAN or public IP is refused because the password would cross the network unencrypted; " +
+	"use an SSH tunnel or put HTTPS in front (README: Open the dashboard from another computer)"
+
+// whatwgIPv6 writes an IPv6 address the way the URL Standard serializes it.
+func whatwgIPv6(addr netip.Addr) string {
+	b := addr.As16()
+	var groups [8]uint16
+	for i := range groups {
+		groups[i] = uint16(b[2*i])<<8 | uint16(b[2*i+1])
+	}
+	start, length := -1, 0
+	for i := 0; i < 8; {
+		if groups[i] != 0 {
+			i++
+			continue
+		}
+		j := i
+		for j < 8 && groups[j] == 0 {
+			j++
+		}
+		if j-i >= 2 && j-i > length {
+			start, length = i, j-i
+		}
+		i = j
+	}
+	var out strings.Builder
+	for i := 0; i < 8; i++ {
+		if i == start {
+			out.WriteString("::")
+			i += length - 1
+			continue
+		}
+		if i > 0 && i != start+length {
+			out.WriteByte(':')
+		}
+		out.WriteString(strconv.FormatUint(uint64(groups[i]), 16))
+	}
+	return out.String()
+}
+
 func ValidOrigin(value string) bool {
 	u, err := url.Parse(value)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" ||
 		u.RawQuery != "" || u.Fragment != "" || value != u.Scheme+"://"+u.Host {
 		return false
+	}
+	// A browser writes a port in plain decimal from 1 to 65535, so a port
+	// such as 08443, 0 or 99999 could never match the Origin it sends.
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+			return false
+		}
 	}
 	return u.Scheme == "https" || u.Scheme == "http" && loopbackHost(u.Host)
 }
@@ -333,8 +399,10 @@ func loopbackHost(host string) bool {
 	if name == "localhost" {
 		return true
 	}
-	if name == "[::1]" {
-		name = "::1"
+	// A portless IPv6 host keeps its brackets, such as [::1] or the
+	// IPv4-mapped [::ffff:7f00:1], so strip them before parsing.
+	if len(name) > 2 && name[0] == '[' && name[len(name)-1] == ']' {
+		name = name[1 : len(name)-1]
 	}
 	addr, err := netip.ParseAddr(name)
 	return err == nil && addr.IsLoopback()

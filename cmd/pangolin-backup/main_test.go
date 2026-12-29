@@ -83,6 +83,28 @@ func TestPrivateListenerPolicy(t *testing.T) {
 	}
 }
 
+// A plain-HTTP LAN origin is refused with a message that says what is
+// accepted and what to do instead (issue 61), and an HTTPS LAN IP passes.
+func TestPrivateListenerOriginMessage(t *testing.T) {
+	t.Parallel()
+	_, err := controllerListen(":8080", "http://192.168.1.10:8085", true)
+	if err == nil {
+		t.Fatal("plain HTTP on a LAN address must be refused")
+	}
+	for _, want := range []string{"exact address you open the dashboard at", "loopback", "SSH tunnel", "HTTPS in front"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("origin refusal %q lacks %q", err, want)
+		}
+	}
+	if _, err := controllerListen(":8080", "https://192.168.1.10:8443", true); err != nil {
+		t.Fatalf("HTTPS on a LAN address must be accepted: %v", err)
+	}
+	_, err = controllerListen(":8080", "", true)
+	if err == nil || !strings.Contains(err.Error(), "exact address you open the dashboard at") {
+		t.Fatalf("missing origin refusal = %v", err)
+	}
+}
+
 func TestCredentialRejectsUnsafeFileAndTruncatedInput(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

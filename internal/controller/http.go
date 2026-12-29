@@ -150,6 +150,9 @@ func effectiveRequestOrigin(r *http.Request, trustedProxies []netip.Prefix) stri
 	return canonicalOriginString(proto + "://" + host)
 }
 
+// canonicalOriginString writes an origin in the form browsers send: lowercase
+// scheme and host, no default port, and an IPv6 host as the URL Standard
+// serializes it. It returns "" for anything that is not an http(s) origin.
 func canonicalOriginString(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
@@ -161,6 +164,12 @@ func canonicalOriginString(raw string) string {
 		port = ""
 	}
 	if strings.Contains(host, ":") {
+		// One spelling per IPv6 address: the one browsers send, so
+		// [2001:DB8::1], [2001:db8:0:0:0:0:0:1] and [2001:db8::1] all
+		// compare equal wherever an origin is checked.
+		if addr, err := netip.ParseAddr(host); err == nil && addr.Is6() && addr.Zone() == "" {
+			host = whatwgIPv6(addr)
+		}
 		host = "[" + host + "]"
 	}
 	if port != "" {
@@ -200,7 +209,7 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 			ExpiresAt     *time.Time `json:"expiresAt,omitempty"`
 			ReadOnly      bool       `json:"readOnly,omitempty"`
 			Origin        string     `json:"origin,omitempty"`
-		}{Authenticated: true, Method: current.method, ExpiresAt: optionalTime(current.expiresAt), ReadOnly: settings.readOnly, Origin: settings.origin})
+		}{Authenticated: true, Method: current.method, ExpiresAt: optionalTime(current.expiresAt), ReadOnly: settings.readOnly, Origin: settings.expectedOriginHint()})
 	})
 	mux.HandleFunc("GET /api/v1/overview", settings.overview)
 	mux.HandleFunc("GET /api/v1/controller-release", settings.controllerRelease)
@@ -325,8 +334,11 @@ func handler(web fs.FS, token string, settings *settingsEndpoints) (http.Handler
 		// Enforce Host/Origin consistency on requests with an explicit configured origin (C-9).
 		if settings.origin != "" && r.Host != "" && !loopbackHost(r.Host) && len(settings.trustedProxies) > 0 {
 			reqOrigin := effectiveRequestOrigin(r, settings.trustedProxies)
-			if reqOrigin != "" && reqOrigin != settings.origin && r.Header.Get("Origin") != "" {
-				problemWithHint(w, http.StatusForbidden, "Request host does not match configured controller origin", settings.origin)
+			// Compare canonical forms: the effective origin drops a default
+			// port and is written as the browser wrote the host, so a raw
+			// "https://host:443" setting must not refuse its own browser.
+			if reqOrigin != "" && !settings.originMatches(reqOrigin) && r.Header.Get("Origin") != "" {
+				problemWithHint(w, http.StatusForbidden, "Request host does not match configured controller origin", settings.expectedOriginHint())
 				return
 			}
 		}

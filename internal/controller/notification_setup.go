@@ -35,7 +35,7 @@ func (e *settingsEndpoints) privateNotificationReview(r *http.Request) bool {
 	if e.canonicalOrigin == "" {
 		return client.IsLoopback() && peer.IsLoopback() && loopbackHost(r.Host)
 	}
-	if requestOrigin != e.canonicalOrigin {
+	if !e.originMatches(requestOrigin) {
 		return false
 	}
 	// The loopback-only Compose port is NATed from the private bridge.
@@ -97,7 +97,19 @@ func (e *settingsEndpoints) reviewNotificationSetup(w http.ResponseWriter, r *ht
 
 func (e *settingsEndpoints) acceptsPrivateNotificationSetup(r *http.Request) bool {
 	origins := r.Header.Values("Origin")
-	return e.privateNotificationReview(r) && len(origins) == 1 && origins[0] == effectiveRequestOrigin(r, e.trustedProxies)
+	if !e.privateNotificationReview(r) || len(origins) != 1 {
+		return false
+	}
+	// The same rule as sign-in and changes: an exact Origin header that is
+	// the configured origin, or, with none configured, the request address.
+	got, exact := exactOrigin(origins[0])
+	if !exact {
+		return false
+	}
+	if e.canonicalOrigin != "" {
+		return e.originMatches(got)
+	}
+	return got == effectiveRequestOrigin(r, e.trustedProxies)
 }
 
 func (e *settingsEndpoints) saveNotificationDraft(w http.ResponseWriter, r *http.Request) {

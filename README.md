@@ -10,6 +10,8 @@
   <img src="docs/screenshots/light/overview.webp" alt="The Pangolin Backup & Move dashboard">
 </picture>
 
+*Screenshots show the current dashboard running against a disposable example controller with synthetic host profiles and an actual sealed example archive. They do not attest to live VPS prerequisites, update or migration success.*
+
 ## What it does
 
 Pangolin Backup &amp; Move is one small container with a web dashboard. You point it at the VPS that runs Pangolin, and it:
@@ -43,7 +45,7 @@ curl -fsSL -o compose.yml https://raw.githubusercontent.com/hhftechnology/pangol
 docker compose up -d
 ```
 
-**3. Get your password.** The container creates one for you the first time it starts.
+**3. Get your password.** The standard Compose installation generates one on first startup. Run this in a private interactive terminal in the Compose directory (do not use `-T`, pipes or output redirection). If you configured your own operator secret instead, use that credential.
 
 ```sh
 docker compose exec controller /pangolin-backup operator-token
@@ -51,27 +53,58 @@ docker compose exec controller /pangolin-backup operator-token
 
 **4. Open the dashboard.** Go to **http://127.0.0.1:8088** in your browser. Enter the password from step 3 on the sign-in page and choose **Sign in**.
 
-<!-- SCREENSHOT: docs/screenshots/readme/01-sign-in.png (see docs/screenshots-prompt.md)
-<img src="docs/screenshots/readme/01-sign-in.png" alt="The dashboard's sign-in page with the operator password field" width="600">
--->
+<img src="docs/screenshots/readme/01-sign-in.png" alt="The dashboard sign-in card with a masked example operator password" width="600">
 
-That's it. Keep the password somewhere safe, such as a password manager. A sign-in lasts until you choose **Sign out**, close every dashboard tab for 4 hours, change the password, or 24 hours pass. An open dashboard tab keeps checking for updates, so it keeps the sign-in alive until the 24 hours are up. Scripts can still call the API with HTTP Basic (`curl -u operator:PASSWORD`).
+That's it. Keep the password somewhere safe, such as a password manager. A sign-in lasts until you choose **Sign out**, close every dashboard tab for 4 hours, change the password, or 24 hours pass. An open dashboard tab keeps checking for updates, so it keeps the sign-in alive until the 24 hours are up. Scripts can still call the API with HTTP Basic (`curl -u operator`, which prompts for the password). For writes, send the exact configured `Origin` header; see [Advanced configuration](docs/configuration.md).
 
-> **Running the dashboard on a remote server?** It only listens on that server's own address, so it is never open to the Internet. To reach it from your laptop, open an SSH tunnel, then browse to http://127.0.0.1:8088 on your laptop:
->
-> ```sh
-> ssh -L 8088:127.0.0.1:8088 you@your-dashboard-server
-> ```
->
-> For phone access, see [Reach the dashboard from your phone](docs/phone-recovery.md).
+> **Running the dashboard on another computer?** See [Open the dashboard from another computer](#open-the-dashboard-from-another-computer). For phone access, see [Reach the dashboard from your phone](docs/phone-recovery.md).
+
+### Open the dashboard from another computer
+
+The dashboard only accepts sign-in, and every change, at the exact address in `PABU_PUBLIC_ORIGIN`. That address can be plain HTTP only on a loopback address (for example `http://127.0.0.1:…`, `http://localhost:…` or `http://[::1]:…`). Any other address must be HTTPS, because over plain HTTP the password and session cookie would cross your network unencrypted. So `http://192.168.1.10:8088` is refused, and the controller won't start with it.
+
+Keep the `ports` line on `127.0.0.1` and pick one of these:
+
+1. **SSH tunnel.** Nothing to change on the server. On your browser computer run `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8088:127.0.0.1:8088 you@your-dashboard-server`, leave it running and open http://127.0.0.1:8088. For a custom loopback port, change the mapping and configured origin accordingly.
+2. **HTTPS in front.** Run a TLS proxy on the dashboard machine that forwards to `127.0.0.1:8088`, and set `PABU_PUBLIC_ORIGIN` to the exact HTTPS origin you open, including a non-default port if used. With [Caddy](https://caddyserver.com/docs/caddyfile) on a LAN address, for example:
+
+   ```caddyfile
+   https://192.168.1.10:8443 {
+       tls internal
+       reverse_proxy 127.0.0.1:8088
+   }
+   ```
+
+   The controller also has to trust the proxy, or sign-in works but host checks, notification setup and managed updates are refused, and every browser shares one sign-in limit. Behind the proxy, the controller sees requests coming from its Docker network's gateway. Find that address in the Compose directory:
+
+   ```sh
+   docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$(docker compose ps -q controller)"
+   ```
+
+   Then put both settings in `.env`, using the gateway address it printed. If your `compose.yml` sets `PABU_PUBLIC_ORIGIN` to a fixed address instead of `"${PABU_PUBLIC_ORIGIN:-…}"`, that address wins over `.env`, so change it there or point it back at `.env`:
+
+   ```sh
+   PABU_PUBLIC_ORIGIN=https://192.168.1.10:8443
+   PABU_TRUSTED_PROXIES=172.18.0.1
+   ```
+
+   On an installation from before v1.0.5, your `compose.yml` doesn't pass `PABU_TRUSTED_PROXIES` to the controller yet. Don't download the file again, because that would replace any settings or mounts you added to it, such as `PABU_READ_ONLY`. Keep a copy, then add this one line under `environment:`, next to `PABU_PUBLIC_ORIGIN`:
+
+   ```yaml
+         PABU_TRUSTED_PROXIES: "${PABU_TRUSTED_PROXIES:-}"
+   ```
+
+   Run `docker compose up -d` to apply both.
+
+   Only list the gateway: the controller then reads the browser's address and `https` from the headers Caddy adds, and Caddy replaces any such headers a browser sends. Install and trust Caddy's local certificate authority on the browser device before signing in. Do not bypass certificate warnings. A hostname with a real certificate, or [Tailscale Serve](docs/phone-recovery.md), avoids the warning. To check it, open **Notifications** from a computer on your private network. If it says "Receiver review is not enabled on this controller", a missing or wrong `PABU_TRUSTED_PROXIES` is one possible cause. The same message also appears when the controller runs read-only (`PABU_READ_ONLY=1`) or when the request comes from a public address. If notifications are set in `.env`, the page shows "Locked by deployment configuration" instead, so it can't confirm the proxy setup.
+
+Don't change the `ports` line to listen on every address (for example `8088:8080`): that puts the plain-HTTP port on your whole network, and sign-in from it is refused anyway.
 
 ## First-time setup
 
 Follow these steps once. **Overview** always shows what is left to do.
 
-<!-- SCREENSHOT: docs/screenshots/readme/02-overview-first-run.png (see docs/screenshots-prompt.md)
 <img src="docs/screenshots/readme/02-overview-first-run.png" alt="Overview on a new install, showing the setup steps" width="800">
--->
 
 Running Pangolin on the same machine as the dashboard? Follow the same steps on that machine. Wherever a step says "on the VPS", use that machine, and use `localhost` in place of `YOUR_VPS_IP` in step 2.
 
@@ -139,18 +172,16 @@ Then, in the dashboard, open **Hosts & DNS** and choose **Add VPS**. Under **Whe
 | Field | What to enter |
 | --- | --- |
 | Host label | Any name, such as `Pangolin` |
-| IP address | Your VPS's public IP, without a port. With **This machine**, it's filled in for you. Don't use `localhost`. |
+| IP address | Your VPS's public IP or an exact enrolled private/VPC/tailnet SSH IP, without a port. Private addresses need a matching [SSH enrollment](docs/host-and-domain-setup.md#configure-mounted-references). With **This machine**, the address is filled in for you. Don't use `localhost`. |
 | SSH port | `22`, unless you changed it |
 | SSH username | `pabu` |
 | Verified SHA256 host fingerprint | The `SHA256:...` value you just copied |
 | Host role | **Source** for the VPS that runs Pangolin today. Not asked for **This machine**. |
 | Pangolin folder | Leave it empty if Pangolin's `docker-compose.yml` is in `/opt/pangolin`. Otherwise enter its folder, such as `/srv/pangolin`. |
 
-Choose **Review details**, then **Save host**.
+Choose **Review details**, then **Save host**. Use the actual authorized VPS address and fingerprint; the example IP and fingerprint shown below are placeholders, not valid enrollment details.
 
-<!-- SCREENSHOT: docs/screenshots/readme/03-add-vps.png (see docs/screenshots-prompt.md)
-<img src="docs/screenshots/readme/03-add-vps.png" alt="The Add VPS form in Hosts & DNS, filled in" width="800">
--->
+<img src="docs/screenshots/readme/03-add-vps.png" alt="The Add VPS form filled with illustrative documentation values" width="800">
 
 ### Step 4: Check prerequisites
 
@@ -158,11 +189,9 @@ On the VPS you just saved, choose **Check prerequisites** and select your SSH pr
 
 If Pangolin is running from a different folder than the one you saved, the check says so. Choose **Use this folder** to save the right one.
 
-Run the commands it shows on the VPS, then choose **Check again** until everything you need is ready. The dashboard never installs packages itself, so nothing changes on your server without you.
+Run the commands it shows on the VPS, then choose **Check again** until everything you need is ready. The dashboard never installs packages itself, so nothing changes on your server without you. The image below shows the controls before the first check; a real check reports findings for your VPS.
 
-<!-- SCREENSHOT: docs/screenshots/readme/04-prerequisites.png (see docs/screenshots-prompt.md)
-<img src="docs/screenshots/readme/04-prerequisites.png" alt="Prerequisite check results with one missing item and its install command" width="800">
--->
+<img src="docs/screenshots/readme/04-prerequisites.png" alt="Saved example VPS profiles and prerequisite check controls before running checks" width="800">
 
 ### Step 5: Turn on backups
 
@@ -174,17 +203,13 @@ Open **Settings → Backups & schedule**.
 4. Tick **Schedule daily backups** and pick a time. Your browser's time zone is used unless you change it.
 5. Choose **Review backup settings**, then **Verify and activate**.
 
-<!-- SCREENSHOT: docs/screenshots/readme/05-backup-settings.png (see docs/screenshots-prompt.md)
-<img src="docs/screenshots/readme/05-backup-settings.png" alt="Backups & schedule settings, ready to activate" width="800">
--->
+<img src="docs/screenshots/readme/05-backup-settings.png" alt="Backups and schedule draft, example recovery key verified before activation" width="800">
 
 ### Step 6: Take your first backup
 
-Open **Backups**. Choose **Review stack backup**, then **Capture and encrypt stack**. When the backup shows as sealed, choose **Download encrypted copy** and keep the file somewhere safe, away from the VPS.
+Open **Backups**. Choose **Review stack backup**, then **Capture and encrypt stack**. When the backup shows as sealed, choose **Download encrypted copy** and keep the file somewhere safe, away from the VPS. Sealing does not prove that a backup can be restored; verify and rehearse recovery separately. The example below was created from an isolated local SQLite recovery bundle.
 
-<!-- SCREENSHOT: docs/screenshots/readme/06-first-backup.png (see docs/screenshots-prompt.md)
 <img src="docs/screenshots/readme/06-first-backup.png" alt="Backups page with one sealed backup and the download button" width="800">
--->
 
 From now on, backups run by themselves every day. **Overview** warns you if one is missed or fails.
 
@@ -198,17 +223,13 @@ Open **Notifications** to send alerts to an HTTPS webhook. Pick the format first
 
 Open **Updates** and turn on release checks to see when a new Pangolin version is out. To install it, choose **Update a VPS**, enter the current and new versions, select your SSH key and confirm. The dashboard checks the server and takes a backup on the VPS before it stops Pangolin. Expect a few minutes of downtime.
 
-<!-- SCREENSHOT: docs/screenshots/readme/07-update.png (see docs/screenshots-prompt.md)
-<img src="docs/screenshots/readme/07-update.png" alt="Update a VPS form with a newer Pangolin release available" width="800">
--->
+<img src="docs/screenshots/readme/07-update.png" alt="Update a VPS form with example current and target versions before confirmation" width="800">
 
 ### Move Pangolin to a new VPS
 
-Open **VPS migration** and follow the five steps on screen. First pick how the move runs. **Automatic** copies your stack to the new server, checks that it works and then switches your Cloudflare DNS records. **Assisted** does the same up to a working new server, then shows you the records to change at any DNS provider and waits until public DNS shows the new address. **Manual** runs nothing and lists the steps to do it yourself with your backups. Servers you reach over a private network or Tailscale can move too, once their SSH enrollment names their public IPv4. Read the [migration guide](docs/managed-operations.md#live-migration) first, and try it on spare servers before you move your real one.
+Open **VPS migration** and follow the five steps on screen. First pick how the move runs. **Automatic** copies your stack to the new server, checks that it works and then switches your Cloudflare DNS records. **Assisted** does the same up to a working new server, then shows you the records to change at any DNS provider and waits until public DNS shows the new address. **Manual** runs nothing and lists the steps to do it yourself with your backups. Servers you reach over a private network or Tailscale can move too, once their SSH enrollment names their public IPv4. Read the [migration guide](docs/managed-operations.md#live-migration) first. Native automatic and assisted moves are development features until the full two-VPS public-cutover and rollback acceptance tests pass. Do not use native moves on production before that validation; rehearse on spare servers first.
 
-<!-- SCREENSHOT: docs/screenshots/readme/08-migration.png (see docs/screenshots-prompt.md)
-<img src="docs/screenshots/readme/08-migration.png" alt="VPS migration page showing the five steps" width="800">
--->
+<img src="docs/screenshots/readme/08-migration.png" alt="VPS migration planning page with two example hosts selected and no DNS mappings" width="800">
 
 ## Restore a backup
 
@@ -239,7 +260,7 @@ sudo cp ~pabu/db.sqlite config/db/db.sqlite
 sudo docker compose up -d
 ```
 
-Backups taken from your VPS also hold the rest of your Pangolin folder: `docker-compose.yml`, `.env` if you have one, and the `config` folder. So if you ever rebuild the server, `restored` has everything to put back. It includes your secrets, so keep it private and delete it when you're done.
+Backups taken from your VPS also hold the rest of your Pangolin folder: `docker-compose.yml`, `.env` if you have one, and the `config` folder. So if you ever rebuild the server, `restored` has everything to put back. It includes your secrets, so keep it private and delete it when you're done. Archives containing supported CrowdSec links use manifest v2; older controllers and CLI versions that do not support v2 refuse them. Restore using the matching or a newer compatible release and retain a known-compatible backup before downgrading. Link-free archives retain the v1 format.
 
 ### Rebuild the whole stack from a backup
 
@@ -251,7 +272,7 @@ sudo docker run --rm --user 0:0 -v "$PWD":/work -w /work \
   hhftechnology/pangolin-backup-update:latest archive check-stack --stack restored
 ```
 
-`check-stack` changes nothing. It lists any file root doesn't own, anything others can write, and any link, with the command to fix it. When it says **Ready**, move the folder into place (it must not exist yet), start it, and check Gerbil itself, not only Docker's health column:
+`check-stack` changes nothing. It reports ownership and permission problems and unsupported links, with actionable diagnostics. Supported stock CrowdSec links are accepted only when they satisfy the validated archive/link policy; other links are refused. See [secure transfer](docs/secure-transfer.md). When it says **Ready**, move the folder into place (it must not exist yet), start it, and check Gerbil itself, not only Docker's health column:
 
 Only root can open the folder now, so run these steps in a root shell started from the same folder:
 
@@ -280,7 +301,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Keep that `.tar.gz` file private, because it holds your saved SSH key and settings.
+Keep that `.tar.gz` file private, because it holds your saved SSH key and settings. Reinstall the helper matching the new dashboard release on each managed VPS, recheck prerequisites and verify a new backup before relying on managed operations.
 
 To stay on one version instead of `latest`, create a file named `.env` next to `compose.yml` with a version from [Releases](https://github.com/hhftechnology/pangolin-backup-update/releases):
 
@@ -295,7 +316,9 @@ Put these in a `.env` file next to `compose.yml`, then run `docker compose up -d
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `PABU_IMAGE` | `hhftechnology/pangolin-backup-update:latest` | Which version of the dashboard runs |
-| `PABU_PUBLIC_ORIGIN` | `http://127.0.0.1:8088` | The exact address you type in your browser. Change it if you use another port or a private HTTPS address |
+| `PABU_PUBLIC_ORIGIN` | `http://127.0.0.1:8088` | The exact address you type in your browser. Change it if you use another port or a private HTTPS address. Plain HTTP works only on loopback addresses; see [Open the dashboard from another computer](#open-the-dashboard-from-another-computer). An IPv6 address may be written in any case or length, such as `http://[::1]:8088` or `http://[0:0:0:0:0:0:0:1]:8088`. The standard `compose.yml` publishes the port on `127.0.0.1` only, so for an IPv6 loopback address also add `"[::1]:8088:8080"` under `ports:` |
+| `PABU_TRUSTED_PROXIES` | empty | The Docker network gateway, when an HTTPS proxy on this machine forwards to the dashboard. See [Open the dashboard from another computer](#open-the-dashboard-from-another-computer) |
+| `PABU_SSH_ENROLLMENTS` | empty | Exact SSH endpoint, user and pinned fingerprint enrollments for private/VPC/tailnet addresses; see [host setup](docs/host-and-domain-setup.md#configure-mounted-references) |
 | `PABU_MOVE_CHECKS` | empty | Route checks for VPS migration. See the [migration guide](docs/managed-operations.md#live-migration) |
 | `PABU_MOVE_MODES` | empty (all) | Which move modes the dashboard offers: `automatic`, `assisted`, `manual`, comma-separated. `manual` alone keeps native moves off. See the [migration guide](docs/managed-operations.md#move-modes) |
 
@@ -307,7 +330,7 @@ To use another port, change both the `ports` line in `compose.yml` (for example 
 
 | Problem | What to do |
 | --- | --- |
-| I lost the dashboard password | Run `docker compose exec controller /pangolin-backup operator-token` again. |
+| I lost the dashboard password | For the generated-token Compose installation, run `docker compose exec controller /pangolin-backup operator-token` again in a private interactive terminal, without `-T` or redirection. A manually configured operator secret uses its configured credential. |
 | Port 8088 is already in use | Pick another port, as shown in [Settings you can change](#settings-you-can-change). |
 | "Could not sign in" when checking a VPS | Check the IP, SSH port and username `pabu`, and that you chose the private key file, not the `.pub` one. Test it with `ssh -i ~/.ssh/pangolin-backup pabu@YOUR_VPS_IP`. |
 | The IP address is rejected | Enter the IP address, not a name or `localhost`. If Pangolin runs on the dashboard's machine, choose **This machine** when you add it. |
@@ -315,9 +338,11 @@ To use another port, change both the `ports` line in `compose.yml` (for example 
 | The check says `docker-compose.yml` was not found | Pangolin isn't in the folder saved for that VPS. Choose **Use this folder** if the check found it, or set **Pangolin folder** on **Hosts & DNS** yourself. |
 | The check says the folder uses `compose.yaml` | The dashboard manages the layout Pangolin's installer writes: `docker-compose.yml`, `config/` and an SQLite database in the same folder. It hasn't changed anything. Leave a stack in another layout as it is rather than renaming files under it. |
 | The check says the stack uses named volumes or mounts outside the folder | Backups hold `docker-compose.yml`, its override, `.env` and `config/`, so back up any other data separately, including data mounted from elsewhere inside the Pangolin folder. Moves are refused until named volumes and outside mounts are gone. |
-| The check says Docker Compose "can't wait for services itself" | Nothing to fix. Compose versions without `start --wait-timeout`, such as Ubuntu and Debian's own `docker-compose-v2` 2.40, are supported. The destination's copy has no containers yet, so a move creates them there with `docker compose up -d` and then checks, for up to 3 minutes, that every service is running and healthy where it has a health check. A rollback on the source starts the source's existing containers with plain `docker compose start` (never `up`, which could recreate them) and then checks, for up to 3 minutes, that the same containers are running and healthy. Docker's own plugin from [Docker's apt repository](https://docs.docker.com/engine/install/ubuntu/) (`sudo apt-get install docker-compose-plugin`) also works and uses Compose's own wait. |
+| The check says Docker Compose "can't wait for services itself" | Nothing to fix. Compose versions without `start --wait-timeout`, such as Ubuntu and Debian's own `docker-compose-v2` 2.40, are supported. The destination's copy has no containers yet, so a move creates them there with `docker compose up -d` and then checks, for up to 3 minutes, that every service is running and healthy where it has a health check. A rollback on the source starts the source's existing containers with plain `docker compose start` (never `up`, which could recreate them) and then checks, for up to 3 minutes, that the container IDs captured immediately before restarting are running and healthy. This is not yet a guarantee that the pre-stop IDs were preserved across downtime; native migration release validation remains outstanding. Docker's own plugin from [Docker's apt repository](https://docs.docker.com/engine/install/ubuntu/) (`sudo apt-get install docker-compose-plugin`) also works and uses Compose's own wait. |
 | Something is missing on the VPS | Run the commands shown on **Overview** or **Hosts & DNS** on that VPS, then choose **Check again**. |
 | Settings won't save | Open the dashboard at exactly the address in `PABU_PUBLIC_ORIGIN`, including the port. |
+| Sign-in says the controller only accepts sign-in at `http://127.0.0.1:…` | You opened the dashboard at another address, such as the server's LAN IP. Use an SSH tunnel or HTTPS in front, as in [Open the dashboard from another computer](#open-the-dashboard-from-another-computer). |
+| The controller won't start: `PABU_PUBLIC_ORIGIN must be the exact address…` | Plain HTTP is accepted only on loopback addresses. Use an `https://` address behind a TLS proxy, or keep the loopback address and use an SSH tunnel. |
 | A backup failed | **Backups** and **Activity** say why (for example the VPS's host key changed, the database snapshot failed, or the Pangolin folder files could not be copied) and what to do next. Alerts for a failed backup carry the same reason code. Fix that, then prepare another manual backup from **Backups**. |
 
 Still stuck? Ask in the [HHF community forum](https://forum.hhf.technology/) or [open an issue](https://github.com/hhftechnology/pangolin-backup-update/issues).
