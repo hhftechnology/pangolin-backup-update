@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -13,30 +14,45 @@ import (
 var tailnetIPv4 = netip.MustParsePrefix("100.64.0.0/10")
 
 func (e *settingsEndpoints) privateNotificationReview(r *http.Request) bool {
+	return e.privateReviewRefusal(r) == ""
+}
+
+// privateReviewRefusal says why a request may not use the private steps
+// (host checks, notification setup, managed updates and moves), or returns
+// "" when it may. Sign-in only checks the Origin header, so an operator who
+// is signed in still needs to know which part of this rule failed (issue 73).
+func (e *settingsEndpoints) privateReviewRefusal(r *http.Request) string {
 	peer := remoteAddrIP(r.RemoteAddr)
-	if ipInPrefixes(peer, e.trustedProxies) {
+	trustedPeer := ipInPrefixes(peer, e.trustedProxies)
+	if trustedPeer {
 		forwarded := r.Header.Values("X-Forwarded-For")
 		if len(forwarded) != 1 || len(forwarded[0]) > 512 {
-			return false
+			return fmt.Sprintf("The trusted proxy at %s must send exactly one X-Forwarded-For header.", peer)
 		}
 		for addr := range strings.SplitSeq(forwarded[0], ",") {
 			if _, err := netip.ParseAddr(strings.TrimSpace(addr)); err != nil {
-				return false
+				return fmt.Sprintf("The trusted proxy at %s sent an X-Forwarded-For header that is not a list of IP addresses.", peer)
 			}
 		}
 	}
 	// An unreadable chain resolves to the proxy's own private address,
 	// which would let a public client in; refuse it instead.
 	client, resolved := resolvedClientAddress(r, e.trustedProxies)
-	if !resolved || !client.IsLoopback() && !client.IsPrivate() && !tailnetIPv4.Contains(client) {
-		return false
+	if !resolved {
+		return "The forwarded address chain could not be read, so the browser's address is unknown."
+	}
+	if !client.IsLoopback() && !client.IsPrivate() && !tailnetIPv4.Contains(client) {
+		return fmt.Sprintf("This request comes from the public address %s. Open the dashboard from your private network, through an SSH tunnel or over Tailscale.", client)
 	}
 	requestOrigin := effectiveRequestOrigin(r, e.trustedProxies)
 	if e.canonicalOrigin == "" {
-		return client.IsLoopback() && peer.IsLoopback() && loopbackHost(r.Host)
+		if client.IsLoopback() && peer.IsLoopback() && loopbackHost(r.Host) {
+			return ""
+		}
+		return "PABU_PUBLIC_ORIGIN is not set, so this works only at a loopback address on the controller's own machine."
 	}
 	if !e.originMatches(requestOrigin) {
-		return false
+		return e.originMismatchReason(requestOrigin, peer, trustedPeer)
 	}
 	// The loopback-only Compose port is NATed from the private bridge.
 	// Require the exact configured loopback authority, no forwarding headers
@@ -45,7 +61,31 @@ func (e *settingsEndpoints) privateNotificationReview(r *http.Request) bool {
 		peer.IsPrivate() && len(e.trustedProxies) == 0 && len(r.Header.Values("Forwarded")) == 0 &&
 		len(r.Header.Values("X-Forwarded-For")) == 0 && len(r.Header.Values("X-Forwarded-Host")) == 0 &&
 		len(r.Header.Values("X-Forwarded-Proto")) == 0
-	return strings.HasPrefix(requestOrigin, "https://") || (client.IsLoopback() && peer.IsLoopback()) || bridge
+	if strings.HasPrefix(requestOrigin, "https://") || (client.IsLoopback() && peer.IsLoopback()) || bridge {
+		return ""
+	}
+	if len(e.trustedProxies) > 0 && loopbackHost(r.Host) {
+		return "PABU_TRUSTED_PROXIES is set, so the loopback Compose port is not accepted for this step. Open the dashboard through your HTTPS proxy, or remove PABU_TRUSTED_PROXIES."
+	}
+	return "Open the dashboard over HTTPS, or at a loopback address on the controller's own machine."
+}
+
+// originMismatchReason explains an effective request origin that is not the
+// configured one. The commonest case is an HTTPS proxy that the controller
+// does not trust, so it sees plain HTTP and ignores the forwarded scheme.
+func (e *settingsEndpoints) originMismatchReason(requestOrigin string, peer netip.Addr, trustedPeer bool) string {
+	seen := requestOrigin
+	if seen == "" {
+		seen = "an address it cannot read"
+	}
+	reason := fmt.Sprintf("The controller sees this request as %s, not %s.", seen, e.canonicalOrigin)
+	switch {
+	case trustedPeer:
+		reason += " Check that the proxy forwards the browser's Host header, port included, and X-Forwarded-Proto."
+	case strings.HasPrefix(e.canonicalOrigin, "https://") && !strings.HasPrefix(requestOrigin, "https://") && peer.IsValid():
+		reason += fmt.Sprintf(" Behind an HTTPS proxy, set PABU_TRUSTED_PROXIES to the proxy's address as the controller sees it (%s), so it reads the forwarded https scheme and host.", peer)
+	}
+	return reason
 }
 
 func (e *settingsEndpoints) notificationSetup(w http.ResponseWriter, r *http.Request) {
@@ -75,8 +115,7 @@ func (e *settingsEndpoints) reviewNotificationSetup(w http.ResponseWriter, r *ht
 		problem(w, http.StatusConflict, "Notification enrollment is managed by the controller environment")
 		return
 	}
-	if !e.acceptsPrivateNotificationSetup(r) {
-		problem(w, http.StatusForbidden, "Review notification settings from the private controller origin")
+	if e.refusePrivate(w, r, "Review notification settings from the private controller origin") {
 		return
 	}
 	var candidate struct {
@@ -96,25 +135,49 @@ func (e *settingsEndpoints) reviewNotificationSetup(w http.ResponseWriter, r *ht
 }
 
 func (e *settingsEndpoints) acceptsPrivateNotificationSetup(r *http.Request) bool {
-	origins := r.Header.Values("Origin")
-	if !e.privateNotificationReview(r) || len(origins) != 1 {
-		return false
+	return e.privateSetupRefusal(r) == ""
+}
+
+// privateSetupRefusal adds the Origin rule to privateReviewRefusal: an exact
+// Origin header that is the configured origin, or, with none configured, the
+// request address. It returns "" when the request may change private settings.
+func (e *settingsEndpoints) privateSetupRefusal(r *http.Request) string {
+	if reason := e.privateReviewRefusal(r); reason != "" {
+		return reason
 	}
-	// The same rule as sign-in and changes: an exact Origin header that is
-	// the configured origin, or, with none configured, the request address.
+	origins := r.Header.Values("Origin")
+	if len(origins) != 1 {
+		return "Send exactly one Origin header with the controller's address."
+	}
 	got, exact := exactOrigin(origins[0])
 	if !exact {
-		return false
+		return "The Origin header is not an exact origin."
 	}
 	if e.canonicalOrigin != "" {
-		return e.originMatches(got)
+		if e.originMatches(got) {
+			return ""
+		}
+		return fmt.Sprintf("The Origin header is %s, not %s.", got, e.canonicalOrigin)
 	}
-	return got == effectiveRequestOrigin(r, e.trustedProxies)
+	if got == effectiveRequestOrigin(r, e.trustedProxies) {
+		return ""
+	}
+	return "The Origin header is not the address this request was sent to."
+}
+
+// refusePrivate writes a 403 that starts with what was refused and ends with
+// why, and reports whether it did. It writes nothing for an allowed request.
+func (e *settingsEndpoints) refusePrivate(w http.ResponseWriter, r *http.Request, lead string) bool {
+	reason := e.privateSetupRefusal(r)
+	if reason == "" {
+		return false
+	}
+	problem(w, http.StatusForbidden, lead+". "+reason)
+	return true
 }
 
 func (e *settingsEndpoints) saveNotificationDraft(w http.ResponseWriter, r *http.Request) {
-	if !e.acceptsPrivateNotificationSetup(r) {
-		problem(w, http.StatusForbidden, "Save notification settings from the private controller origin")
+	if e.refusePrivate(w, r, "Save notification settings from the private controller origin") {
 		return
 	}
 	if e.notificationEnv {

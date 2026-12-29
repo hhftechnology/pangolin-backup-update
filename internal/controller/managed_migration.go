@@ -190,8 +190,11 @@ func (e *inventoryEndpoints) movePlan(ctx context.Context, d *state.RehearsalDra
 }
 
 func (e *inventoryEndpoints) startManagedMigration(w http.ResponseWriter, r *http.Request) {
-	if e.settings.readOnly || !e.settings.acceptsPrivateNotificationSetup(r) {
-		problem(w, 403, "Use a private controller origin with write access.")
+	if e.settings.readOnly {
+		problem(w, 403, "Use a private controller origin with write access. This controller runs read-only (PABU_READ_ONLY).")
+		return
+	}
+	if e.settings.refusePrivate(w, r, "Use a private controller origin with write access") {
 		return
 	}
 	id, ok := requestID(w, r)
@@ -318,8 +321,11 @@ func (e *inventoryEndpoints) startManagedMigration(w http.ResponseWriter, r *htt
 // change. Nothing on either host changes: the destination keeps running, the
 // source stays stopped, and the operator finishes the records by hand.
 func (e *inventoryEndpoints) stopWaitingForDNS(w http.ResponseWriter, r *http.Request) {
-	if e.settings.readOnly || !e.settings.acceptsPrivateNotificationSetup(r) {
-		problem(w, 403, "Use a private controller origin with write access.")
+	if e.settings.readOnly {
+		problem(w, 403, "Use a private controller origin with write access. This controller runs read-only (PABU_READ_ONLY).")
+		return
+	}
+	if e.settings.refusePrivate(w, r, "Use a private controller origin with write access") {
 		return
 	}
 	id, ok := requestID(w, r)

@@ -49,8 +49,11 @@ func (e *inventoryEndpoints) managedUpgradeStatus(w http.ResponseWriter, r *http
 }
 
 func (e *inventoryEndpoints) applyManagedUpgrade(w http.ResponseWriter, r *http.Request) {
-	if e.settings.readOnly || !e.settings.acceptsPrivateNotificationSetup(r) {
-		problem(w, http.StatusForbidden, "Use the private controller origin with write access")
+	if e.settings.readOnly {
+		problem(w, http.StatusForbidden, "Use the private controller origin with write access. This controller runs read-only (PABU_READ_ONLY).")
+		return
+	}
+	if e.settings.refusePrivate(w, r, "Use the private controller origin with write access") {
 		return
 	}
 	var in upgradeRequest
