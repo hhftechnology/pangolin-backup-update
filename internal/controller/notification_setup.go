@@ -134,10 +134,6 @@ func (e *settingsEndpoints) reviewNotificationSetup(w http.ResponseWriter, r *ht
 	respondJSON(w, http.StatusOK, review)
 }
 
-func (e *settingsEndpoints) acceptsPrivateNotificationSetup(r *http.Request) bool {
-	return e.privateSetupRefusal(r) == ""
-}
-
 // privateSetupRefusal adds the Origin rule to privateReviewRefusal: an exact
 // Origin header that is the configured origin, or, with none configured, the
 // request address. It returns "" when the request may change private settings.
