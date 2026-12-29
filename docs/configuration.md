@@ -11,7 +11,7 @@ The dashboard works with the defaults in `compose.yml`. This page lists the envi
 | `PABU_PROJECT` | `pangolin` | Override and lock the Compose project shown in Settings |
 | `PABU_BACKUP_DIRECTORY` | `/data/backups` | Override and lock the backup path shown in Settings. Staged archive creation uses its separately configured vault. |
 | `PABU_STATE_PATH` | `/data/controller.sqlite` | Local SQLite state in the private persistent volume |
-| `PABU_PUBLIC_ORIGIN` | Loopback only unless configured | Exact trusted HTTPS origin (or loopback HTTP) for sign-in and settings changes. Plain HTTP on a LAN or public address is refused at startup; see [Open the dashboard from another computer](../README.md#open-the-dashboard-from-another-computer) |
+| `PABU_PUBLIC_ORIGIN` | Loopback only unless configured | Exact trusted HTTPS origin (or loopback HTTP) for sign-in and settings changes. Plain HTTP on a LAN or public address, or a port other than a plain number from 1 to 65535, is refused at startup; see [Open the dashboard from another computer](../README.md#open-the-dashboard-from-another-computer) |
 | `PABU_CONTROLLER_RELEASE_CHECK` | on | Set to `off` to stop the dashboard from asking GitHub for newer releases of itself |
 | `PABU_GENERATE_OPERATOR_TOKEN` | off | Standalone Compose sets `1` with `/data/operator_token` and the default state path. Only a new installation can generate a password. |
 | `PABU_OPERATOR_TOKEN_FILE` | `/run/secrets/operator_token` | One line of 32–256 bytes, in a regular file readable only by the owner or trusted group |
