@@ -4,6 +4,11 @@ Each successful main release publishes [its release notes](https://github.com/hh
 
 ## Unreleased (`dev`)
 
+### Clearer refusals for private steps (issue 73)
+- When Check prerequisites, notification setup, a managed update, a move or a worker change is refused as not coming from the private controller origin, the message now says which part failed and what to change. Behind an HTTPS proxy the controller doesn't trust, it names the address it sees, the configured `PABU_PUBLIC_ORIGIN`, and the proxy address to put in `PABU_TRUSTED_PROXIES`. It also says when the browser is on a public address, when a trusted proxy sends no readable `X-Forwarded-For`, when the `Origin` header is another address, and when `PABU_TRUSTED_PROXIES` is set while you use the loopback port. Sign-in only checks the `Origin` header, so before this a signed-in operator had no clue why these steps failed. The rule itself is unchanged.
+- The controller logs a warning at startup when `PABU_PUBLIC_ORIGIN` is HTTPS and `PABU_TRUSTED_PROXIES` is empty.
+- The Tailscale Serve guide now says to set `PABU_TRUSTED_PROXIES` as well, because Serve is a TLS proxy in front of the controller.
+
 ### Sign-in from another computer (issue 61)
 - The README has a new section, **Open the dashboard from another computer**: plain HTTP is accepted only on `127.0.0.1` or `localhost`, so use an SSH tunnel or HTTPS in front, with a Caddy example for a LAN address. No security rule changed.
 - The startup error for a refused `PABU_PUBLIC_ORIGIN` now says what is accepted (HTTPS on any host, plain HTTP on loopback), why plain HTTP on a LAN address is refused, and what to do instead.
