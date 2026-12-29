@@ -128,6 +128,33 @@ func TestExactOriginIPv6Spellings(t *testing.T) {
 	}
 }
 
+// A browser writes a port in plain decimal from 1 to 65535, so a configured
+// port it can never send is refused at startup instead of leaving a sign-in
+// that cannot match (CodeRabbit, seventh review of #65).
+func TestOriginPortsMustBeBrowserForm(t *testing.T) {
+	t.Parallel()
+	for _, origin := range []string{
+		"https://pabu.example:1", "https://pabu.example:8443", "https://pabu.example:65535",
+		"https://pabu.example:443", "http://127.0.0.1:80", "http://[::1]:8088", "https://[2001:DB8::1]:8443",
+	} {
+		if !ValidOrigin(origin) {
+			t.Errorf("valid port refused: %s", origin)
+		}
+	}
+	for _, origin := range []string{
+		"https://pabu.example:0", "https://pabu.example:08443", "https://pabu.example:00443",
+		"https://pabu.example:65536", "https://pabu.example:99999", "https://pabu.example:123456789012",
+		"http://127.0.0.1:08088", "http://[::1]:0", "https://[2001:db8::1]:08443", "https://pabu.example:+443",
+	} {
+		if ValidOrigin(origin) {
+			t.Errorf("port a browser never sends accepted: %s", origin)
+		}
+		if _, err := WithSettings(files, Overview{}, secret, origin, testHTTPState(t)); err == nil {
+			t.Errorf("controller started with %s", origin)
+		}
+	}
+}
+
 // Every spelling of a configured IPv6 origin starts, reports the browser form
 // as the address to open, and accepts every spelling of the same address on
 // sign-in, settings changes and notification setup, whichever spelling the

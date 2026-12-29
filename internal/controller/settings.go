@@ -333,7 +333,7 @@ func (e *settingsEndpoints) put(w http.ResponseWriter, r *http.Request) {
 // ValidOrigin refuses. It says what is accepted and what to do instead,
 // because the common case is plain HTTP on a LAN address (issue 61).
 const OriginRuleMessage = "PABU_PUBLIC_ORIGIN must be the exact address you open the dashboard at: " +
-	"an HTTPS address (any host, such as https://192.168.1.10:8443 behind a TLS proxy) or plain HTTP on a loopback address (such as http://127.0.0.1:8088). " +
+	"an HTTPS address (any host, such as https://192.168.1.10:8443 behind a TLS proxy) or plain HTTP on a loopback address (such as http://127.0.0.1:8088), with any port written from 1 to 65535 without leading zeros. " +
 	"Plain HTTP on a LAN or public IP is refused because the password would cross the network unencrypted; " +
 	"use an SSH tunnel or put HTTPS in front (README: Open the dashboard from another computer)"
 
@@ -379,6 +379,14 @@ func ValidOrigin(value string) bool {
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" ||
 		u.RawQuery != "" || u.Fragment != "" || value != u.Scheme+"://"+u.Host {
 		return false
+	}
+	// A browser writes a port in plain decimal from 1 to 65535, so a port
+	// such as 08443, 0 or 99999 could never match the Origin it sends.
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+			return false
+		}
 	}
 	return u.Scheme == "https" || u.Scheme == "http" && loopbackHost(u.Host)
 }

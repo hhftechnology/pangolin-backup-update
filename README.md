@@ -316,7 +316,7 @@ Put these in a `.env` file next to `compose.yml`, then run `docker compose up -d
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `PABU_IMAGE` | `hhftechnology/pangolin-backup-update:latest` | Which version of the dashboard runs |
-| `PABU_PUBLIC_ORIGIN` | `http://127.0.0.1:8088` | The exact address you type in your browser. Change it if you use another port or a private HTTPS address. Plain HTTP works only on loopback addresses; see [Open the dashboard from another computer](#open-the-dashboard-from-another-computer). An IPv6 address may be written in any case or length, such as `http://[::1]:8088` or `http://[0:0:0:0:0:0:0:1]:8088` |
+| `PABU_PUBLIC_ORIGIN` | `http://127.0.0.1:8088` | The exact address you type in your browser. Change it if you use another port or a private HTTPS address. Plain HTTP works only on loopback addresses; see [Open the dashboard from another computer](#open-the-dashboard-from-another-computer). An IPv6 address may be written in any case or length, such as `http://[::1]:8088` or `http://[0:0:0:0:0:0:0:1]:8088`. The standard `compose.yml` publishes the port on `127.0.0.1` only, so for an IPv6 loopback address also add `"[::1]:8088:8080"` under `ports:` |
 | `PABU_TRUSTED_PROXIES` | empty | The Docker network gateway, when an HTTPS proxy on this machine forwards to the dashboard. See [Open the dashboard from another computer](#open-the-dashboard-from-another-computer) |
 | `PABU_SSH_ENROLLMENTS` | empty | Exact SSH endpoint, user and pinned fingerprint enrollments for private/VPC/tailnet addresses; see [host setup](docs/host-and-domain-setup.md#configure-mounted-references) |
 | `PABU_MOVE_CHECKS` | empty | Route checks for VPS migration. See the [migration guide](docs/managed-operations.md#live-migration) |
