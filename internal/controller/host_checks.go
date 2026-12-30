@@ -236,6 +236,15 @@ func (e *inventoryEndpoints) checkHostPrerequisites(w http.ResponseWriter, r *ht
 	if key == "" {
 		key = e.storedKeyFor(h)
 	}
+	if key == "" && h.CredentialRef != "" {
+		mounted, err := mountedHostKey(h, e.enrollments, e.secretDirectory)
+		if err != nil {
+			problem(w, http.StatusServiceUnavailable, "Could not read the mounted SSH key for this enrollment")
+			return
+		}
+		defer clear(mounted)
+		key = string(mounted)
+	}
 	if key == "" {
 		problem(w, http.StatusBadRequest, "Choose the SSH private key for this VPS. It is used once and not stored")
 		return

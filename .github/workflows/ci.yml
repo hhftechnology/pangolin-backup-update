@@ -71,7 +71,8 @@ jobs:
           go mod verify
           GOBIN="$RUNNER_TEMP" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           "$RUNNER_TEMP/actionlint"
-          shellcheck .github/scripts/*.sh
+          shellcheck .github/scripts/*.sh setup_backup_update_manager.sh tests/quickstart-*.sh
+          bash tests/quickstart-args.sh
           bad=$(gofmt -l cmd internal)
           test -z "$bad" || { printf '%s\n' "$bad"; exit 1; }
           go vet ./...
@@ -205,6 +206,7 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == main ]]; then
             cp ../notes.md .
             cp ../CHANGELOG.md dist/
+            cp "$GITHUB_WORKSPACE/setup_backup_update_manager.sh" dist/
             for arch in amd64 arm64; do
               cp "../pabu-$arch" "dist/pangolin-backup-linux-$arch"
               cp "../pabu-host-$arch" "dist/pabu-host-linux-$arch"

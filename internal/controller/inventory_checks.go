@@ -192,6 +192,16 @@ func (e *inventoryEndpoints) probeEnrolledHost(w http.ResponseWriter, r *http.Re
 	return hostObservation{Report: report, ObservedAt: time.Now().UTC()}, true
 }
 
+func mountedHostKey(h state.Host, enrollments map[string]enrollment, directory string) ([]byte, error) {
+	if h.CredentialRef == "" || !enrolledSource(h, enrollments) {
+		return nil, errors.New("host has no matching mounted SSH enrollment")
+	}
+	if directory == "" {
+		directory = "/run/secrets"
+	}
+	return readPreflightKey(directory, h.CredentialRef)
+}
+
 // The operator must keep the mounted secrets directory immutable by the
 // application user. os.Root additionally confines reads to that directory.
 func readPreflightKey(directory, ref string) (key []byte, resultErr error) {

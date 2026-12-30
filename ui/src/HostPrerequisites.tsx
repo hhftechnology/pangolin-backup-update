@@ -54,6 +54,7 @@ export function HostPrerequisites({ host, report, savedKey = false, onChecked, o
   disabled?: boolean
   features?: readonly FeatureName[]
 }) {
+  const mountedKey = !!host.credentialRef
   const [key, setKey] = useState<File>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -100,12 +101,13 @@ export function HostPrerequisites({ host, report, savedKey = false, onChecked, o
     </>}
     {error && <Banner type="danger" title={error} />}
     <div className="flex flex-col gap-2">
-      {!savedKey && <Field label="SSH private key for this check" description="Used once in memory and not stored.">
+      {!savedKey && <Field label="SSH private key for this check" description={mountedKey ? "Optional: choose a key instead of the provisioned key." : "Used once in memory and not stored."}>
         <FileInput disabled={disabled || busy} value={key ? [key] : []} maxSize={12000} onValueChange={files => setKey(files[0])}
           onFileReject={() => setError('Choose a private key under 12 KB.')} />
       </Field>}
       {savedKey && <Text color="subtle" size="sm">Uses the saved backup key for this VPS.</Text>}
-      <div><Button type="button" appearance="secondary" disabled={disabled || busy || !host.revision || (!savedKey && !key)}
+      {!savedKey && mountedKey && <Text color="subtle" size="sm">Uses the SSH key provisioned for this host. No upload needed.</Text>}
+      <div><Button type="button" appearance="secondary" disabled={disabled || busy || !host.revision || (!savedKey && !mountedKey && !key)}
         aria-label={'Check prerequisites on ' + host.name} onClick={() => { void check() }}>
         {busy ? 'Checking…' : report ? 'Check again' : 'Check prerequisites'}
       </Button></div>
