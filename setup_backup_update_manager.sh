@@ -213,7 +213,7 @@ enroll() {
   if runuser -u pabu -- sudo -n true >/dev/null 2>&1; then die 'The dedicated account has unexpected unrestricted sudo.'; fi
   # Check the effective sudo policy, not just the one file we created. Refuse
   # other global/user grants before authorizing the new SSH public key.
-  policy=$(LC_ALL=C sudo -l -U pabu)
+  policy=$(LC_ALL=C sudo -l -U pabu) || die 'Could not read the effective sudo policy for pabu; SSH authorization was not added.'
   printf '%s\n' "$policy" > "$work/effective-sudo"
   python3 -I - "$work/effective-sudo" <<'PY'
 import sys
