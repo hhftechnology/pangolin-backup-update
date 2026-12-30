@@ -288,20 +288,21 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/work -w /work \
   archive restore --archive backup.age --identity-file recovery-key.txt --destination restored
 ```
 
-The database is now at `restored/config/db/db.sqlite`. Copy it to your VPS:
+The database is now at `restored/config/db/db.sqlite`. Copy it to your VPS with the account you normally sign in to it with, the one that can use `sudo`, not `pabu`. `pabu` may run only pabu-host as root, and on a guided install it can’t write to its own home folder:
 
 ```sh
-scp restored/config/db/db.sqlite pabu@YOUR_VPS_IP:~/db.sqlite
+scp restored/config/db/db.sqlite YOUR_ADMIN_USER@YOUR_VPS_IP:~/db.sqlite
 ```
 
-Then, **on the VPS**, stop Pangolin, keep a copy of the current database, put the restored one in place and start Pangolin again. If your Pangolin folder isn't `/opt/pangolin`, use yours in the first line:
+Then, **on the VPS** and signed in as that same account, stop Pangolin, keep a copy of the current database, put the restored one in place, start Pangolin again and remove the uploaded copy. If your Pangolin folder isn't `/opt/pangolin`, use yours in the first line:
 
 ```sh
 cd /opt/pangolin
 sudo docker compose down
 sudo cp config/db/db.sqlite config/db/db.sqlite.before-restore
-sudo cp ~pabu/db.sqlite config/db/db.sqlite
+sudo cp ~/db.sqlite config/db/db.sqlite
 sudo docker compose up -d
+rm ~/db.sqlite
 ```
 
 Backups taken from your VPS also hold the rest of your Pangolin folder: `docker-compose.yml`, `.env` if you have one, and the `config` folder. So if you ever rebuild the server, `restored` has everything to put back. It includes your secrets, so keep it private and delete it when you're done. Archives containing supported CrowdSec links use manifest v2; older controllers and CLI versions that do not support v2 refuse them. Restore using the matching or a newer compatible release and retain a known-compatible backup before downgrading. Link-free archives retain the v1 format.
