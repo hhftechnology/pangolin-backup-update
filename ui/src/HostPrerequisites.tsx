@@ -44,17 +44,18 @@ export function FeatureBadges({ check, features }: { check: HostCheck; features:
 }
 
 /** Shows what a VPS is missing, with install commands, and runs a new check. */
-export function HostPrerequisites({ host, report, savedKey = false, onChecked, onUseFolder, disabled = false, features }: {
+export function HostPrerequisites({ host, report, savedKey = false, mountedKey = false, onChecked, onUseFolder, disabled = false, features }: {
   host: Host
   report?: HostCheck
   savedKey?: boolean
+  /** The host's credential reference is a configured enrollment, so the controller can sign in with its mounted key. */
+  mountedKey?: boolean
   onChecked: (check: HostCheck) => void
   /** Saves the folder where Pangolin was found as this VPS's Pangolin folder. */
   onUseFolder?: (folder: string) => void
   disabled?: boolean
   features?: readonly FeatureName[]
 }) {
-  const mountedKey = !!host.credentialRef
   const [key, setKey] = useState<File>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')

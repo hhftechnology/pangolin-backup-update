@@ -147,7 +147,9 @@ export function BackupSetup({ readOnly }: { readOnly?: boolean }) {
       {host && <>
         <Text className="wrap-anywhere">{host.sshUser}@{host.ip} · {host.hostKeyFingerprint}</Text>
         {mountedKey && <Text color="subtle" size="sm">The SSH key is already provisioned for this host. The controller stores it encrypted for scheduled runs; no upload is needed.</Text>}
-        <Field label="SSH private key" description={'Use a dedicated account with Python 3 and database read access. The controller stores this key encrypted for scheduled runs.' + (same ? ' Leave blank to reuse the saved key for this unchanged host.' : '')}>
+        <Field label={mountedKey ? 'SSH private key (optional)' : 'SSH private key'} description={mountedKey
+          ? 'Choose a key only to use a different one than the provisioned key.'
+          : 'Use a dedicated account with Python 3 and database read access. The controller stores this key encrypted for scheduled runs.' + (same ? ' Leave blank to reuse the saved key for this unchanged host.' : '')}>
           <FileInput disabled={locked} value={key ? [key] : []} maxSize={12000} onValueChange={files => setKey(files[0])}
             onFileReject={() => control.setError('Choose a private key under 12 KB.')} />
         </Field>

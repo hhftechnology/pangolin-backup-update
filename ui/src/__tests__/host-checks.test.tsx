@@ -69,9 +69,16 @@ describe('host prerequisite checks', () => {
     const saved = renderToStaticMarkup(<HostPrerequisites host={host} savedKey onChecked={() => undefined} />)
     expect(saved).toContain('Uses the saved backup key')
     expect(saved).toContain('Not checked yet')
-    const mounted = renderToStaticMarkup(<HostPrerequisites host={{ ...host, credentialRef: 'quickstart' }} onChecked={() => undefined} />)
+    const checkButton = (html: string) => html.match(/<button[^>]*aria-label="Check prerequisites on Primary"[^>]*>/)?.[0]
+    const mounted = renderToStaticMarkup(<HostPrerequisites host={{ ...host, credentialRef: 'quickstart' }} mountedKey onChecked={() => undefined} />)
     expect(mounted).toContain('No upload needed')
-    expect(mounted.match(/<button[^>]*aria-label="Check prerequisites on Primary"[^>]*>/)?.[0]).not.toMatch(/\sdisabled(?:=|\s|>)/)
+    expect(mounted).toContain('Optional: choose a key instead of the provisioned key.')
+    expect(checkButton(mounted)).not.toMatch(/\sdisabled(?:=|\s|>)/)
+    // A credential reference alone is not proof of a configured enrollment.
+    const unconfigured = renderToStaticMarkup(<HostPrerequisites host={{ ...host, credentialRef: 'quickstart' }} onChecked={() => undefined} />)
+    expect(unconfigured).not.toContain('No upload needed')
+    expect(unconfigured).toContain('Used once in memory and not stored.')
+    expect(checkButton(unconfigured)).toMatch(/\sdisabled(?:=|\s|>)/)
     const list = renderToStaticMarkup(<HostReadinessList checks={[check]} hosts={[host]} backupHostId={3} />)
     expect(list).toContain('Backup source')
     expect(list).toContain('Backups: needs setup')
