@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -254,6 +255,9 @@ func TestEnrolledChecksUseTrustedIdentitiesAndStoreNoSecrets(t *testing.T) {
 	if !strings.Contains(listed.Body.String(), `"credentialRefs":["lab_key"]`) || strings.Contains(listed.Body.String(), dir) || strings.Contains(listed.Body.String(), demoKey) {
 		t.Fatal("credential inventory did not redact the key location/content")
 	}
+	if !strings.Contains(listed.Body.String(), `"mountedKeyHosts":[`+strconv.FormatInt(hSaved.ID, 10)+`]`) {
+		t.Fatalf("matching host not listed as using its mounted key: %s", listed.Body.String())
+	}
 	e.preflight = func(_ context.Context, cfg hostssh.Config) (hostssh.Report, error) {
 		if cfg.Address != "100.64.7.90:22" || cfg.User != "pabu" || cfg.HostKeyFingerprint != fixturePin || string(cfg.PrivateKey) != demoKey {
 			t.Error("preflight did not use the trusted host enrollment")
@@ -353,4 +357,30 @@ func TestWildcardAOwnerRemainsMetadataNotPublicLookup(t *testing.T) {
 	assertStatus(t, inventoryRequest(t, h, http.MethodPost, "/domains/1/check", nil, inventoryOrigin, true), http.StatusBadRequest)
 	payload.RecordType, payload.ExpectedIP = "AAAA", "2001:4860:4860::8844"
 	assertStatus(t, inventoryRequest(t, h, http.MethodPost, "/domains", payload, inventoryOrigin, true), http.StatusBadRequest)
+}
+
+func TestHostWhoseEnrollmentChangedIsNotOfferedItsMountedKey(t *testing.T) {
+	h, e := inventoryFixture(t, InventoryOptions{EnrollmentsJSON: fixtureEnrollment, SSHSecretDirectory: t.TempDir()})
+	p := fixtureHost()
+	p.IP = "100.64.7.90"
+	p.CredentialRef = "lab_key"
+	saved := assertDecoded[state.Host](t, inventoryRequest(t, h, "POST", "/hosts", p, inventoryOrigin, true), 201)
+	// The operator moves the enrollment to another address and restarts the
+	// controller; the saved host keeps its reference and old address.
+	moved, err := parseEnrollments(`{"lab_key":{"address":"100.64.7.91:22","sshUser":"pabu","hostKeyFingerprint":"` + fixturePin + `"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.enrollments = moved
+	listed := inventoryRequest(t, h, "GET", "/hosts", nil, inventoryOrigin, true)
+	body := listed.Body.String()
+	if !strings.Contains(body, `"credentialRefs":["lab_key"]`) || !strings.Contains(body, `"credentialRef":"lab_key"`) {
+		t.Fatalf("reference should still be listed: %s", body)
+	}
+	if !strings.Contains(body, `"mountedKeyHosts":[]`) {
+		t.Fatalf("host %d no longer matches its enrollment but is offered its mounted key: %s", saved.ID, body)
+	}
+	if _, err := mountedHostKey(saved, moved, ""); !errors.Is(err, errNoMountedEnrollment) {
+		t.Fatalf("server should refuse the mounted key too, got %v", err)
+	}
 }

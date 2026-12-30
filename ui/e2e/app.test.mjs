@@ -386,7 +386,7 @@ before(async () => {
       const respond = (status, value) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(value))
       if (req.method === 'GET') {
         if (inventoryFail) { respond(503, { error: 'fixture temporarily unavailable' }); return }
-        respond(200, resource === 'hosts' ? { hosts: rows, credentialRefs: ['mounted-gateway'], localHost: '172.17.0.1' } : { domains: rows })
+        respond(200, resource === 'hosts' ? { hosts: rows, credentialRefs: ['mounted-gateway'], mountedKeyHosts: rows.filter(row => row.credentialRef === 'mounted-gateway').map(row => row.id), localHost: '172.17.0.1' } : { domains: rows })
         return
       }
       if (req.headers.origin !== origin) { respond(403, { error: 'invalid origin' }); return }

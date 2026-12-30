@@ -59,6 +59,16 @@ export type Inventory = {
   // serviceIpv4 maps host IDs to the public IPv4 a move would use for that
   // host. A host without one cannot be moved natively.
   serviceIpv4?: Record<number, string>
+  // mountedKeyHosts lists the hosts whose mounted SSH key the controller will
+  // use: each names a key reference and still matches that enrollment. A
+  // saved reference alone is not enough once the enrollment has changed.
+  mountedKeyHosts: number[]
+}
+
+// usesMountedKey says whether the controller will use the mounted key for
+// host, so the dashboard can skip asking for an uploaded one.
+export function usesMountedKey(inventory: Pick<Inventory, 'mountedKeyHosts'> | undefined, host: Host | undefined): boolean {
+  return !!host && !!inventory?.mountedKeyHosts.includes(host.id)
 }
 
 export class InventoryError extends ApiError {
@@ -138,6 +148,7 @@ export async function readInventory(signal: AbortSignal): Promise<Inventory> {
     domainObservations,
     ...(typeof hosts.localHost === 'string' && literalAddress(hosts.localHost) ? { localHost: hosts.localHost } : {}),
     serviceIpv4: serviceAddresses(hosts.serviceIpv4),
+    mountedKeyHosts: Array.isArray(hosts.mountedKeyHosts) ? hosts.mountedKeyHosts.filter(positiveId) : [],
   }
 }
 

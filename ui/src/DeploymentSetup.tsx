@@ -3,7 +3,7 @@ import { isRecord, requestJson } from './api'
 import { AutomaticReleaseStatus } from './AutomaticReleaseStatus'
 import { BackupSchedule } from './BackupSchedule'
 import { ConfirmDialog } from './ConfirmDialog'
-import { readInventory, type Host } from './hosts-dns-api'
+import { readInventory, usesMountedKey, type Host } from './hosts-dns-api'
 import { useManaged, saveManaged, verifyRecoveryKey, type Managed } from './managed'
 import { readHostChecks } from './host-checks'
 import { MissingList } from './HostPrerequisites'
@@ -91,7 +91,7 @@ export function BackupSetup({ readOnly }: { readOnly?: boolean }) {
   const settings = control.data?.backups
   const hosts = inventory.data?.hosts.filter(h => h.role !== 'destination') ?? []
   const host = pickBackupHost(hosts, selected, settings?.hostId)
-  const mountedKey = !!host?.credentialRef && !!inventory.data?.credentialRefs.includes(host.credentialRef)
+  const mountedKey = usesMountedKey(inventory.data, host)
   const same = settings?.enabled && host && settings.hostId === host.id
   const at = time ?? settings?.time ?? ''
   const timezone = zone ?? settings?.timezone ?? browserZone

@@ -57,7 +57,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/api/v1/overview":
             self.answer(200, {"version": running_version()})
         elif self.path == "/api/v1/hosts":
-            self.answer(200, {"hosts": json.loads(read("hosts.json", "[]")), "credentialRefs": ["quickstart"]})
+            hosts = json.loads(read("hosts.json", "[]"))
+            mounted = [h["id"] for h in hosts if h.get("credentialRef") == "quickstart"]
+            self.answer(200, {"hosts": hosts, "credentialRefs": ["quickstart"], "mountedKeyHosts": mounted})
         else:
             self.answer(404, {"error": "Not found"})
 
