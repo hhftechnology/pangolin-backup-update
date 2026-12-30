@@ -119,6 +119,15 @@ if [ -f "$db" ] && [ -r "$db" ] && [ -r "$d/config/db" ]; then v db readable
 elif [ -n "$R" ] && $R test -f "$db"; then v db sudo
 elif [ -e "$db" ]; then v db unreadable
 else v db missing; fi
+if [ -f "$db" ] || { [ -n "$R" ] && $R test -f "$db"; }; then
+  if $R python3 -I -c 'import sqlite3,sys; c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True); c.execute("select count(*) from sqlite_master").fetchone()' "$db" >/dev/null 2>&1; then v db_open ok
+  elif $R python3 -I -c 'import sqlite3' >/dev/null 2>&1; then v db_open bad; fi
+fi
+cfg="$d/config/config.yml"
+if $R test -L "$cfg"; then v config_file link
+elif [ -f "$cfg" ] || { [ -n "$R" ] && $R test -f "$cfg"; }; then v config_file ok
+elif $R test -e "$cfg"; then v config_file other
+else v config_file missing; fi
 if [ -d "$d" ] && [ -w "$d" ]; then v stack_write ok
 elif [ -n "$R" ] && $R test -d "$d" && $R test -w "$d"; then v stack_write sudo
 else v stack_write no; fi
@@ -533,6 +542,30 @@ func Evaluate(f Facts, user string) Result {
 		db.Detail = dir + "/config/db/db.sqlite was not found"
 		db.Fix = "Use the SQLite edition of Pangolin, installed in " + dir + "."
 	}
+	// Backups copy Pangolin's config file with the database, so a stack
+	// without it is refused here rather than by the first backup.
+	config := Check{ID: "config_file", Label: "Pangolin config file in " + dir + "/config", OK: true}
+	switch f["config_file"] {
+	case "ok", "":
+		// An answer from an older probe can't say, and the backup checks again.
+	case "link":
+		config.OK = false
+		config.Detail = dir + "/config/config.yml is a symbolic link. Backups copy only real files."
+		config.Fix = "Replace the link with the real config.yml, then check again."
+	case "other":
+		config.OK = false
+		config.Detail = dir + "/config/config.yml is not a regular file."
+		config.Fix = "Put Pangolin's config.yml back in " + dir + "/config, then check again."
+	default:
+		config.OK = false
+		config.Detail = dir + "/config/config.yml was not found. Pangolin keeps its settings there, and backups copy it with the database."
+		config.Fix = "Restore config.yml in " + dir + "/config from your own copy, or set the right Pangolin folder for this VPS on Hosts & DNS, then check again."
+	}
+	if f["db_open"] == "bad" {
+		db.OK = false
+		db.Detail = dir + "/config/db/db.sqlite is not a SQLite database the backup can open"
+		db.Fix = "Check that this Pangolin uses SQLite and that the file isn't damaged, then check again."
+	}
 	write := Check{ID: "stack_write", Label: "Stack folder is writable", OK: f["stack_write"] == "ok" || f["stack_write"] == "sudo"}
 	if !write.OK {
 		write.Fix = fix
@@ -593,9 +626,9 @@ func Evaluate(f Facts, user string) Result {
 		return sqlite
 	}
 	features := map[string]Feature{
-		Backups:              feature(stack, db, python, sqliteFor(DatabaseNeedsSudo(f)), backupLinks, backupMounts),
-		Upgrades:             feature(nonRoot, stack, db, python, sqliteFor(NeedsSudo(f)), docker, compose, write, links, space("disk", "Free space for the pre-update snapshot", "config_bytes", 2)),
-		MigrationSource:      feature(nonRoot, sudoCheck, stack, mounts, stackLinks, movePython, bash, tools, docker, moveCompose, tar, staging("source", parent+"/.pabu-source"), space("disk", "Free space for the stack copy", "stack_bytes", 2)),
+		Backups:              feature(stack, config, db, python, sqliteFor(DatabaseNeedsSudo(f)), backupLinks, backupMounts),
+		Upgrades:             feature(nonRoot, stack, config, db, python, sqliteFor(NeedsSudo(f)), docker, compose, write, links, space("disk", "Free space for the pre-update snapshot", "config_bytes", 2)),
+		MigrationSource:      feature(nonRoot, sudoCheck, stack, config, mounts, stackLinks, movePython, bash, tools, docker, moveCompose, tar, staging("source", parent+"/.pabu-source"), space("disk", "Free space for the stack copy", "stack_bytes", 2)),
 		MigrationDestination: feature(nonRoot, sudoCheck, empty, movePython, bash, tools, docker, moveCompose, tar, ss, ports, staging("stage", parent+"/.pabu-stage"), freeDest),
 	}
 	return Result{OS: osName, Family: family, Features: features}

@@ -1,0 +1,123 @@
+package hostcheck
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The acceptance test (QS-04) found a stack with Compose and SQLite but no
+// config/config.yml reported ready, then failed its first backup.
+func TestProbeReportsPangolinConfigFile(t *testing.T) {
+	cases := []struct {
+		name    string
+		prepare func(stack string)
+		want    string
+	}{
+		{"missing", nil, "missing"},
+		{"present", func(stack string) { write(t, filepath.Join(stack, "config", "config.yml"), "app: {}\n") }, "ok"},
+		{"link", func(stack string) {
+			write(t, filepath.Join(stack, "elsewhere.yml"), "app: {}\n")
+			if err := os.Symlink("../elsewhere.yml", filepath.Join(stack, "config", "config.yml")); err != nil {
+				t.Fatal(err)
+			}
+		}, "link"},
+		{"folder", func(stack string) {
+			if err := os.Mkdir(filepath.Join(stack, "config", "config.yml"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, "other"},
+	}
+	for _, c := range cases {
+		facts := probeLayoutWith(t, []string{"docker-compose.yml"}, "{}", c.prepare)
+		if facts["config_file"] != c.want {
+			t.Fatalf("%s: config_file %q, want %q", c.name, facts["config_file"], c.want)
+		}
+	}
+}
+
+func TestProbeOpensTheDatabase(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	valid := func(stack string) {
+		path := filepath.Join(stack, "config", "db", "db.sqlite")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("python3", "-I", "-c", "import sqlite3,sys; d=sqlite3.connect(sys.argv[1]); d.execute('create table t (x int)'); d.commit()", path)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	if facts := probeLayoutWith(t, []string{"docker-compose.yml"}, "{}", valid); facts["db_open"] != "ok" {
+		t.Fatalf("valid database: %v", facts)
+	}
+	garbage := func(stack string) {
+		path := filepath.Join(stack, "config", "db", "db.sqlite")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		write(t, path, strings.Repeat("not a database ", 100))
+	}
+	if facts := probeLayoutWith(t, []string{"docker-compose.yml"}, "{}", garbage); facts["db_open"] != "bad" {
+		t.Fatalf("damaged database: %v", facts)
+	}
+	if facts := probeLayout(t, []string{"docker-compose.yml"}, "{}"); facts["db_open"] != "" {
+		t.Fatalf("missing database reported as %q", facts["db_open"])
+	}
+}
+
+func TestEvaluateRefusesStackWithoutConfigFile(t *testing.T) {
+	ready := Facts{
+		"os_id": "ubuntu", "python": "3.12", "python_sqlite": "ok", "uid": "1000", "sudo": "helper", "helper": "ok",
+		"stack": "present", "compose_file": "ok", "db": "readable", "stack_write": "ok", "config_links": "no",
+		"docker": "ok", "compose": "ok", "config_bytes": "1024", "opt_free": "10737418240",
+	}
+	if !Evaluate(ready, "pabu").Features[Backups].Ready {
+		t.Fatalf("an older probe without the config fact must not block: %+v", Evaluate(ready, "pabu").Features[Backups])
+	}
+	for value, detail := range map[string]string{
+		"missing": "config/config.yml was not found",
+		"link":    "is a symbolic link",
+		"other":   "is not a regular file",
+	} {
+		f := Facts{}
+		for k, v := range ready {
+			f[k] = v
+		}
+		f["config_file"] = value
+		r := Evaluate(f, "pabu")
+		for _, name := range []string{Backups, Upgrades, MigrationSource} {
+			if r.Features[name].Ready {
+				t.Fatalf("%s ready with config_file=%s", name, value)
+			}
+		}
+		var found bool
+		for _, c := range r.Features[Backups].Checks {
+			if c.ID == "config_file" {
+				found = !c.OK && strings.Contains(c.Detail, detail) && c.Fix != ""
+			}
+		}
+		if !found {
+			t.Fatalf("config_file=%s: %+v", value, r.Features[Backups].Checks)
+		}
+	}
+	f := Facts{}
+	for k, v := range ready {
+		f[k] = v
+	}
+	f["config_file"], f["db_open"] = "ok", "bad"
+	if r := Evaluate(f, "pabu"); r.Features[Backups].Ready || !strings.Contains(strings.Join(r.Missing(Backups), " "), "database") {
+		t.Fatalf("damaged database: %+v", r.Features[Backups])
+	}
+}
+
+func write(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
