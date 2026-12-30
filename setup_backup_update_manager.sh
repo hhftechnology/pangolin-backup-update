@@ -361,7 +361,15 @@ enroll() {
   [[ $(getent passwd pabu | cut -d: -f6-7) == "$home:/bin/sh" && $(id -u pabu) != 0 && $(id -G pabu) == "$(id -g pabu)" ]] || die 'Existing account does not match the restricted installer identity.'
   [[ $(passwd -S pabu | awk '{print $2}') == L ]] || die 'The dedicated account must be password locked.'
   root_path "$home"; root_path "$home/.ssh"
-  (( upgrade )) || install -d -o root -g root -m 0755 "$home" "$home/.ssh"
+  if (( upgrade )); then
+    # sshd reads authorized_keys as pabu, so both folders must stay as a fresh
+    # install made them; a tightened folder would lock the controller out.
+    for dir in "$home" "$home/.ssh"; do
+      [[ -d $dir && ! -L $dir && $(stat -c '%a:%u:%g' "$dir") == 755:0:0 ]] || die "$dir must be a folder with mode 0755 owned by root, as the installer made it; nothing was replaced."
+    done
+  else
+    install -d -o root -g root -m 0755 "$home" "$home/.ssh"
+  fi
   printf 'restrict %s\n' "$public_key" > "$work/authorized_keys"
 
   python3 -I -c 'import json,sys; print(json.dumps({"stacks":[sys.argv[1]]},separators=(",",":")))' "$stack" > "$work/root.json"
@@ -446,6 +454,19 @@ if (( ! upgrade )) && [[ ! -e $verified && -e $install_dir/plan ]]; then
   read_saved "$install_dir/plan" 7
   if [[ ${saved[0]} == "$mode" && ${saved[1]} == "$version" && ${saved[2]} == "$image" && ${saved[3]} == "$stack" && ${saved[5]} == "$port" ]]; then
     unverified=1
+    # Only the SSH address, port and fingerprint may change: a Compose file
+    # edited since the first run is refused, not overwritten.
+    if [[ -e $install_dir/compose.yml ]]; then
+      root_path "$install_dir/compose.yml"
+      [[ -f $install_dir/enrollment ]] && root_path "$install_dir/enrollment"
+      keep=("$source_ip" "$ssh_port" "${fingerprint:-}")
+      origin="http://127.0.0.1:$port" source_ip=${saved[6]} ssh_port=${saved[4]}
+      fingerprint=$(cat "$install_dir/enrollment" 2>/dev/null || true)
+      render_compose "$image" > "$work/compose-first.yml"
+      source_ip=${keep[0]} ssh_port=${keep[1]} fingerprint=${keep[2]}
+      cmp -s "$work/compose-first.yml" "$install_dir/compose.yml" ||
+        die "$install_dir/compose.yml was changed after the first run; nothing was replaced. Put back the generated file, then run the same command again."
+    fi
   fi
 fi
 # write_once, or a replacement while setup is still unverified.
