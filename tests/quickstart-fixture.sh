@@ -202,6 +202,16 @@ case $mode in
     printf '{"stacks":["/opt/pangolin","/srv/other"]}\n' > /etc/pabu-host/root.json
     refused_unchanged 'Existing file differs: /etc/pabu-host/root.json' --upgrade --version "$next" "${upgraded[@]}" --yes
     cp -p /tmp/root.json /etc/pabu-host/root.json
+    # An earlier upgrade to another release that stopped partway is named as
+    # that, not as a hand edit or a foreign enrollment.
+    watched+=("$target" "$marker")
+    python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["services"]["controller"]["image"]="pabu-test:later"; open(p,"w").write(json.dumps(d,indent=2)+"\n")' "$dir/compose.yml"
+    refused_unchanged "already runs pabu-test:later, so an earlier --upgrade to that release stopped partway; nothing was replaced. Run that upgrade again first, then upgrade to $next." --upgrade --version "$next" "${upgraded[@]}" --yes
+    cat /tmp/compose-before > "$dir/compose.yml"
+    cp -p "$marker" /tmp/marker-before
+    sed -i "1s/.*/$version-later/" "$marker"
+    refused_unchanged "pabu-host on this VPS is already at $version-later, so an earlier --upgrade to that release stopped partway; nothing was replaced. Run that upgrade again first, then upgrade to $next." --upgrade --version "$next" "${upgraded[@]}" --yes
+    cat /tmp/marker-before > "$marker"
     [[ $(head -1 "$marker") == "$version" && $(cat "$fake/running-image") == pabu-test:dev ]] || fail 'a refusal advanced the release'
     expect_refused 'Cannot upgrade' --upgrade --version v9.9.9 --yes
     # A host renamed in the dashboard is still the installed host.
