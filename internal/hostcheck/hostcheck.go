@@ -561,7 +561,9 @@ func Evaluate(f Facts, user string) Result {
 		config.Detail = dir + "/config/config.yml was not found. Pangolin keeps its settings there, and backups copy it with the database."
 		config.Fix = "Restore config.yml in " + dir + "/config from your own copy, or set the right Pangolin folder for this VPS on Hosts & DNS, then check again."
 	}
-	if f["db_open"] == "bad" {
+	// Only a database the SSH user can read is called damaged; an unreadable
+	// one keeps its access diagnostic and the helper fix.
+	if f["db_open"] == "bad" && db.OK {
 		db.OK = false
 		db.Detail = dir + "/config/db/db.sqlite is not a SQLite database the backup can open"
 		db.Fix = "Check that this Pangolin uses SQLite and that the file isn't damaged, then check again."

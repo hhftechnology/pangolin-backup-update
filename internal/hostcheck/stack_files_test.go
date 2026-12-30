@@ -113,6 +113,15 @@ func TestEvaluateRefusesStackWithoutConfigFile(t *testing.T) {
 	if r := Evaluate(f, "pabu"); r.Features[Backups].Ready || !strings.Contains(strings.Join(r.Missing(Backups), " "), "database") {
 		t.Fatalf("damaged database: %+v", r.Features[Backups])
 	}
+	// A database the SSH user can't read keeps the access diagnostic, even
+	// though the probe could not open it either.
+	f["db"] = "unreadable"
+	r := Evaluate(f, "pabu")
+	for _, c := range r.Features[Backups].Checks {
+		if c.ID == "db" && (c.OK || !strings.Contains(c.Detail, "cannot read") || strings.Contains(c.Fix, "damaged")) {
+			t.Fatalf("unreadable database lost its access diagnostic: %+v", c)
+		}
+	}
 }
 
 func write(t *testing.T, path, body string) {
