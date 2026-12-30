@@ -17,6 +17,9 @@ func (e *settingsEndpoints) privateNotificationReview(r *http.Request) bool {
 	return e.privateReviewRefusal(r) == ""
 }
 
+// maxForwardedFor bounds the X-Forwarded-For chain a trusted proxy may send.
+const maxForwardedFor = 512
+
 // privateReviewRefusal says why a request may not use the private steps
 // (host checks, notification setup, managed updates and moves), or returns
 // "" when it may. Sign-in only checks the Origin header, so an operator who
@@ -26,8 +29,11 @@ func (e *settingsEndpoints) privateReviewRefusal(r *http.Request) string {
 	trustedPeer := ipInPrefixes(peer, e.trustedProxies)
 	if trustedPeer {
 		forwarded := r.Header.Values("X-Forwarded-For")
-		if len(forwarded) != 1 || len(forwarded[0]) > 512 {
+		if len(forwarded) != 1 {
 			return fmt.Sprintf("The trusted proxy at %s must send exactly one X-Forwarded-For header.", peer)
+		}
+		if len(forwarded[0]) > maxForwardedFor {
+			return fmt.Sprintf("The trusted proxy at %s sent an X-Forwarded-For header over %d bytes. Have it replace the header instead of appending to it.", peer, maxForwardedFor)
 		}
 		for addr := range strings.SplitSeq(forwarded[0], ",") {
 			if _, err := netip.ParseAddr(strings.TrimSpace(addr)); err != nil {
