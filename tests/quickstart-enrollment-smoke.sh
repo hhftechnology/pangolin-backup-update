@@ -15,7 +15,7 @@ artifacts=$(realpath "$2")
 version=$3
 root=$(cd "$(dirname "$0")/.." && pwd)
 [[ $version == dev-* && -f $artifacts/SHA256SUMS.txt ]] || exit 2
-for mode in safe unsafe existing enroll-upgrade same-host-upgrade; do
+for mode in safe unsafe existing incomplete enroll-upgrade same-host-upgrade; do
   docker run --rm --network none -e PABU_DISPOSABLE_FIXTURE=1 \
     --mount "type=bind,source=$root/setup_backup_update_manager.sh,target=/lab/setup.sh,readonly" \
     --mount "type=bind,source=$root/tests/quickstart-fixture.sh,target=/lab/fixture.sh,readonly" \
