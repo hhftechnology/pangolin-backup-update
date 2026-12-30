@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -43,6 +44,11 @@ func TestPrivateStepRefusalSaysWhy(t *testing.T) {
 	untrusted := handler(t, inventoryOrigin)
 	trusted := handler(t, inventoryOrigin, "172.18.0.1/32")
 	loopback := handler(t, "http://127.0.0.1:8088", "10.9.9.9/32")
+	// A 251-character hostname: refusals must still fit the dashboard's limit.
+	longHost := strings.Repeat(strings.Repeat("a", 61)+".", 4) + "test"
+	longOrigin := "https://" + longHost
+	long := handler(t, longOrigin)
+	longTrusted := handler(t, longOrigin, "172.18.0.1/32")
 	for _, tc := range []struct {
 		name    string
 		h       http.Handler
@@ -53,7 +59,7 @@ func TestPrivateStepRefusalSaysWhy(t *testing.T) {
 		want    []string // empty: the origin rule lets the request through
 	}{
 		{"https proxy not trusted", untrusted, inventoryOrigin, inventoryOrigin, gateway, nil,
-			[]string{"Check hosts from the private controller origin.", "sees this request as http://controller.example.test, not https://controller.example.test", "set PABU_TRUSTED_PROXIES", "(172.18.0.1)"}},
+			[]string{"Check hosts from the private controller origin.", "sees this request as http://controller.example.test, not https://controller.example.test", "set PABU_TRUSTED_PROXIES to its address as the controller sees it, 172.18.0.1."}},
 		{"https proxy trusted", trusted, inventoryOrigin, inventoryOrigin, gateway,
 			map[string]string{"X-Forwarded-For": "192.168.1.20", "X-Forwarded-Proto": "https"}, nil},
 		{"public browser behind trusted proxy", trusted, inventoryOrigin, inventoryOrigin, gateway,
@@ -62,9 +68,17 @@ func TestPrivateStepRefusalSaysWhy(t *testing.T) {
 		{"trusted proxy without forwarded client", trusted, inventoryOrigin, inventoryOrigin, gateway,
 			map[string]string{"X-Forwarded-Proto": "https"},
 			[]string{"trusted proxy at 172.18.0.1 must send exactly one X-Forwarded-For header"}},
+		{"trusted proxy sends an over-long forwarded chain", trusted, inventoryOrigin, inventoryOrigin, gateway,
+			map[string]string{"X-Forwarded-For": strings.Repeat("2001:db8:ffff:ffff:ffff:ffff:ffff:1, ", 15) + "192.168.1.20", "X-Forwarded-Proto": "https"},
+			[]string{"X-Forwarded-For header over 512 bytes", "replace the header"}},
 		{"wrong Origin header", trusted, inventoryOrigin, "https://other.example", gateway,
 			map[string]string{"X-Forwarded-For": "192.168.1.20", "X-Forwarded-Proto": "https"},
 			[]string{"Origin header is https://other.example, not https://controller.example.test"}},
+		{"https proxy not trusted, long hostname", long, longOrigin, longOrigin, gateway, nil,
+			[]string{"another address than PABU_PUBLIC_ORIGIN", "set PABU_TRUSTED_PROXIES to its address as the controller sees it, 172.18.0.1."}},
+		{"wrong Origin header, long hostname", longTrusted, longOrigin, "https://other." + longHost, gateway,
+			map[string]string{"X-Forwarded-For": "192.168.1.20", "X-Forwarded-Proto": "https"},
+			[]string{"The Origin header is not PABU_PUBLIC_ORIGIN."}},
 		{"loopback port with trusted proxies set", loopback, "http://127.0.0.1:8088", "http://127.0.0.1:8088", gateway, nil,
 			[]string{"PABU_TRUSTED_PROXIES is set, so the loopback Compose port is not accepted"}},
 	} {
@@ -89,6 +103,10 @@ func TestPrivateStepRefusalSaysWhy(t *testing.T) {
 			}
 			if w.Code != http.StatusForbidden {
 				t.Fatalf("status %d, want 403: %s", w.Code, body)
+			}
+			var refusal struct{ Error string }
+			if err := json.Unmarshal(w.Body.Bytes(), &refusal); err != nil || len(refusal.Error) > maxProblemMessage {
+				t.Fatalf("refusal of %d characters is over the dashboard limit or unreadable: %v", len(refusal.Error), err)
 			}
 			for _, part := range tc.want {
 				if !strings.Contains(body, part) {

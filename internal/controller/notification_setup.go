@@ -17,6 +17,18 @@ func (e *settingsEndpoints) privateNotificationReview(r *http.Request) bool {
 	return e.privateReviewRefusal(r) == ""
 }
 
+// maxForwardedFor bounds the X-Forwarded-For chain a trusted proxy may send.
+const maxForwardedFor = 512
+
+// maxProblemMessage is the longest error the dashboard shows as-is
+// (MAX_PROBLEM_LENGTH in ui/src/api.ts). A refusal names both origins only
+// while they fit in maxNamedOrigins, so even 253-character hostnames stay
+// within it.
+const (
+	maxProblemMessage = 600
+	maxNamedOrigins   = 300
+)
+
 // privateReviewRefusal says why a request may not use the private steps
 // (host checks, notification setup, managed updates and moves), or returns
 // "" when it may. Sign-in only checks the Origin header, so an operator who
@@ -26,8 +38,11 @@ func (e *settingsEndpoints) privateReviewRefusal(r *http.Request) string {
 	trustedPeer := ipInPrefixes(peer, e.trustedProxies)
 	if trustedPeer {
 		forwarded := r.Header.Values("X-Forwarded-For")
-		if len(forwarded) != 1 || len(forwarded[0]) > 512 {
+		if len(forwarded) != 1 {
 			return fmt.Sprintf("The trusted proxy at %s must send exactly one X-Forwarded-For header.", peer)
+		}
+		if len(forwarded[0]) > maxForwardedFor {
+			return fmt.Sprintf("The trusted proxy at %s sent an X-Forwarded-For header over %d bytes. Have it replace the header instead of appending to it.", peer, maxForwardedFor)
 		}
 		for addr := range strings.SplitSeq(forwarded[0], ",") {
 			if _, err := netip.ParseAddr(strings.TrimSpace(addr)); err != nil {
@@ -78,12 +93,15 @@ func (e *settingsEndpoints) originMismatchReason(requestOrigin string, peer neti
 	if seen == "" {
 		seen = "an address it cannot read"
 	}
-	reason := fmt.Sprintf("The controller sees this request as %s, not %s.", seen, e.canonicalOrigin)
+	reason := "The controller sees this request at another address than PABU_PUBLIC_ORIGIN."
+	if len(seen)+len(e.canonicalOrigin) <= maxNamedOrigins {
+		reason = fmt.Sprintf("The controller sees this request as %s, not %s.", seen, e.canonicalOrigin)
+	}
 	switch {
 	case trustedPeer:
 		reason += " Check that the proxy forwards the browser's Host header, port included, and X-Forwarded-Proto."
 	case strings.HasPrefix(e.canonicalOrigin, "https://") && !strings.HasPrefix(requestOrigin, "https://") && peer.IsValid():
-		reason += fmt.Sprintf(" Behind an HTTPS proxy, set PABU_TRUSTED_PROXIES to the proxy's address as the controller sees it (%s), so it reads the forwarded https scheme and host.", peer)
+		reason += fmt.Sprintf(" Behind an HTTPS proxy, set PABU_TRUSTED_PROXIES to its address as the controller sees it, %s.", peer)
 	}
 	return reason
 }
@@ -152,6 +170,9 @@ func (e *settingsEndpoints) privateSetupRefusal(r *http.Request) string {
 	if e.canonicalOrigin != "" {
 		if e.originMatches(got) {
 			return ""
+		}
+		if len(got)+len(e.canonicalOrigin) > maxNamedOrigins {
+			return "The Origin header is not PABU_PUBLIC_ORIGIN."
 		}
 		return fmt.Sprintf("The Origin header is %s, not %s.", got, e.canonicalOrigin)
 	}

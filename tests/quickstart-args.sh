@@ -70,6 +70,8 @@ refuse 'Specify an exact released --version' --upgrade --version latest
 accept --version v1.0.5
 accept --upgrade --version v1.0.6
 accept --upgrade --version v1.0.6 --install-dir /srv/pabu
+# The overlap with the Pangolin folder is checked against the saved folder, after root.
+accept --upgrade --version v1.0.6 --install-dir /opt/pangolin
 accept --enroll --upgrade --version v1.0.6
 accept --upgrade --version dev-abc124 --local-artifacts /tmp/artifacts --image pabu-test:next
 accept --same-host --version v1.0.5 --stack /srv/pangolin --ssh-port 2222 --port 9090

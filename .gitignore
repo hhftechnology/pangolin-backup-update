@@ -5,3 +5,4 @@
 /.secrets/
 /data/
 /coverage.out
+__pycache__/
