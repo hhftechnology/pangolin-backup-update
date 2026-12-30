@@ -218,6 +218,14 @@ case $mode in
     # QS-02: a wrong but well-formed fingerprint is refused before the host is saved ...
     tty_refused 'has a different host key' "$other"$'\n' "${ctl[@]}"
     [[ ! -e $dir/verified && $(cat "$fake/hosts.json" 2>/dev/null || echo '[]') == '[]' ]] || fail 'wrong fingerprint saved as verified'
+    # A Compose file edited since the first run is refused, not overwritten.
+    cp -p "$dir/compose.yml" /tmp/compose.yml
+    printf '# operator edit\n' >> "$dir/compose.yml"
+    watched=("$dir/compose.yml" "$dir/plan" "$dir/enrollment")
+    before=$(state "${watched[@]}")
+    tty_refused 'compose.yml was changed after the first run' "$vps"$'\n' --controller --source-ip 10.0.0.6 --ssh-port 22 --version "$version" "${release[@]}" --yes
+    [[ $(state "${watched[@]}") == "$before" ]] || fail 'refused rerun changed the installation'
+    cp -p /tmp/compose.yml "$dir/compose.yml"
     # ... and the rerun asks again, so the right one can be entered, with a
     # corrected address too, since nothing has been verified yet.
     ctl=(--controller --source-ip 10.0.0.6 --ssh-port 22 --version "$version" "${release[@]}" --yes)
