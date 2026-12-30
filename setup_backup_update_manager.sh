@@ -18,21 +18,29 @@ Usage: sudo bash setup_backup_update_manager.sh --version vX.Y.Z [options]
   --source-ip IP           Literal IPv4/IPv6 reachable from the controller (optional
                           for same-host, required for separate controller)
   --install-dir /opt/pangolin-backup-quickstart
+                          Private controller folder under /opt or /srv
   --port 8088              Dashboard loopback port
   --local-artifacts DIR --image IMAGE
                           Development only: trusted directory containing helper and
                           SHA256SUMS.txt, and an already built matching image
   --yes                   Accept the displayed installation plan (not recovery setup)
+  --check-options         Validate the options and print the plan, without root and
+                          without changing anything
 HELP
 }
-mode=same-host version='' stack=/opt/pangolin ssh_port=22 source_ip='' port=8088
-install_dir=/opt/pangolin-backup-quickstart public_key='' artifact_dir='' image='' yes=0
+mode='' version='' stack=/opt/pangolin ssh_port=22 source_ip='' port=8088
+install_dir=/opt/pangolin-backup-quickstart public_key='' artifact_dir='' image='' yes=0 check_only=0
+set_mode() {
+  [[ -z $mode || $mode == "$1" ]] || die 'Choose only one of --same-host, --controller or --enroll.'
+  mode=$1
+}
 while (($#)); do
   case "$1" in
-    --same-host) mode=same-host; shift;;
-    --controller) mode=controller; shift;;
-    --enroll) mode=enroll; shift;;
+    --same-host) set_mode same-host; shift;;
+    --controller) set_mode controller; shift;;
+    --enroll) set_mode enroll; shift;;
     --yes) yes=1; shift;;
+    --check-options) check_only=1; shift;;
     --help|-h) usage; exit 0;;
     --version|--stack|--ssh-port|--source-ip|--port|--install-dir|--public-key|--local-artifacts|--image)
       (($# >= 2)) || die "Missing value for $1"
@@ -45,12 +53,10 @@ while (($#)); do
     *) die "Unknown option: $1";;
   esac
 done
-[[ $EUID == 0 ]] || die 'Run this reviewed script with sudo on the intended Linux host.'
-[[ -r /etc/os-release ]] || die 'Linux is required.'
-for cmd in python3 ssh-keygen sha256sum stat install cmp mktemp flock; do
-  command -v "$cmd" >/dev/null || die "Install $cmd first."
-done
-python3 -I - "$stack" "$install_dir" "$port" "$ssh_port" <<'PY'
+mode=${mode:-same-host}
+# Every option is checked before root access, the confirmation prompt or any change.
+command -v python3 >/dev/null || die 'Install python3 first.'
+python3 -I - "$stack" "$install_dir" "$port" "$ssh_port" <<'PY' || die 'Invalid options; nothing was changed.'
 import re,sys
 for p in sys.argv[1:3]:
     if len(p)>200 or not re.fullmatch(r'(/[A-Za-z0-9._-]+){2,}',p) or any(x in ('.','..') or x.startswith('-') for x in p.split('/')[1:]):
@@ -71,9 +77,27 @@ else
 fi
 [[ $image =~ ^[a-zA-Z0-9][a-zA-Z0-9._/@:-]+$ ]] || die 'Invalid image reference.'
 if [[ -n $source_ip ]]; then
-  source_ip=$(python3 -I -c 'import ipaddress,sys; a=ipaddress.ip_address(sys.argv[1]); assert not (a.is_loopback or a.is_link_local or a.is_multicast or a.is_unspecified or a.is_reserved) and getattr(a,"ipv4_mapped",None) is None; print(a)' "$source_ip") || die 'Use a literal reachable SSH address, not a hostname or loopback.'
+  source_ip=$(python3 -I -c 'import ipaddress,sys; a=ipaddress.ip_address(sys.argv[1]); assert not (a.is_loopback or a.is_link_local or a.is_multicast or a.is_unspecified or a.is_reserved) and getattr(a,"ipv4_mapped",None) is None; print(a)' "$source_ip" 2>/dev/null) || die 'Use a literal reachable SSH address, not a hostname or loopback.'
 fi
 [[ $mode != controller || -n $source_ip ]] || die 'Separate controller requires --source-ip.'
+# Exactly one plain Ed25519 public key, without options; ssh-keygen parses it later.
+public_key_format() {
+  [[ ${#1} -le 160 && $1 =~ ^ssh-ed25519\ [A-Za-z0-9+/]+={0,2}$ ]] || die 'Expected one plain Ed25519 public key (type and base64 only).'
+}
+if [[ $mode == enroll ]]; then
+  public_key_format "$public_key"
+else
+  [[ -z $public_key ]] || die '--public-key is only used with --enroll; the controller generates its own key.'
+fi
+if (( check_only )); then
+  say "Options are valid. Plan: $mode; existing stack $stack; release $version."
+  exit 0
+fi
+[[ $EUID == 0 ]] || die 'Run this reviewed script with sudo on the intended Linux host.'
+[[ -r /etc/os-release ]] || die 'Linux is required.'
+for cmd in ssh-keygen sha256sum stat install cmp mktemp flock awk cut grep find; do
+  command -v "$cmd" >/dev/null || die "Install $cmd first."
+done
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 # No files may be placed under an attacker-writable path or through a symlink.
@@ -117,7 +141,7 @@ if (( ! yes )); then
 fi
 # Validate public key as exactly one Ed25519 public key, without options.
 validate_public_key() {
-  [[ ${#1} -le 160 && $1 =~ ^ssh-ed25519\ [A-Za-z0-9+/]+={0,2}$ ]] || die 'Expected one plain Ed25519 public key (type and base64 only).'
+  public_key_format "$1"
   printf '%s\n' "$1" > "$work/key.pub"
   ssh-keygen -lf "$work/key.pub" >/dev/null || die 'Invalid SSH public key.'
 }
@@ -146,7 +170,7 @@ PY
 enroll() {
   local marker_dir=/var/lib/pabu-quickstart-host home=/var/lib/pabu-quickstart-host/home
   local target=/usr/local/libexec/pabu-host config=/etc/pabu-host/root.json rule=/etc/sudoers.d/pangolin-backup
-  for cmd in useradd getent visudo runuser sudo; do command -v "$cmd" >/dev/null || die "Install $cmd first."; done
+  for cmd in useradd getent visudo runuser sudo passwd id; do command -v "$cmd" >/dev/null || die "Install $cmd first."; done
   root_path "$stack"
   [[ -f $stack/docker-compose.yml && ! -L $stack/docker-compose.yml && -f $stack/config/db/db.sqlite ]] || die 'Expected a standard SQLite Pangolin stack (docker-compose.yml and config/db/db.sqlite).'
   root_path "$stack/docker-compose.yml"
@@ -283,7 +307,7 @@ image,origin,port,dir,ip,ssh_port,fp=sys.argv[1:]
 a=ipaddress.ip_address(ip)
 endpoint=f'[{a}]:{ssh_port}' if a.version==6 else f'{a}:{ssh_port}'
 enrollment={'quickstart':{'address':endpoint,'sshUser':'pabu','hostKeyFingerprint':fp}}
-svc={'image':image,'user':'65532:65532','read_only':True,'cap_drop':['ALL'],'security_opt':['no-new-privileges:true'],'stop_grace_period':'30s','tmpfs':['/tmp:mode=1700,size=128m,noexec,nosuid,nodev'],'environment':{'PABU_LISTEN':':8080','PABU_ALLOW_PRIVATE_BIND':'1','PABU_PUBLIC_ORIGIN':origin,'PABU_OPERATOR_TOKEN_FILE':'/run/secrets/operator_token','PABU_SSH_ENROLLMENTS':json.dumps(enrollment,separators=(',',':'))},'volumes':['controller_state:/data',dir+'/operator_token:/run/secrets/operator_token:ro',dir+'/ssh-key:/run/secrets/quickstart:ro'],'ports':['127.0.0.1:'+port+':8080'],'extra_hosts':['host.docker.internal:host-gateway'],'restart':'unless-stopped'}
+svc={'image':image,'user':'65532:65532','read_only':True,'cap_drop':['ALL'],'security_opt':['no-new-privileges:true'],'stop_grace_period':'30s','tmpfs':['/tmp:mode=1700,size=128m,noexec,nosuid,nodev'],'environment':{'PABU_LISTEN':':8080','PABU_ALLOW_PRIVATE_BIND':'1','PABU_PUBLIC_ORIGIN':origin,'PABU_OPERATOR_TOKEN_FILE':'/run/secrets/operator_token','PABU_SSH_ENROLLMENTS':json.dumps(enrollment,separators=(',',':'))},'volumes':['controller_state:/data',dir+'/operator_token:/run/secrets/operator_token:ro',dir+'/ssh-key:/run/secrets/quickstart:ro'],'ports':['127.0.0.1:'+port+':8080'],'restart':'unless-stopped'}
 print(json.dumps({'services':{'controller':svc},'volumes':{'controller_state':None}},indent=2))
 PY
 write_once "$work/compose.yml" "$install_dir/compose.yml" 600 0
