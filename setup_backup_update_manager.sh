@@ -470,7 +470,8 @@ matching=[h for h in hosts if h.get('credentialRef')=='quickstart']
 if not matching:
     if hosts: sys.exit('Setup stopped: an existing inventory is present; refusing automatic changes.')
     print('new')
-elif len(matching)==1 and all(matching[0].get(k)==v for k,v in desired.items()):
+# The display name is the operator's to change in the dashboard; every connection field must still match.
+elif len(matching)==1 and all(matching[0].get(k)==v for k,v in desired.items() if k!='name'):
     print(matching[0]['id'])
 else: sys.exit('Setup stopped: the saved host differs; refusing to overwrite it.')
 PY
