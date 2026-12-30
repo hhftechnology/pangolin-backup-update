@@ -202,7 +202,8 @@ jobs:
         run: |
           set -euo pipefail
           # Root inside a throwaway container with no network: the safe
-          # enrollment, an extra sudo grant and an existing pabu account.
+          # enrollment, an extra sudo grant, an existing pabu account, and the
+          # same-host install and upgrade against Docker and controller doubles.
           lab=$(mktemp -d)
           trap 'rm -rf -- "$lab"' EXIT
           cp "$RUNNER_TEMP/pabu-host-amd64" "$lab/pabu-host-linux-amd64"
@@ -211,7 +212,7 @@ jobs:
           FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
           RUN apt-get update \
            && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-              python3 sudo openssh-server openssh-client passwd util-linux coreutils \
+              python3 sudo openssh-server openssh-client passwd util-linux coreutils curl openssl \
            && rm -rf /var/lib/apt/lists/*
           DOCKERFILE
           bash tests/quickstart-enrollment-smoke.sh pabu-quickstart-lab:ci "$lab" "dev-${GITHUB_SHA::12}"
