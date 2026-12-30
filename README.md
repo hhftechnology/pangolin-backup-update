@@ -48,7 +48,7 @@ grep '  ./setup_backup_update_manager.sh$' SHA256SUMS.txt | sha256sum -c -
 sudo bash setup_backup_update_manager.sh --version vX.Y.Z
 ```
 
-If your Pangolin folder or SSH port is different, add --stack /srv/pangolin or --ssh-port 2222. Docker Compose v2, an existing SSH server, Python 3 with SQLite, sudo, OpenSSH tools and standard Debian/Ubuntu utilities must already be installed. The guided path is for a fresh controller; it refuses to overwrite an existing pabu identity or helper. For upgrades and other installations, use the manual setup below.
+If your Pangolin folder or SSH port is different, add --stack /srv/pangolin or --ssh-port 2222. Docker with Compose v2, curl, OpenSSL, an existing SSH server, Python 3 with SQLite, sudo, OpenSSH tools and standard Debian/Ubuntu utilities must already be installed. To check your options without changing anything, add --check-options; it needs no sudo. The guided path is for a fresh controller; it refuses to overwrite an existing pabu identity or helper. For upgrades and other installations, use the manual setup below.
 
 **Separate controller (recommended for surviving loss of the Pangolin VPS):**
 
