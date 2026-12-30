@@ -229,6 +229,16 @@ PY
   [[ $host_reason == ok ]]
 }
 marker=/var/lib/pabu-quickstart-host/plan
+# A pabu account or helper that this script did not install is never adopted.
+# It is refused before anything is created, on the controller side too; an
+# installation this script started (its marker exists) is resumed instead.
+host_collision() {
+  [[ ! -e $marker ]] || return 0
+  command -v getent >/dev/null || die 'Install getent first.'
+  if getent passwd pabu >/dev/null || [[ -e /usr/local/libexec/pabu-host || -e /etc/pabu-host/root.json || -e /etc/sudoers.d/pangolin-backup ]]; then
+    die 'An existing pabu account/helper was found. Keep that installation; use the manual enrollment guide.'
+  fi
+}
 # Confirm before creating any account, privilege or persistent state.
 root_path /run/pabu-quickstart.lock
 exec 9>/run/pabu-quickstart.lock
@@ -348,9 +358,7 @@ enroll() {
     read_saved "$marker_dir/plan" 3
     [[ ${saved[1]} == "$stack" && ${saved[2]} == "$public_key" && ( ${saved[0]} == "$old_version" || ${saved[0]} == "$version" ) ]] || die 'The enrollment on this VPS differs from this installation; nothing was replaced.'
   elif [[ ! -e $marker_dir/plan ]]; then
-    if getent passwd pabu >/dev/null || [[ -e $target || -e $config || -e $rule ]]; then
-      die 'An existing pabu account/helper was found. Keep that installation; use the manual enrollment guide.'
-    fi
+    host_collision
     install -d -o root -g root -m 0755 "$marker_dir"
   fi
   (( upgrade )) || write_once "$work/host-marker" "$marker_dir/plan" 600 0
@@ -420,7 +428,10 @@ if [[ $mode == enroll ]]; then
   say 'Return to the waiting controller setup and paste this fingerprint.'
   exit 0
 fi
-[[ $mode != same-host ]] || check_stack
+if [[ $mode == same-host ]]; then
+  check_stack
+  (( upgrade )) || host_collision
+fi
 for cmd in docker curl openssl; do command -v "$cmd" >/dev/null || die "Install $cmd first."; done
 docker() { command docker --host unix:///var/run/docker.sock "$@"; }
 unset DOCKER_HOST DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
