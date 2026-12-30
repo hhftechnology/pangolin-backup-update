@@ -199,6 +199,35 @@ check_upgrade_compose() {
   cmp -s "$work/compose-before.yml" "$install_dir/compose.yml" || cmp -s "$work/compose.yml" "$install_dir/compose.yml" ||
     die "$install_dir/compose.yml was changed after installation; nothing was replaced. Upgrade it by hand."
 }
+# check_host: sign in from the controller's Docker network with the pinned
+# fingerprint and the controller key, and compare pabu-host's release with
+# this one. It changes nothing. Sets host_reason, host_message, host_subnet.
+check_host() {
+  local net endpoint output
+  host_reason=failed host_subnet='the controller network'
+  net=$(docker network ls --filter "label=com.docker.compose.project=$project" --format '{{.Name}}' | head -n 1)
+  if [[ -z $net ]]; then
+    host_message="The controller's Docker network was not found; start it with: sudo docker compose -f $install_dir/compose.yml up -d."
+    return 1
+  fi
+  host_subnet=$(docker network inspect "$net" --format '{{(index .IPAM.Config 0).Subnet}}' 2>/dev/null) || host_subnet='the controller network'
+  endpoint=$(python3 -I -c 'import ipaddress,sys; a=ipaddress.ip_address(sys.argv[1]); print(f"[{a}]:{sys.argv[2]}" if a.version==6 else f"{a}:{sys.argv[2]}")' "$source_ip" "$ssh_port")
+  output=$(docker run --rm --network "$net" --user 65532:65532 --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    --volume "$install_dir/ssh-key:/run/secrets/quickstart:ro" "$image" check-host --address "$endpoint" --user pabu \
+    --host-key "$fingerprint" --key-file /run/secrets/quickstart --want-version "$version" 2>/dev/null) || true
+  printf '%s\n' "$output" > "$work/host-check"
+  mapfile -t answer < <(python3 -I - "$work/host-check" <<'PY'
+import json,sys
+try: r=json.loads(open(sys.argv[1],encoding='utf-8').read().strip().splitlines()[-1])
+except (OSError,ValueError,IndexError): r={}
+ok=r.get('ok') is True
+print('ok' if ok else str(r.get('reason') or 'failed'))
+print(''.join(c for c in str(r.get('message') or 'The SSH check could not run in the controller image.') if c.isprintable())[:300])
+PY
+)
+  host_reason=${answer[0]:-failed} host_message=${answer[1]:-The SSH check could not run.}
+  [[ $host_reason == ok ]]
+}
 marker=/var/lib/pabu-quickstart-host/plan
 # Confirm before creating any account, privilege or persistent state.
 root_path /run/pabu-quickstart.lock
@@ -284,6 +313,10 @@ same_file() {
 helper_ready() {
   [[ $(runuser -u pabu -- sudo -n /usr/local/libexec/pabu-host root sqlite-probe "$stack" 2>/dev/null) == ready ]]
 }
+# The installed helper must report the release this script installs.
+helper_release() {
+  [[ $(runuser -u pabu -- sudo -n /usr/local/libexec/pabu-host root version 2>/dev/null) == "$version" ]]
+}
 # Check the effective sudo policy for pabu, not just the one file we created.
 check_sudo_policy() {
   if runuser -u pabu -- sudo -n true >/dev/null 2>&1; then die 'The dedicated account has unexpected unrestricted sudo.'; fi
@@ -345,9 +378,9 @@ enroll() {
     [[ -f $target && ! -L $target ]] || die "Expected the installed $target; nothing was replaced."
     install -m 0700 "$target" "$work/previous-helper"
     replace_file "$helper" "$target" 755 0
-    if ! helper_ready; then
+    if ! helper_ready || ! helper_release; then
       replace_file "$work/previous-helper" "$target" 755 0
-      die 'The new pabu-host did not pass its checks, so the earlier one was put back. Nothing else was changed.'
+      die "The new pabu-host did not pass its checks or report $version, so the earlier one was put back. Nothing else was changed."
     fi
   else
     [[ -d /usr/local/libexec ]] || install -d -o root -g root -m 0755 /usr/local/libexec
@@ -357,6 +390,7 @@ enroll() {
     write_once "$work/sudoers" "$rule" 440 0
     visudo -c >/dev/null
     helper_ready || die 'Restricted helper did not open the Pangolin database.'
+    helper_release || die "The downloaded pabu-host does not report $version; nothing was authorized."
     # Refuse other global/user grants before authorizing the new SSH public key.
     check_sudo_policy
   fi
@@ -404,8 +438,22 @@ if [[ ! -e $install_dir/plan ]]; then
 fi
 [[ -d $install_dir && $(stat -c '%a:%u' "$install_dir") == 700:0 ]] || die 'Installation directory must be private and root-owned.'
 printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$mode" "$version" "$image" "$stack" "$ssh_port" "$port" "$source_ip" > "$work/plan"
+# Until a pinned SSH check has passed (the verified record), a rerun may
+# correct the SSH address, port or fingerprint; nothing else may change.
+verified="$install_dir/verified"
+unverified=0
+if (( ! upgrade )) && [[ ! -e $verified && -e $install_dir/plan ]]; then
+  read_saved "$install_dir/plan" 7
+  if [[ ${saved[0]} == "$mode" && ${saved[1]} == "$version" && ${saved[2]} == "$image" && ${saved[3]} == "$stack" && ${saved[5]} == "$port" ]]; then
+    unverified=1
+  fi
+fi
+# write_once, or a replacement while setup is still unverified.
+record() {
+  if (( unverified )) && [[ -e $2 ]]; then replace_file "$1" "$2" 600 0; else write_once "$1" "$2" 600 0; fi
+}
 # An upgrade records the new release only after the new controller passed its checks.
-(( upgrade )) || write_once "$work/plan" "$install_dir/plan" 600 0
+(( upgrade )) || record "$work/plan" "$install_dir/plan"
 origin="http://127.0.0.1:$port"
 if (( upgrade )); then
   # Check the saved Compose file before anything is replaced, pabu-host included.
@@ -455,6 +503,12 @@ else
       say "On the Pangolin VPS, download the $version setup script, verify it, and run:"
       printf 'sudo bash setup_backup_update_manager.sh --enroll --upgrade --version %q\n' "$version"
       read -r -p 'Press Enter once it has finished on the VPS: ' _
+      # Pressing Enter proves nothing: ask the VPS's helper for its release.
+      check_host || die "$host_message Run the --enroll --upgrade command on the VPS first, then run this upgrade again. Nothing on this controller was changed."
+    elif (( unverified )) && [[ -t 0 ]]; then
+      say "The saved fingerprint $fingerprint has not been verified yet."
+      read -r -p 'Paste the fingerprint printed on that VPS (Enter keeps the saved one): ' typed
+      [[ -z $typed ]] || fingerprint=$typed
     fi
   elif (( upgrade )); then
     die 'This installation has no saved enrollment; finish the guided install first.'
@@ -467,19 +521,41 @@ else
 fi
 [[ $fingerprint =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || die 'Enter the verified SHA256 host fingerprint.'
 printf '%s\n' "$fingerprint" > "$work/enrollment"
-write_once "$work/enrollment" "$install_dir/enrollment" 600 0
+record "$work/enrollment" "$install_dir/enrollment"
 render_compose "$image" > "$work/compose.yml"
 if (( upgrade )); then
   check_upgrade_compose
   replace_file "$work/compose.yml" "$install_dir/compose.yml" 600 0
 else
-  write_once "$work/compose.yml" "$install_dir/compose.yml" 600 0
+  record "$work/compose.yml" "$install_dir/compose.yml"
 fi
 : > "$work/empty-env"
 write_once "$work/empty-env" "$install_dir/empty.env" 600 0
 compose() { docker compose --env-file "$install_dir/empty.env" --project-directory "$install_dir" -p "$project" -f "$install_dir/compose.yml" "$@"; }
 compose config --quiet
 compose up -d
+if [[ ! -e $verified ]] || (( ! upgrade )); then
+  # Before the host is saved: sign in from the controller's own network with
+  # the pinned fingerprint and ask pabu-host for its release.
+  if ! check_host; then
+    case $host_reason in
+      host_key)
+        [[ $mode == same-host ]] || die "$host_message Check the fingerprint printed on the VPS, then run this command again; it asks for the fingerprint again because none has been verified."
+        die "$host_message";;
+      unreachable|timeout)
+        if [[ $mode == same-host ]]; then
+          die "$host_message A host firewall may drop SSH from Docker networks. Allow only $host_subnet to port $ssh_port, or run again with --source-ip set to an address of this VPS that $host_subnet can reach, or use a separate controller. Nothing was opened or changed; run the same command again after the fix."
+        fi
+        die "$host_message Check that the VPS accepts SSH on port $ssh_port from this controller ($host_subnet), without opening SSH to everyone. Nothing was changed on the VPS; run the same command again after the fix.";;
+      sign_in) die "$host_message Run the printed --enroll command on the VPS first, then run this command again.";;
+      helper) die "$host_message Run the --enroll command with --version $version on the VPS, then run this command again.";;
+      *) die "$host_message";;
+    esac
+  fi
+  printf '%s\n' "$fingerprint" > "$work/verified"
+  if [[ -e $verified ]]; then same_file "$work/verified" "$verified" 600 0; else write_once "$work/verified" "$verified" 600 0; fi
+  unverified=0
+fi
 # Pass authentication through curl's stdin (no secret in process args or stdout).
 # api ROUTE OUTPUT [curl options] writes the answer to OUTPUT. On a refusal it
 # sets api_error to the HTTP status and the controller's own reason.
