@@ -44,6 +44,9 @@ func TestPrivateStepRefusalSaysWhy(t *testing.T) {
 	untrusted := handler(t, inventoryOrigin)
 	trusted := handler(t, inventoryOrigin, "172.18.0.1/32")
 	loopback := handler(t, "http://127.0.0.1:8088", "10.9.9.9/32")
+	// Docker delivers the loopback port from the gateway, so an SSH tunnel
+	// arrives from the trusted proxy's address with no forwarding header.
+	loopbackGateway := handler(t, "http://127.0.0.1:8088", "172.18.0.1/32")
 	// A 251-character hostname: refusals must still fit the dashboard's limit.
 	longHost := strings.Repeat(strings.Repeat("a", 61)+".", 4) + "test"
 	longOrigin := "https://" + longHost
@@ -81,6 +84,11 @@ func TestPrivateStepRefusalSaysWhy(t *testing.T) {
 			[]string{"The Origin header is not PABU_PUBLIC_ORIGIN."}},
 		{"loopback port with trusted proxies set", loopback, "http://127.0.0.1:8088", "http://127.0.0.1:8088", gateway, nil,
 			[]string{"PABU_TRUSTED_PROXIES is set, so the loopback Compose port is not accepted"}},
+		{"ssh tunnel through the gateway that is the trusted proxy", loopbackGateway, "http://127.0.0.1:8088", "http://127.0.0.1:8088", gateway, nil,
+			[]string{"PABU_TRUSTED_PROXIES is set, so the loopback Compose port is not accepted"}},
+		{"trusted proxy forwarding to a loopback Host still sends its header", loopbackGateway, "http://127.0.0.1:8088", "http://127.0.0.1:8088", gateway,
+			map[string]string{"Forwarded": "for=192.168.1.20"},
+			[]string{"trusted proxy at 172.18.0.1 must send exactly one X-Forwarded-For header"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := httptest.NewRequest("POST", tc.url+"/api/v1/hosts/missing/prerequisites", strings.NewReader(`{"revision":1}`))
