@@ -546,7 +546,8 @@ if [[ ! -e $verified ]] || (( ! upgrade )); then
         if [[ $mode == same-host ]]; then
           die "$host_message A host firewall may drop SSH from Docker networks. Allow only $host_subnet to port $ssh_port, or run again with --source-ip set to an address of this VPS that $host_subnet can reach, or use a separate controller. Nothing was opened or changed; run the same command again after the fix."
         fi
-        die "$host_message Check that the VPS accepts SSH on port $ssh_port from this controller ($host_subnet), without opening SSH to everyone. Nothing was changed on the VPS; run the same command again after the fix.";;
+        # Traffic to another machine leaves with this controller's own address, not the Docker subnet.
+        die "$host_message Check that the VPS accepts SSH on port $ssh_port from this controller's address, without opening SSH to everyone. Nothing was changed on the VPS; run the same command again after the fix.";;
       sign_in) die "$host_message Run the printed --enroll command on the VPS first, then run this command again.";;
       helper) die "$host_message Run the --enroll command with --version $version on the VPS, then run this command again.";;
       *) die "$host_message";;
