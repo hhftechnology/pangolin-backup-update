@@ -71,7 +71,8 @@ jobs:
           go mod verify
           GOBIN="$RUNNER_TEMP" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           "$RUNNER_TEMP/actionlint"
-          shellcheck .github/scripts/*.sh
+          shellcheck .github/scripts/*.sh setup_backup_update_manager.sh tests/quickstart-*.sh
+          bash tests/quickstart-args.sh
           bad=$(gofmt -l cmd internal)
           test -z "$bad" || { printf '%s\n' "$bad"; exit 1; }
           go vet ./...
@@ -196,6 +197,25 @@ jobs:
       - name: Cold restore real Pangolin on an internal network
         timeout-minutes: 12
         run: bash tests/pangolin-cold-restore.sh "$RUNNER_TEMP/pabu-amd64"
+      - name: Guided installer enrollment on a disposable Debian image
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          # Root inside a throwaway container with no network: the safe
+          # enrollment, an extra sudo grant, an existing pabu account, and the
+          # same-host install and upgrade against Docker and controller doubles.
+          lab=$(mktemp -d)
+          trap 'rm -rf -- "$lab"' EXIT
+          cp "$RUNNER_TEMP/pabu-host-amd64" "$lab/pabu-host-linux-amd64"
+          (cd "$lab" && sha256sum ./pabu-host-linux-amd64 > SHA256SUMS.txt)
+          docker build --pull -t pabu-quickstart-lab:ci - <<'DOCKERFILE'
+          FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+          RUN apt-get update \
+           && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+              python3 sudo openssh-server openssh-client passwd util-linux coreutils curl openssl \
+           && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+          bash tests/quickstart-enrollment-smoke.sh pabu-quickstart-lab:ci "$lab" "dev-${GITHUB_SHA::12}"
 
       - name: Package verified images and Linux downloads
         if: github.event_name == 'push'
@@ -205,6 +225,7 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == main ]]; then
             cp ../notes.md .
             cp ../CHANGELOG.md dist/
+            cp "$GITHUB_WORKSPACE/setup_backup_update_manager.sh" dist/
             for arch in amd64 arm64; do
               cp "../pabu-$arch" "dist/pangolin-backup-linux-$arch"
               cp "../pabu-host-$arch" "dist/pabu-host-linux-$arch"

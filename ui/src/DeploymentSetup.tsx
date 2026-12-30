@@ -3,7 +3,7 @@ import { isRecord, requestJson } from './api'
 import { AutomaticReleaseStatus } from './AutomaticReleaseStatus'
 import { BackupSchedule } from './BackupSchedule'
 import { ConfirmDialog } from './ConfirmDialog'
-import { readInventory } from './hosts-dns-api'
+import { readInventory, type Host } from './hosts-dns-api'
 import { useManaged, saveManaged, verifyRecoveryKey, type Managed } from './managed'
 import { readHostChecks } from './host-checks'
 import { MissingList } from './HostPrerequisites'
@@ -68,6 +68,12 @@ async function generateKey(revision: number) {
   return value.recipient
 }
 
+export function pickBackupHost(hosts: readonly Host[], selected?: number, saved?: number): Host | undefined {
+  // The disabled worker reports hostId 0, not undefined. A sole enrolled source
+  // can be selected automatically, but never guess among multiple sources.
+  const fallback = hosts.length === 1 && hosts[0]?.credentialRef ? hosts[0].id : undefined
+  return hosts.find(h => h.id === (selected ?? (saved || fallback)))
+}
 export function BackupSetup({ readOnly }: { readOnly?: boolean }) {
   const control = useChange('backups')
   const inventory = useResource(readInventory)
@@ -84,7 +90,8 @@ export function BackupSetup({ readOnly }: { readOnly?: boolean }) {
   const checks = useResource(readHostChecks)
   const settings = control.data?.backups
   const hosts = inventory.data?.hosts.filter(h => h.role !== 'destination') ?? []
-  const host = hosts.find(h => h.id === (selected ?? settings?.hostId))
+  const host = pickBackupHost(hosts, selected, settings?.hostId)
+  const mountedKey = !!host?.credentialRef && !!inventory.data?.credentialRefs.includes(host.credentialRef)
   const same = settings?.enabled && host && settings.hostId === host.id
   const at = time ?? settings?.time ?? ''
   const timezone = zone ?? settings?.timezone ?? browserZone
@@ -139,7 +146,10 @@ export function BackupSetup({ readOnly }: { readOnly?: boolean }) {
       </Field>}
       {host && <>
         <Text className="wrap-anywhere">{host.sshUser}@{host.ip} · {host.hostKeyFingerprint}</Text>
-        <Field label="SSH private key" description={'Use a dedicated account with Python 3 and database read access. The controller stores this key encrypted for scheduled runs.' + (same ? ' Leave blank to reuse the saved key for this unchanged host.' : '')}>
+        {mountedKey && <Text color="subtle" size="sm">The SSH key is already provisioned for this host. The controller stores it encrypted for scheduled runs; no upload is needed.</Text>}
+        <Field label={mountedKey ? 'SSH private key (optional)' : 'SSH private key'} description={mountedKey
+          ? 'Choose a key only to use a different one than the provisioned key.'
+          : 'Use a dedicated account with Python 3 and database read access. The controller stores this key encrypted for scheduled runs.' + (same ? ' Leave blank to reuse the saved key for this unchanged host.' : '')}>
           <FileInput disabled={locked} value={key ? [key] : []} maxSize={12000} onValueChange={files => setKey(files[0])}
             onFileReject={() => control.setError('Choose a private key under 12 KB.')} />
         </Field>
@@ -185,7 +195,7 @@ export function BackupSetup({ readOnly }: { readOnly?: boolean }) {
         capture budget {safety.captureTimeout || '5m'}.
       </Text>}
       {host && <MissingList title={host.name} check={checks.data?.find(c => c.hostId === host.id)} features={['backups']} />}
-      <div><Button disabled={locked || needsProof || !host?.revision || (!key && !same) || !publicKey.trim() || !saved}
+      <div><Button disabled={locked || needsProof || !host?.revision || (!key && !same && !mountedKey) || !publicKey.trim() || !saved}
         onClick={() => control.setAction('activate')}>Review backup settings</Button></div>
     </Card>
     <ConfirmDialog open={!!control.action} busy={control.busy} destructive={control.action === 'disable'}

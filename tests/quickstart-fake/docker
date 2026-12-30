@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Test double for the Docker CLI calls the guided installer makes. It runs
+# only inside the disposable quickstart fixture; nothing here talks to Docker.
+set -euo pipefail
+state=${PABU_FAKE_STATE:-/run/pabu-fake}
+mkdir -p "$state"
+if [[ ${1:-} == --host ]]; then shift 2; fi
+printf '%s\n' "$*" >> "$state/calls"
+image_version() { cat "$state/images/$(printf '%s' "$1" | tr '/:@' '___')" 2>/dev/null || true; }
+case "${1:-}" in
+  info) exit 0;;
+  pull) exit 1;;
+  image)
+    [[ $2 == inspect ]] || exit 1
+    v=$(image_version "$3"); [[ -n $v ]] || { echo "No such image: $3" >&2; exit 1; }
+    printf '%s\n' "$v";;
+  network)
+    case $2 in inspect) echo 172.17.0.1;; ls) :;; *) exit 1;; esac;;
+  ps|volume) :;;
+  compose)
+    shift
+    file=''
+    while (($#)); do
+      case $1 in
+        version) exit 0;;
+        --env-file|--project-directory|-p) shift 2;;
+        -f) file=$2; shift 2;;
+        config) python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$file"; exit 0;;
+        up)
+          python3 -I - "$file" "$state" <<'PY'
+import json,sys
+c=json.load(open(sys.argv[1]))['services']['controller']
+open(sys.argv[2]+'/running-image','w').write(c['image']+'\n')
+open(sys.argv[2]+'/compose.json','w').write(json.dumps(c))
+PY
+          if [[ ! -s $state/server.pid ]] || ! kill -0 "$(cat "$state/server.pid")" 2>/dev/null; then
+            # Do not inherit the installer's lock descriptor.
+            python3 -I "$(dirname "$(readlink -f "$0")")/controller.py" "$state" > "$state/server.log" 2>&1 9>&- &
+            echo $! > "$state/server.pid"
+          fi
+          exit 0;;
+        *) shift;;
+      esac
+    done
+    exit 1;;
+  *) echo "fake docker: unsupported: $*" >&2; exit 1;;
+esac

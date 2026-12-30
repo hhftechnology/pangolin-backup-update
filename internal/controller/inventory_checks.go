@@ -192,6 +192,23 @@ func (e *inventoryEndpoints) probeEnrolledHost(w http.ResponseWriter, r *http.Re
 	return hostObservation{Report: report, ObservedAt: time.Now().UTC()}, true
 }
 
+// errNoMountedEnrollment means the host names no key reference, or its saved
+// address, SSH user or fingerprint no longer matches that enrollment. It is
+// a configuration problem, unlike a key file that cannot be read.
+var errNoMountedEnrollment = errors.New("host has no matching mounted SSH enrollment")
+
+// mountedHostKey reads the operator-mounted key for a host whose saved profile
+// still matches its enrollment exactly. The caller clears the returned bytes.
+func mountedHostKey(h state.Host, enrollments map[string]enrollment, directory string) ([]byte, error) {
+	if h.CredentialRef == "" || !enrolledSource(h, enrollments) {
+		return nil, errNoMountedEnrollment
+	}
+	if directory == "" {
+		directory = "/run/secrets"
+	}
+	return readPreflightKey(directory, h.CredentialRef)
+}
+
 // The operator must keep the mounted secrets directory immutable by the
 // application user. os.Root additionally confines reads to that directory.
 func readPreflightKey(directory, ref string) (key []byte, resultErr error) {

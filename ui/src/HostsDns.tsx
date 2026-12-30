@@ -563,7 +563,7 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
               {host.id === backupHostId && <Banner type="info" title="Backups use this VPS">
                 Changing its address, SSH port, user or fingerprint pauses backups until you confirm them again in Settings, Backups &amp; schedule.
               </Banner>}
-              <HostPrerequisites host={host} report={hostChecks.data?.find(c => c.hostId === host.id)} savedKey={host.id === backupHostId}
+              <HostPrerequisites host={host} report={hostChecks.data?.find(c => c.hostId === host.id)} savedKey={host.id === backupHostId} mountedKey={enrolled}
                 disabled={busy || locked} onChecked={rememberCheck}
                 onUseFolder={folder => void mutate(() => storeHost({ name: host.name, role: host.role, ip: host.ip, sshPort: host.sshPort, sshUser: host.sshUser,
                   hostKeyFingerprint: host.hostKeyFingerprint, credentialRef: host.credentialRef, stackPath: folder,

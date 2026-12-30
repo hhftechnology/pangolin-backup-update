@@ -32,6 +32,48 @@ You never copy scripts to your servers. The dashboard connects over SSH and does
 
 ## Install in 5 minutes
 
+### Guided Linux quickstart
+
+For a fresh Debian or Ubuntu controller installation, the guided installer takes care of the restricted SSH account, the release-matched helper, the controller key, the host fingerprint, and the initial prerequisite check. It does not replace the existing Pangolin installation or enable updates, migration, or scheduled backups.
+
+After a release that includes the installer is published, download **setup_backup_update_manager.sh** and **SHA256SUMS.txt** from that exact release's [release downloads](https://github.com/hhftechnology/pangolin-backup-update/releases). Verify the installer against its published checksum before running it, and review it. Replace vX.Y.Z with the exact release tag. From the directory with both downloads:
+
+```sh
+grep '  ./setup_backup_update_manager.sh$' SHA256SUMS.txt | sha256sum -c -
+```
+
+**Same machine (existing Pangolin VPS):**
+
+```sh
+sudo bash setup_backup_update_manager.sh --version vX.Y.Z
+```
+
+If your Pangolin folder or SSH port is different, add --stack /srv/pangolin or --ssh-port 2222. Docker with Compose v2, curl, OpenSSL, an existing SSH server, Python 3 with SQLite, sudo, OpenSSH tools and standard Debian/Ubuntu utilities must already be installed. To check your options without changing anything, add --check-options; it needs no sudo. The guided path is for a fresh controller; it refuses to overwrite an existing pabu identity or helper. To upgrade a guided install, see **Upgrade a guided install** below. For installations made another way, use the manual setup below.
+
+**Separate controller (recommended for surviving loss of the Pangolin VPS):**
+
+```sh
+sudo bash setup_backup_update_manager.sh --controller --version vX.Y.Z --source-ip YOUR_VPS_IP
+```
+
+The controller generates a dedicated public key and shows the source enrollment command to run on the Pangolin VPS with the same reviewed release script. Paste the independently obtained fingerprint from that VPS back into the waiting controller terminal. The private key never leaves the controller. A private IP is supported when it is reachable from the controller; the exact endpoint is enrolled. For an existing public service address separate from SSH, configure the service IP according to the host setup guide before any migration.
+
+The installer keeps the controller bound to http://127.0.0.1:8088 (or the port you choose). Use an SSH tunnel from another computer. If a host firewall or SSH listen address prevents the controller Docker bridge from reaching SSH, review the exact private source address and port; do not disable the firewall or widen the SSH allowlist indiscriminately. It prints the local command to retrieve the operator password, not the password itself. You can configure private HTTPS separately using the instructions below; do not expose the plain HTTP port or trust arbitrary proxies.
+
+**Finish in the dashboard:** open Settings → Backups & schedule. The installed host is already selected and the mounted SSH key is available without uploading it. Download and verify the private recovery key, save it offline, choose a schedule, activate capture and then run the first backup. Check that the archive is sealed and copy it off the controller. This deliberate recovery-key step is not automated.
+
+The installer preserves its exact setup on a rerun, refuses changed enrollment or existing files, and never rotates private credentials or deletes archives. If interrupted or prerequisites fail, fix the reported problem and run the same command again; do not delete the controller volume or existing keys. For a different source or access scheme, use the manual configuration instructions rather than rerunning with different flags.
+
+**Upgrade a guided install:** download and verify the newer release's **setup_backup_update_manager.sh** as above, then run it with --upgrade and the new version. Add --install-dir if you chose a different folder; every other setting is read from the saved installation, and options that would change it are refused.
+
+```sh
+sudo bash setup_backup_update_manager.sh --upgrade --version vX.Y.Z
+```
+
+On the same machine this replaces pabu-host with the new release's checksum-verified helper and then the controller image, in that order. With a separate controller, it prints the command to run on the Pangolin VPS first (the same script with --enroll --upgrade --version vX.Y.Z) and waits for you to press Enter before switching the controller. Both checks from the install run again: the sudo policy and database read on the VPS, and the controller's version and backup prerequisites. Keys, the operator password, the pinned fingerprint, the sudo rule, the schedule and archives are kept. A hand-edited compose.yml, an older version, or a release on one side and a dev build on the other is refused before anything changes. If an upgrade stops partway, fix the reported problem and run the same command again. A newer controller may update its database, so going back to the earlier release is not supported.
+
+### Manual installation
+
 **1. Make a folder and download the Compose file.**
 
 ```sh
