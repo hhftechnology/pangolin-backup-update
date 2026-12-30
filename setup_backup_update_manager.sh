@@ -23,6 +23,10 @@ Usage: sudo bash setup_backup_update_manager.sh --version vX.Y.Z [options]
   --local-artifacts DIR --image IMAGE
                           Development only: trusted directory containing helper and
                           SHA256SUMS.txt, and an already built matching image
+  --upgrade --version vX.Y.Z
+                          Move an installation made by this script to a newer release.
+                          On the controller it keeps every saved setting; with --enroll
+                          it replaces only pabu-host on the Pangolin VPS
   --yes                   Accept the displayed installation plan (not recovery setup)
   --check-options         Validate the options and print the plan, without root and
                           without changing anything
@@ -30,9 +34,10 @@ HELP
 }
 mode='' version='' stack=/opt/pangolin ssh_port=22 source_ip='' port=8088
 install_dir=/opt/pangolin-backup-quickstart public_key='' artifact_dir='' image='' yes=0 check_only=0
+upgrade=0 given=' '
 set_mode() {
   [[ -z $mode || $mode == "$1" ]] || die 'Choose only one of --same-host, --controller or --enroll.'
-  mode=$1
+  mode=$1 given+="--$1 "
 }
 while (($#)); do
   case "$1" in
@@ -41,9 +46,11 @@ while (($#)); do
     --enroll) set_mode enroll; shift;;
     --yes) yes=1; shift;;
     --check-options) check_only=1; shift;;
+    --upgrade) upgrade=1; shift;;
     --help|-h) usage; exit 0;;
     --version|--stack|--ssh-port|--source-ip|--port|--install-dir|--public-key|--local-artifacts|--image)
       (($# >= 2)) || die "Missing value for $1"
+      given+="$1 "
       case "$1" in
         --version) version=$2;; --stack) stack=$2;; --ssh-port) ssh_port=$2;;
         --source-ip) source_ip=$2;; --port) port=$2;; --install-dir) install_dir=$2;;
@@ -53,7 +60,15 @@ while (($#)); do
     *) die "Unknown option: $1";;
   esac
 done
-mode=${mode:-same-host}
+if (( upgrade )); then
+  # An upgrade keeps the saved installation exactly; only the release changes.
+  for opt in --same-host --controller --stack --ssh-port --source-ip --port --public-key; do
+    [[ $given != *" $opt "* ]] || die "$opt cannot be used with --upgrade; the saved installation settings are kept."
+  done
+  [[ $mode == enroll ]] || mode=upgrade
+else
+  mode=${mode:-same-host}
+fi
 # Every option is checked before root access, the confirmation prompt or any change.
 command -v python3 >/dev/null || die 'Install python3 first.'
 python3 -I - "$stack" "$install_dir" "$port" "$ssh_port" <<'PY' || die 'Invalid options; nothing was changed.'
@@ -84,13 +99,15 @@ fi
 public_key_format() {
   [[ ${#1} -le 160 && $1 =~ ^ssh-ed25519\ [A-Za-z0-9+/]+={0,2}$ ]] || die 'Expected one plain Ed25519 public key (type and base64 only).'
 }
-if [[ $mode == enroll ]]; then
+if [[ $mode == enroll ]] && (( ! upgrade )); then
   public_key_format "$public_key"
 else
   [[ -z $public_key ]] || die '--public-key is only used with --enroll; the controller generates its own key.'
 fi
 if (( check_only )); then
-  say "Options are valid. Plan: $mode; existing stack $stack; release $version."
+  if (( upgrade )) && [[ $mode == enroll ]]; then say "Options are valid. Plan: upgrade pabu-host on this VPS to $version."
+  elif (( upgrade )); then say "Options are valid. Plan: upgrade the installation in $install_dir to $version."
+  else say "Options are valid. Plan: $mode; existing stack $stack; release $version."; fi
   exit 0
 fi
 [[ $EUID == 0 ]] || die 'Run this reviewed script with sudo on the intended Linux host.'
@@ -127,13 +144,68 @@ write_once() {
     rm -f -- "$staged"
   fi
 }
+# Upgrades only: atomically replace a file this script installed earlier.
+# The existing file must still have the mode and owner it was installed with.
+replace_file() {
+  local src=$1 dst=$2 mode=$3 group=$4 staged
+  root_path "$dst"
+  [[ -f $dst && ! -L $dst && $(stat -c '%a:%u:%g' "$dst") == "$mode:0:$group" ]] || die "Expected the installed $dst with mode $mode; nothing was replaced."
+  cmp -s "$src" "$dst" && return 0
+  staged=$(mktemp --tmpdir="$(dirname "$dst")" .pabu-install.XXXXXXXX)
+  if ! install -o root -g "$group" -m "$mode" "$src" "$staged" || ! mv -fT -- "$staged" "$dst"; then
+    rm -f -- "$staged"
+    die "Could not replace $dst."
+  fi
+}
+# read_saved FILE LINES: the root-only record this script wrote, one value a line.
+read_saved() {
+  root_path "$1"
+  [[ -f $1 && ! -L $1 && $(stat -c '%a:%u:%g' "$1") == 600:0:0 ]] || die "No installation made by this script was found ($1). Use the guided install first, or the manual upgrade steps."
+  mapfile -t saved < "$1"
+  (( ${#saved[@]} == $2 )) || die "$1 is not a record this script wrote; nothing was changed."
+}
+# Upgrades go forward only, release to release or dev build to dev build.
+check_upgrade() {
+  python3 -I - "$1" "$2" <<'PY' || die 'Choose a newer release than the one installed; nothing was changed.'
+import re,sys
+old,new=sys.argv[1:]
+r=re.compile(r'v(\d+)\.(\d+)\.(\d+)')
+a,b=r.fullmatch(old),r.fullmatch(new)
+if a and b:
+    if tuple(map(int,b.groups()))<tuple(map(int,a.groups())):
+        sys.exit(f'Installed {old} is newer than {new}; downgrades are not supported.')
+elif not (old.startswith('dev-') and new.startswith('dev-')):
+    sys.exit(f'Cannot upgrade {old} to {new}; upgrade a release to a release, or a dev build to a dev build.')
+PY
+}
+marker=/var/lib/pabu-quickstart-host/plan
 # Confirm before creating any account, privilege or persistent state.
 root_path /run/pabu-quickstart.lock
 exec 9>/run/pabu-quickstart.lock
 flock -n 9 || die 'Another setup is already in progress.'
-say "Plan: $mode; existing stack $stack; release $version."
-[[ $mode == enroll ]] || say "Dashboard: http://127.0.0.1:$port only, in $install_dir."
-say 'This provisions a dedicated SSH identity and narrowly scoped helper. It does not update Pangolin, change DNS, or enable backups.'
+if (( upgrade )); then
+  if [[ $mode == enroll ]]; then
+    read_saved "$marker" 3
+    old_version=${saved[0]} stack=${saved[1]} public_key=${saved[2]}
+    public_key_format "$public_key"
+  else
+    read_saved "$install_dir/plan" 7
+    mode=${saved[0]} old_version=${saved[1]} old_image=${saved[2]} stack=${saved[3]} ssh_port=${saved[4]} port=${saved[5]} source_ip=${saved[6]}
+    [[ $mode == same-host || $mode == controller ]] || die "$install_dir/plan is not a record this script wrote; nothing was changed."
+  fi
+  check_upgrade "$old_version" "$version"
+  say "Plan: upgrade the $mode installation from $old_version to $version; existing stack $stack."
+  case $mode in
+    enroll) say 'This replaces only pabu-host. The pabu account, its key, the sudo rule and the folder list stay as they are.';;
+    same-host) say "This replaces pabu-host on this VPS and the controller image in $install_dir. Saved settings, keys, the schedule and archives are kept.";;
+    controller) say "This replaces the controller image in $install_dir and asks you to upgrade pabu-host on the Pangolin VPS. Saved settings, keys, the schedule and archives are kept.";;
+  esac
+  say "A newer controller may update its database, so going back to $old_version afterwards is not supported."
+else
+  say "Plan: $mode; existing stack $stack; release $version."
+  [[ $mode == enroll ]] || say "Dashboard: http://127.0.0.1:$port only, in $install_dir."
+  say 'This provisions a dedicated SSH identity and narrowly scoped helper. It does not update Pangolin, change DNS, or enable backups.'
+fi
 if (( ! yes )); then
   [[ -t 0 ]] || die 'Use an interactive terminal or explicitly pass --yes after reviewing the plan.'
   read -r -p 'Continue? Type yes: ' reply
@@ -183,13 +255,17 @@ enroll() {
   root_path "$config"
   root_path "$rule"
   printf '%s\n%s\n%s\n' "$version" "$stack" "$public_key" > "$work/host-marker"
-  if [[ ! -e $marker_dir/plan ]]; then
+  if (( upgrade )); then
+    # The VPS must hold this script's enrollment for the same stack and key.
+    read_saved "$marker_dir/plan" 3
+    [[ ${saved[1]} == "$stack" && ${saved[2]} == "$public_key" && ( ${saved[0]} == "$old_version" || ${saved[0]} == "$version" ) ]] || die 'The enrollment on this VPS differs from this installation; nothing was replaced.'
+  elif [[ ! -e $marker_dir/plan ]]; then
     if getent passwd pabu >/dev/null || [[ -e $target || -e $config || -e $rule ]]; then
       die 'An existing pabu account/helper was found. Keep that installation; use the manual enrollment guide.'
     fi
     install -d -o root -g root -m 0755 "$marker_dir"
   fi
-  write_once "$work/host-marker" "$marker_dir/plan" 600 0
+  (( upgrade )) || write_once "$work/host-marker" "$marker_dir/plan" 600 0
   if ! getent passwd pabu >/dev/null; then
     useradd --home-dir "$home" --shell /bin/sh --user-group --no-create-home pabu
   fi
@@ -204,7 +280,7 @@ enroll() {
   printf '%s\n' 'pabu ALL=(root) NOPASSWD: /usr/local/libexec/pabu-host root *' > "$work/sudoers"
   visudo -c >/dev/null
   visudo -cf "$work/sudoers" >/dev/null
-  write_once "$helper" "$target" 755 0
+  if (( upgrade )); then replace_file "$helper" "$target" 755 0; else write_once "$helper" "$target" 755 0; fi
   write_once "$work/root.json" "$config" 644 0
   write_once "$work/sudoers" "$rule" 440 0
   visudo -c >/dev/null
@@ -226,9 +302,16 @@ PY
   write_once "$work/authorized_keys" "$home/.ssh/authorized_keys" 644 0
   fingerprint=$(ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')
   [[ $fingerprint =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || die 'Could not read SSH host fingerprint.'
+  # Record the new release only once its helper passed every check above.
+  if (( upgrade )); then replace_file "$work/host-marker" "$marker_dir/plan" 600 0; fi
 }
 if [[ $mode == enroll ]]; then
   enroll
+  if (( upgrade )); then
+    say "pabu-host is now $version. Host fingerprint (unchanged): $fingerprint"
+    say 'Return to the waiting controller upgrade and press Enter.'
+    exit 0
+  fi
   say "Verified host fingerprint: $fingerprint"
   say 'Return to the waiting controller setup and paste this fingerprint.'
   exit 0
@@ -258,7 +341,8 @@ if [[ ! -e $install_dir/plan ]]; then
 fi
 [[ -d $install_dir && $(stat -c '%a:%u' "$install_dir") == 700:0 ]] || die 'Installation directory must be private and root-owned.'
 printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$mode" "$version" "$image" "$stack" "$ssh_port" "$port" "$source_ip" > "$work/plan"
-write_once "$work/plan" "$install_dir/plan" 600 0
+# An upgrade records the new release only after the new controller passed its checks.
+(( upgrade )) || write_once "$work/plan" "$install_dir/plan" 600 0
 # Never overwrite a private key or regenerate a lost credential for existing state.
 key="$install_dir/ssh-key"
 if [[ ! -e $key ]]; then
@@ -274,12 +358,20 @@ install -m 0600 "$key" "$work/private-key"
 public_key=$(ssh-keygen -y -f "$work/private-key" | awk '{print $1" "$2}')
 validate_public_key "$public_key"
 if [[ $mode == same-host ]]; then
-
   enroll
 else
   if [[ -f $install_dir/enrollment ]]; then
     root_path "$install_dir/enrollment"
     fingerprint=$(cat "$install_dir/enrollment")
+    if (( upgrade )); then
+      # Keep the helper and the controller on one release: upgrade the VPS first.
+      [[ -t 0 ]] || die 'A separate controller upgrade requires an interactive terminal.'
+      say "On the Pangolin VPS, download the $version setup script, verify it, and run:"
+      printf 'sudo bash setup_backup_update_manager.sh --enroll --upgrade --version %q\n' "$version"
+      read -r -p 'Press Enter once it has finished on the VPS: ' _
+    fi
+  elif (( upgrade )); then
+    die 'This installation has no saved enrollment; finish the guided install first.'
   else
     [[ -t 0 ]] || die 'Separate controller enrollment requires an interactive terminal.'
     say 'On the Pangolin VPS, download the same reviewed setup script and run:'
@@ -301,7 +393,8 @@ else
 fi
 if ! [[ $(stat -c '%a:%u:%g' "$token_file") == 640:0:65532 && $(wc -c < "$token_file") == 65 ]] || ! grep -Eq '^[0-9a-f]{64}$' "$token_file"; then die 'Invalid existing operator credential.'; fi
 # JSON is valid YAML. Python serializes all operator input rather than interpolating it into shell or YAML syntax.
-python3 -I - "$image" "$origin" "$port" "$install_dir" "$source_ip" "$ssh_port" "$fingerprint" <<'PY' > "$work/compose.yml"
+render_compose() {
+  python3 -I - "$1" "$origin" "$port" "$install_dir" "$source_ip" "$ssh_port" "$fingerprint" <<'PY'
 import ipaddress,json,sys
 image,origin,port,dir,ip,ssh_port,fp=sys.argv[1:]
 a=ipaddress.ip_address(ip)
@@ -310,7 +403,17 @@ enrollment={'quickstart':{'address':endpoint,'sshUser':'pabu','hostKeyFingerprin
 svc={'image':image,'user':'65532:65532','read_only':True,'cap_drop':['ALL'],'security_opt':['no-new-privileges:true'],'stop_grace_period':'30s','tmpfs':['/tmp:mode=1700,size=128m,noexec,nosuid,nodev'],'environment':{'PABU_LISTEN':':8080','PABU_ALLOW_PRIVATE_BIND':'1','PABU_PUBLIC_ORIGIN':origin,'PABU_OPERATOR_TOKEN_FILE':'/run/secrets/operator_token','PABU_SSH_ENROLLMENTS':json.dumps(enrollment,separators=(',',':'))},'volumes':['controller_state:/data',dir+'/operator_token:/run/secrets/operator_token:ro',dir+'/ssh-key:/run/secrets/quickstart:ro'],'ports':['127.0.0.1:'+port+':8080'],'restart':'unless-stopped'}
 print(json.dumps({'services':{'controller':svc},'volumes':{'controller_state':None}},indent=2))
 PY
-write_once "$work/compose.yml" "$install_dir/compose.yml" 600 0
+}
+render_compose "$image" > "$work/compose.yml"
+if (( upgrade )); then
+  # Only the image may differ: refuse a Compose file someone edited by hand.
+  render_compose "$old_image" > "$work/compose-before.yml"
+  cmp -s "$work/compose-before.yml" "$install_dir/compose.yml" || cmp -s "$work/compose.yml" "$install_dir/compose.yml" ||
+    die "$install_dir/compose.yml was changed after installation; nothing was replaced. Upgrade it by hand."
+  replace_file "$work/compose.yml" "$install_dir/compose.yml" 600 0
+else
+  write_once "$work/compose.yml" "$install_dir/compose.yml" 600 0
+fi
 : > "$work/empty-env"
 write_once "$work/empty-env" "$install_dir/empty.env" 600 0
 compose() { docker compose --env-file "$install_dir/empty.env" --project-directory "$install_dir" -p "$project" -f "$install_dir/compose.yml" "$@"; }
@@ -376,6 +479,12 @@ if not checks['ready']:
     sys.exit('Backup prerequisites are not ready; complete the displayed checks and rerun the installer.')
 print('Pinned SSH and backup prerequisites verified.')
 PY
+if (( upgrade )); then
+  replace_file "$work/plan" "$install_dir/plan" 600 0
+  say "Upgraded from $old_version to $version at $origin. Saved settings, the backup schedule and archives were kept."
+  say 'Open Settings > Backups & schedule and check that the next backup is scheduled.'
+  exit 0
+fi
 say "Dashboard ready at $origin. From another computer, open a private SSH tunnel:"
 say "ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:$port:127.0.0.1:$port YOUR_USER@YOUR_CONTROLLER"
 say "For private HTTPS or Tailscale, use the README access guide; never publish the plain HTTP port."

@@ -60,16 +60,47 @@ refuse 'only used with --enroll' --version v1.0.5 --public-key "$key"
 refuse 'explicit dev version' --version v1.0.5 --local-artifacts /tmp/artifacts --image pabu:dev
 refuse 'explicit dev version' --version dev-abc --local-artifacts relative --image pabu:dev
 refuse 'Invalid image reference' --version dev-abc --local-artifacts /tmp/artifacts --image '-bad'
+refuse 'cannot be used with --upgrade' --upgrade --version v1.0.6 --port 9090
+refuse 'cannot be used with --upgrade' --upgrade --version v1.0.6 --stack /srv/pangolin
+refuse 'cannot be used with --upgrade' --upgrade --version v1.0.6 --source-ip 10.0.0.2
+refuse 'cannot be used with --upgrade' --upgrade --controller --version v1.0.6
+refuse 'cannot be used with --upgrade' --enroll --upgrade --version v1.0.6 --public-key "$key"
+refuse 'Specify an exact released --version' --upgrade --version latest
 
 accept --version v1.0.5
+accept --upgrade --version v1.0.6
+accept --upgrade --version v1.0.6 --install-dir /srv/pabu
+accept --enroll --upgrade --version v1.0.6
+accept --upgrade --version dev-abc124 --local-artifacts /tmp/artifacts --image pabu-test:next
 accept --same-host --version v1.0.5 --stack /srv/pangolin --ssh-port 2222 --port 9090
 accept --controller --version v1.0.5 --source-ip 10.0.0.2 --install-dir /srv/pabu
 accept --controller --version v1.0.5 --source-ip 2001:db8::2
 accept --enroll --version v1.0.5 --public-key "$key"
 accept --version dev-abc123 --local-artifacts /tmp/artifacts --image pabu-test:dev
 
+# Upgrades compare release numbers, not text, and never go back.
+die() { printf 'Setup stopped: %s\n' "$*" >&2; return 1; }
+eval "$(sed -n '/^check_upgrade() {/,/^}/p' "$script")"
+upgrade_case() {
+  local result=refused
+  if (check_upgrade "$1" "$2") 2>/dev/null; then result=allowed; fi
+  if [[ $result != "$3" ]]; then
+    printf 'FAIL: upgrade %s to %s was %s, expected %s\n' "$1" "$2" "$result" "$3" >&2
+    failures=$((failures + 1))
+  fi
+}
+upgrade_case v1.0.5 v1.0.6 allowed
+upgrade_case v1.0.5 v1.0.5 allowed
+upgrade_case v1.2.0 v1.10.0 allowed
+upgrade_case v1.9.9 v2.0.0 allowed
+upgrade_case v1.0.10 v1.0.9 refused
+upgrade_case v2.0.0 v1.9.9 refused
+upgrade_case dev-abc dev-def allowed
+upgrade_case dev-abc v1.0.6 refused
+upgrade_case v1.0.6 dev-abc refused
+
 if ((failures)); then
   echo "FAIL: $failures installer argument cases" >&2
   exit 1
 fi
-echo 'PASS: installer help, valid options and invalid argument refusals'
+echo 'PASS: installer help, valid options, invalid argument refusals and upgrade ordering'
