@@ -162,6 +162,20 @@ func enrolledSource(h state.Host, enrollments map[string]enrollment) bool {
 	return found && p.matches(h, ip)
 }
 
+// mountedKeyHosts lists the hosts whose mounted key the controller will use:
+// each names a key reference and still matches that enrollment exactly, the
+// same rule as mountedHostKey. A host saved before its enrollment changed
+// keeps its reference but is left out, so the dashboard asks for a key.
+func mountedKeyHosts(hosts []state.Host, enrollments map[string]enrollment) []int64 {
+	ids := []int64{}
+	for _, h := range hosts {
+		if h.CredentialRef != "" && enrolledSource(h, enrollments) {
+			ids = append(ids, h.ID)
+		}
+	}
+	return ids
+}
+
 // serviceAddress is the public IPv4 that serves Pangolin on h, or "" when
 // there is none a move may use. An enrolled serviceIPv4 wins; otherwise only a
 // public IPv4 SSH address doubles as the service address. Every host must
@@ -333,10 +347,11 @@ func (e *inventoryEndpoints) hosts(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, struct {
 		Hosts        []state.Host        `json:"hosts"`
 		Refs         []string            `json:"credentialRefs"`
+		Mounted      []int64             `json:"mountedKeyHosts"`
 		Services     map[int64]string    `json:"serviceIpv4"`
 		Observations []state.Observation `json:"observations,omitempty"`
 		LocalHost    string              `json:"localHost,omitempty"`
-	}{hosts, refs, services, obs, localHostAddress(r.Context())})
+	}{hosts, refs, mountedKeyHosts(hosts, e.enrollments), services, obs, localHostAddress(r.Context())})
 }
 
 func (e *inventoryEndpoints) domains(w http.ResponseWriter, r *http.Request) {

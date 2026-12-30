@@ -2,13 +2,13 @@ import { Badge } from './yads/components/Badge'
 import { Card } from './yads/components/Card'
 import { Link } from './yads/components/Link'
 import { Heading, Text } from './yads/components/Text'
-import type { Host } from './hosts-dns-api'
+import { usesMountedKey, type Host } from './hosts-dns-api'
 
-export function MigrationSetup({ source, destination, credentialRefs, mapped }: {
-  source?: Host; destination?: Host; credentialRefs: string[]; mapped: number
+export function MigrationSetup({ source, destination, mountedKeyHosts, mapped }: {
+  source?: Host; destination?: Host; mountedKeyHosts: number[]; mapped: number
 }) {
   function hostStep(host: Host | undefined, role: 'source' | 'destination') {
-    const enrolled = !!host?.credentialRef && credentialRefs.includes(host.credentialRef)
+    const enrolled = usesMountedKey({ mountedKeyHosts }, host)
     return <li className="flex min-w-0 flex-col gap-2">
       <Heading level={4} size="base">{role === 'source' ? '1. Enroll the source VPS' : '2. Enroll the destination VPS'}</Heading>
       <Text color="subtle">{role === 'source'

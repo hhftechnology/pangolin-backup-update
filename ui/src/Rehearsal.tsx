@@ -189,7 +189,7 @@ export function Rehearsal() {
       <Skeleton className="h-10 w-full" />
     </Card> : <>
       <MigrationSetup key={generation + ':' + source + ':' + destination} source={selectedSource}
-        destination={destinationOptions.find(host => host.id === destination)} credentialRefs={inventory.credentialRefs} mapped={records.length} />
+        destination={destinationOptions.find(host => host.id === destination)} mountedKeyHosts={inventory.mountedKeyHosts} mapped={records.length} />
       <Card padding={4} className="gap-3 sm:p-6">
         <form className="flex flex-col gap-4" aria-labelledby="rehearsal-selection-title" onSubmit={submit}>
           <Heading id="rehearsal-selection-title" tabIndex={-1} className="scroll-mt-4" level={3} size="lg">Choose the hosts and records</Heading>
