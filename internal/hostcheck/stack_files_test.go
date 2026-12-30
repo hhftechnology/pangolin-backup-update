@@ -69,6 +69,27 @@ func TestProbeOpensTheDatabase(t *testing.T) {
 	if facts := probeLayout(t, []string{"docker-compose.yml"}, "{}"); facts["db_open"] != "" {
 		t.Fatalf("missing database reported as %q", facts["db_open"])
 	}
+	// A healthy database that a writer keeps locked is busy, not damaged.
+	locked := func(stack string) {
+		valid(stack)
+		path := filepath.Join(stack, "config", "db", "db.sqlite")
+		hold := exec.Command("python3", "-I", "-c", "import sqlite3,sys,time; d=sqlite3.connect(sys.argv[1],isolation_level=None); d.execute('begin exclusive'); print('locked',flush=True); time.sleep(60)", path)
+		out, err := hold.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := hold.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = hold.Process.Kill(); _ = hold.Wait() })
+		line := make([]byte, 7)
+		if _, err := out.Read(line); err != nil || string(line[:6]) != "locked" {
+			t.Fatalf("lock holder did not start: %q %v", line, err)
+		}
+	}
+	if facts := probeLayoutWith(t, []string{"docker-compose.yml"}, "{}", locked); facts["db_open"] != "busy" {
+		t.Fatalf("locked database: %v", facts)
+	}
 }
 
 func TestEvaluateRefusesStackWithoutConfigFile(t *testing.T) {
@@ -120,6 +141,14 @@ func TestEvaluateRefusesStackWithoutConfigFile(t *testing.T) {
 	if r := Evaluate(f, "pabu"); r.Features[Backups].Ready || !strings.Contains(strings.Join(r.Missing(Backups), " "), "database") {
 		t.Fatalf("damaged database: %+v", r.Features[Backups])
 	}
+	// A database a writer kept locked is not ready, and the advice is to retry.
+	f["db"], f["db_open"] = "readable", "busy"
+	for _, c := range Evaluate(f, "pabu").Features[Upgrades].Checks {
+		if c.ID == "db" && (c.OK || !strings.Contains(c.Detail, "locked") || !strings.Contains(c.Fix, "check again") || strings.Contains(c.Fix, "damaged")) {
+			t.Fatalf("locked database: %+v", c)
+		}
+	}
+	f["db_open"] = "bad"
 	// A database the SSH user can't read keeps the access diagnostic, even
 	// though the probe could not open it either.
 	f["db"] = "unreadable"

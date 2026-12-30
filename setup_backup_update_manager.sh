@@ -455,17 +455,25 @@ if (( ! upgrade )) && [[ ! -e $verified && -e $install_dir/plan ]]; then
   if [[ ${saved[0]} == "$mode" && ${saved[1]} == "$version" && ${saved[2]} == "$image" && ${saved[3]} == "$stack" && ${saved[5]} == "$port" ]]; then
     unverified=1
     # Only the SSH address, port and fingerprint may change: a Compose file
-    # edited since the first run is refused, not overwritten.
+    # edited since an earlier run is refused, not overwritten. The baseline is
+    # the file regenerated from its own SSH endpoint, so a run that stopped
+    # after saving the plan or enrollment but before Compose can still resume.
     if [[ -e $install_dir/compose.yml ]]; then
       root_path "$install_dir/compose.yml"
-      [[ -f $install_dir/enrollment ]] && root_path "$install_dir/enrollment"
+      mapfile -t endpoint < <(python3 -I - "$install_dir/compose.yml" <<'PY' 2>/dev/null
+import ipaddress,json,sys
+e=json.loads(json.load(open(sys.argv[1]))['services']['controller']['environment']['PABU_SSH_ENROLLMENTS'])['quickstart']
+host,port=e['address'].rsplit(':',1)
+print(ipaddress.ip_address(host.strip('[]'))); print(int(port)); print(e['hostKeyFingerprint'])
+PY
+)
+      edited="$install_dir/compose.yml was changed after an earlier run; nothing was replaced. Put back the generated file, then run the same command again."
+      (( ${#endpoint[@]} == 3 )) || die "$edited"
       keep=("$source_ip" "$ssh_port" "${fingerprint:-}")
-      origin="http://127.0.0.1:$port" source_ip=${saved[6]} ssh_port=${saved[4]}
-      fingerprint=$(cat "$install_dir/enrollment" 2>/dev/null || true)
-      render_compose "$image" > "$work/compose-first.yml"
+      origin="http://127.0.0.1:$port" source_ip=${endpoint[0]} ssh_port=${endpoint[1]} fingerprint=${endpoint[2]}
+      render_compose "$image" > "$work/compose-before.yml"
       source_ip=${keep[0]} ssh_port=${keep[1]} fingerprint=${keep[2]}
-      cmp -s "$work/compose-first.yml" "$install_dir/compose.yml" ||
-        die "$install_dir/compose.yml was changed after the first run; nothing was replaced. Put back the generated file, then run the same command again."
+      cmp -s "$work/compose-before.yml" "$install_dir/compose.yml" || die "$edited"
     fi
   fi
 fi
