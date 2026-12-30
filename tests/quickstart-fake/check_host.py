@@ -26,9 +26,11 @@ def crashed(kind, value, trace):
 sys.excepthook = crashed
 
 
-scan = subprocess.run(["ssh-keyscan", "-T", "5", "-t", "ed25519", "-p", port, "127.0.0.1"],
-                      capture_output=True, text=True).stdout.split()
-if len(scan) < 3:
+# Newer OpenSSH also prints the server's banner as a "#" line.
+lines = subprocess.run(["ssh-keyscan", "-T", "5", "-t", "ed25519", "-p", port, "127.0.0.1"],
+                       capture_output=True, text=True).stdout.splitlines()
+scan = next((l.split() for l in lines if not l.startswith("#") and len(l.split()) >= 3), [])
+if not scan:
     done(False, "unreachable", f"The controller's network could not reach SSH at {address}.")
 shown = "SHA256:" + base64.b64encode(hashlib.sha256(base64.b64decode(scan[2])).digest()).decode().rstrip("=")
 if shown != pin:
