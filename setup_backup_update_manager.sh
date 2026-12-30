@@ -261,6 +261,30 @@ PY
   (cd "$work" && sha256sum --strict -c checksum)
   helper="$work/$file"
 }
+# Upgrades: refuse unless the file is exactly what this script installed.
+same_file() {
+  root_path "$2"
+  if ! [[ -f $2 && ! -L $2 && $(stat -c '%a:%u:%g' "$2") == "$3:0:$4" ]] || ! cmp -s "$1" "$2"; then
+    die "Existing file differs: $2. Nothing was replaced."
+  fi
+}
+# Actual allowlisted read-only database probe; no administrative root shell.
+helper_ready() {
+  [[ $(runuser -u pabu -- sudo -n /usr/local/libexec/pabu-host root sqlite-probe "$stack" 2>/dev/null) == ready ]]
+}
+# Check the effective sudo policy for pabu, not just the one file we created.
+check_sudo_policy() {
+  if runuser -u pabu -- sudo -n true >/dev/null 2>&1; then die 'The dedicated account has unexpected unrestricted sudo.'; fi
+  policy=$(LC_ALL=C sudo -l -U pabu) || die 'Could not read the effective sudo policy for pabu; SSH authorization was not added.'
+  printf '%s\n' "$policy" > "$work/effective-sudo"
+  python3 -I - "$work/effective-sudo" <<'PY'
+import sys
+lines=open(sys.argv[1],encoding='utf-8').read().splitlines()
+head=next((i for i,l in enumerate(lines) if l.startswith('User pabu may run the following commands')),None)
+if head is None or [l.strip() for l in lines[head+1:] if l.strip()] != ['(root) NOPASSWD: /usr/local/libexec/pabu-host root *']:
+    sys.exit('Unexpected effective sudo policy for pabu; SSH authorization was not added.')
+PY
+}
 enroll() {
   local marker_dir=/var/lib/pabu-quickstart-host home=/var/lib/pabu-quickstart-host/home
   local target=/usr/local/libexec/pabu-host config=/etc/pabu-host/root.json rule=/etc/sudoers.d/pangolin-backup
@@ -289,37 +313,44 @@ enroll() {
   fi
   (( upgrade )) || write_once "$work/host-marker" "$marker_dir/plan" 600 0
   if ! getent passwd pabu >/dev/null; then
+    (( ! upgrade )) || die 'The pabu account is missing; nothing was replaced.'
     useradd --home-dir "$home" --shell /bin/sh --user-group --no-create-home pabu
   fi
   [[ $(getent passwd pabu | cut -d: -f6-7) == "$home:/bin/sh" && $(id -u pabu) != 0 && $(id -G pabu) == "$(id -g pabu)" ]] || die 'Existing account does not match the restricted installer identity.'
   [[ $(passwd -S pabu | awk '{print $2}') == L ]] || die 'The dedicated account must be password locked.'
-  root_path "$home"; root_path "$home/.ssh"; install -d -o root -g root -m 0755 "$home" "$home/.ssh"
+  root_path "$home"; root_path "$home/.ssh"
+  (( upgrade )) || install -d -o root -g root -m 0755 "$home" "$home/.ssh"
   printf 'restrict %s\n' "$public_key" > "$work/authorized_keys"
 
-  [[ -d /usr/local/libexec ]] || install -d -o root -g root -m 0755 /usr/local/libexec
-  [[ -d /etc/pabu-host ]] || install -d -o root -g root -m 0755 /etc/pabu-host
   python3 -I -c 'import json,sys; print(json.dumps({"stacks":[sys.argv[1]]},separators=(",",":")))' "$stack" > "$work/root.json"
   printf '%s\n' 'pabu ALL=(root) NOPASSWD: /usr/local/libexec/pabu-host root *' > "$work/sudoers"
   visudo -c >/dev/null
   visudo -cf "$work/sudoers" >/dev/null
-  if (( upgrade )); then replace_file "$helper" "$target" 755 0; else write_once "$helper" "$target" 755 0; fi
-  write_once "$work/root.json" "$config" 644 0
-  write_once "$work/sudoers" "$rule" 440 0
-  visudo -c >/dev/null
-  # Actual allowlisted read-only database probe; no administrative root shell.
-  [[ $(runuser -u pabu -- sudo -n "$target" root sqlite-probe "$stack") == ready ]] || die 'Restricted helper did not open the Pangolin database.'
-  if runuser -u pabu -- sudo -n true >/dev/null 2>&1; then die 'The dedicated account has unexpected unrestricted sudo.'; fi
-  # Check the effective sudo policy, not just the one file we created. Refuse
-  # other global/user grants before authorizing the new SSH public key.
-  policy=$(LC_ALL=C sudo -l -U pabu) || die 'Could not read the effective sudo policy for pabu; SSH authorization was not added.'
-  printf '%s\n' "$policy" > "$work/effective-sudo"
-  python3 -I - "$work/effective-sudo" <<'PY'
-import sys
-lines=open(sys.argv[1],encoding='utf-8').read().splitlines()
-head=next((i for i,l in enumerate(lines) if l.startswith('User pabu may run the following commands')),None)
-if head is None or [l.strip() for l in lines[head+1:] if l.strip()] != ['(root) NOPASSWD: /usr/local/libexec/pabu-host root *']:
-    sys.exit('Unexpected effective sudo policy for pabu; SSH authorization was not added.')
-PY
+  if (( upgrade )); then
+    # Everything an upgrade keeps is checked before pabu-host is replaced, so
+    # a refusal leaves the helper and its release record as they were.
+    same_file "$work/root.json" "$config" 644 0
+    same_file "$work/sudoers" "$rule" 440 0
+    same_file "$work/authorized_keys" "$home/.ssh/authorized_keys" 644 0
+    check_sudo_policy
+    [[ -f $target && ! -L $target ]] || die "Expected the installed $target; nothing was replaced."
+    install -m 0700 "$target" "$work/previous-helper"
+    replace_file "$helper" "$target" 755 0
+    if ! helper_ready; then
+      replace_file "$work/previous-helper" "$target" 755 0
+      die 'The new pabu-host did not pass its checks, so the earlier one was put back. Nothing else was changed.'
+    fi
+  else
+    [[ -d /usr/local/libexec ]] || install -d -o root -g root -m 0755 /usr/local/libexec
+    [[ -d /etc/pabu-host ]] || install -d -o root -g root -m 0755 /etc/pabu-host
+    write_once "$helper" "$target" 755 0
+    write_once "$work/root.json" "$config" 644 0
+    write_once "$work/sudoers" "$rule" 440 0
+    visudo -c >/dev/null
+    helper_ready || die 'Restricted helper did not open the Pangolin database.'
+    # Refuse other global/user grants before authorizing the new SSH public key.
+    check_sudo_policy
+  fi
   # Public key is root-controlled and readable by sshd after switching user.
   write_once "$work/authorized_keys" "$home/.ssh/authorized_keys" 644 0
   fingerprint=$(ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')
@@ -372,6 +403,11 @@ if (( upgrade )); then
   root_path "$install_dir/enrollment"
   fingerprint=$(cat "$install_dir/enrollment")
   check_upgrade_compose
+  : > "$work/empty-env"
+  same_file "$work/empty-env" "$install_dir/empty.env" 600 0
+  if [[ $mode == same-host ]] && [[ $(ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}') != "$fingerprint" ]]; then
+    die "This VPS's SSH host key is not the one pinned at installation; nothing was replaced."
+  fi
 fi
 # Never overwrite a private key or regenerate a lost credential for existing state.
 key="$install_dir/ssh-key"
@@ -387,6 +423,16 @@ chown 0:65532 "$key"; chmod 640 "$key"
 install -m 0600 "$key" "$work/private-key"
 public_key=$(ssh-keygen -y -f "$work/private-key" | awk '{print $1" "$2}')
 validate_public_key "$public_key"
+# The operator credential is checked before anything on the VPS changes.
+token_file="$install_dir/operator_token"
+if [[ ! -e $token_file ]]; then
+  [[ ! -e $install_dir/compose.yml ]] || die 'Existing operator credential is missing; restore it first.'
+  openssl rand -hex 32 > "$work/operator_token"
+  write_once "$work/operator_token" "$token_file" 640 65532
+else
+  root_path "$token_file"
+fi
+if ! [[ $(stat -c '%a:%u:%g' "$token_file") == 640:0:65532 && $(wc -c < "$token_file") == 65 ]] || ! grep -Eq '^[0-9a-f]{64}$' "$token_file"; then die 'Invalid existing operator credential.'; fi
 if [[ $mode == same-host ]]; then
   enroll
 else
@@ -412,15 +458,6 @@ fi
 [[ $fingerprint =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || die 'Enter the verified SHA256 host fingerprint.'
 printf '%s\n' "$fingerprint" > "$work/enrollment"
 write_once "$work/enrollment" "$install_dir/enrollment" 600 0
-token_file="$install_dir/operator_token"
-if [[ ! -e $token_file ]]; then
-  [[ ! -e $install_dir/compose.yml ]] || die 'Existing operator credential is missing; restore it first.'
-  openssl rand -hex 32 > "$work/operator_token"
-  write_once "$work/operator_token" "$token_file" 640 65532
-else
-  root_path "$token_file"
-fi
-if ! [[ $(stat -c '%a:%u:%g' "$token_file") == 640:0:65532 && $(wc -c < "$token_file") == 65 ]] || ! grep -Eq '^[0-9a-f]{64}$' "$token_file"; then die 'Invalid existing operator credential.'; fi
 render_compose "$image" > "$work/compose.yml"
 if (( upgrade )); then
   check_upgrade_compose

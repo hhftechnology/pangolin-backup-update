@@ -197,8 +197,8 @@ jobs:
       - name: Cold restore real Pangolin on an internal network
         timeout-minutes: 12
         run: bash tests/pangolin-cold-restore.sh "$RUNNER_TEMP/pabu-amd64"
-      - name: Guided installer enrollment on a disposable Debian image
-        timeout-minutes: 10
+      - name: Guided installer enrollment on disposable Debian and Ubuntu images
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           # Root inside a throwaway container with no network: the safe
@@ -208,14 +208,20 @@ jobs:
           trap 'rm -rf -- "$lab"' EXIT
           cp "$RUNNER_TEMP/pabu-host-amd64" "$lab/pabu-host-linux-amd64"
           (cd "$lab" && sha256sum ./pabu-host-linux-amd64 > SHA256SUMS.txt)
-          docker build --pull -t pabu-quickstart-lab:ci - <<'DOCKERFILE'
-          FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
+          for base in \
+            docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
+            docker.io/library/ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09; do
+            docker build --pull --build-arg "BASE=$base" -t pabu-quickstart-lab:ci - <<'DOCKERFILE'
+          ARG BASE
+          FROM ${BASE}
           RUN apt-get update \
            && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
               python3 sudo openssh-server openssh-client passwd util-linux coreutils curl openssl \
            && rm -rf /var/lib/apt/lists/*
           DOCKERFILE
-          bash tests/quickstart-enrollment-smoke.sh pabu-quickstart-lab:ci "$lab" "dev-${GITHUB_SHA::12}"
+            echo "Installer fixture on $base"
+            bash tests/quickstart-enrollment-smoke.sh pabu-quickstart-lab:ci "$lab" "dev-${GITHUB_SHA::12}"
+          done
 
       - name: Package verified images and Linux downloads
         if: github.event_name == 'push'

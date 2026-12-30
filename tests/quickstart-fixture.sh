@@ -40,6 +40,14 @@ make_next() {
   upgraded=(--local-artifacts "$next_dir" --image pabu-test:next)
 }
 probe() { [[ $(runuser -u pabu -- sudo -n "$target" root sqlite-probe /opt/pangolin) == ready ]] || fail 'helper probe failed'; }
+# A refused upgrade must leave every installed piece exactly as it was.
+state() { sha256sum "$target" "$marker" "$@" 2>/dev/null; [[ ! -f /run/pabu-fake/running-image ]] || cat /run/pabu-fake/running-image; }
+refused_unchanged() {
+  local want=$1 before; shift
+  before=$(state "${watched[@]}")
+  expect_refused "$want" "$@"
+  [[ $(state "${watched[@]}") == "$before" ]] || fail "refusal '$want' changed the installation"
+}
 
 ssh-keygen -qt ed25519 -N '' -f /tmp/controller-key
 pub=$(awk '{print $1" "$2}' /tmp/controller-key.pub)
@@ -72,10 +80,20 @@ case $mode in
     [[ $(sha256sum /var/lib/pabu-quickstart-host/home/.ssh/authorized_keys /etc/sudoers.d/pangolin-backup /etc/pabu-host/root.json) == "$keys" ]] || fail 'key, sudo rule or folder list changed'
     probe
     expect_ok --enroll --upgrade --version "$next" "${upgraded[@]}" --yes
+    # From the installed release, each refusal leaves helper and record as they were.
+    cp "$lab/artifacts/$helper_file" "$target"; printf '%s\n%s\n%s\n' "$version" /opt/pangolin "$pub" > "$marker"
+    watched=(/etc/pabu-host/root.json /etc/sudoers.d/pangolin-backup)
     printf 'ALL ALL=(root) NOPASSWD: /bin/false\n' > /etc/sudoers.d/lab-unsafe
     chmod 440 /etc/sudoers.d/lab-unsafe
-    expect_refused 'Unexpected effective sudo policy' --enroll --upgrade --version "$next" "${upgraded[@]}" --yes
-    echo 'PASS: source helper upgraded in place; key, sudo rule and folder list kept';;
+    refused_unchanged 'Unexpected effective sudo policy' --enroll --upgrade --version "$next" "${upgraded[@]}" --yes
+    rm /etc/sudoers.d/lab-unsafe
+    cp -p /etc/pabu-host/root.json /tmp/root.json
+    printf '{"stacks":["/opt/pangolin","/srv/other"]}\n' > /etc/pabu-host/root.json
+    refused_unchanged 'Existing file differs: /etc/pabu-host/root.json' --enroll --upgrade --version "$next" "${upgraded[@]}" --yes
+    cp -p /tmp/root.json /etc/pabu-host/root.json
+    expect_ok --enroll --upgrade --version "$next" "${upgraded[@]}" --yes
+    cmp -s "$next_dir/$helper_file" "$target" || fail 'helper not replaced after the refusals were fixed'
+    echo 'PASS: source helper upgraded in place; key, sudo rule and folder list kept; refusals changed nothing';;
   same-host-upgrade)
     make_next
     fake=/run/pabu-fake
@@ -99,12 +117,24 @@ case $mode in
     before=$(sha256sum "$dir/ssh-key" "$dir/operator_token" "$dir/enrollment" /var/lib/pabu-quickstart-host/home/.ssh/authorized_keys)
     cp -p "$dir/plan" /tmp/plan-before
     cp -p "$dir/compose.yml" /tmp/compose-before
+    # Each refusal comes before any change: pabu-host, both release records,
+    # Compose and the running controller all stay on the installed release.
+    watched=("$dir/compose.yml" "$dir/plan" "$dir/enrollment" "$dir/operator_token" /etc/pabu-host/root.json /etc/sudoers.d/pangolin-backup)
     sed -i 's/unless-stopped/always/' "$dir/compose.yml"
-    expect_refused 'was changed after installation' --upgrade --version "$next" "${upgraded[@]}" --yes
-    # Refused before anything changed: pabu-host and its release record stay on the installed release.
-    cmp -s "$lab/artifacts/$helper_file" "$target" || fail 'refused upgrade replaced pabu-host'
-    [[ $(head -1 "$marker") == "$version" ]] || fail 'refused upgrade advanced the host release record'
+    refused_unchanged 'was changed after installation' --upgrade --version "$next" "${upgraded[@]}" --yes
     cat /tmp/compose-before > "$dir/compose.yml"
+    mv "$dir/operator_token" /tmp/operator_token
+    refused_unchanged 'Existing operator credential is missing' --upgrade --version "$next" "${upgraded[@]}" --yes
+    mv /tmp/operator_token "$dir/operator_token"
+    printf 'ALL ALL=(root) NOPASSWD: /bin/false\n' > /etc/sudoers.d/lab-unsafe
+    chmod 440 /etc/sudoers.d/lab-unsafe
+    refused_unchanged 'Unexpected effective sudo policy' --upgrade --version "$next" "${upgraded[@]}" --yes
+    rm /etc/sudoers.d/lab-unsafe
+    cp -p /etc/pabu-host/root.json /tmp/root.json
+    printf '{"stacks":["/opt/pangolin","/srv/other"]}\n' > /etc/pabu-host/root.json
+    refused_unchanged 'Existing file differs: /etc/pabu-host/root.json' --upgrade --version "$next" "${upgraded[@]}" --yes
+    cp -p /tmp/root.json /etc/pabu-host/root.json
+    [[ $(head -1 "$marker") == "$version" && $(cat "$fake/running-image") == pabu-test:dev ]] || fail 'a refusal advanced the release'
     expect_refused 'Cannot upgrade' --upgrade --version v9.9.9 --yes
     # A host renamed in the dashboard is still the installed host.
     python3 -I -c 'import json,sys; p=sys.argv[1]; h=json.load(open(p)); h[0]["name"]="Production"; open(p,"w").write(json.dumps(h))' "$fake/hosts.json"
