@@ -29,6 +29,8 @@ const (
 	maxNamedOrigins   = 300
 )
 
+const loopbackWithTrustedProxies = "PABU_TRUSTED_PROXIES is set, so the loopback Compose port is not accepted for this step. Open the dashboard through your HTTPS proxy, or remove PABU_TRUSTED_PROXIES."
+
 // privateReviewRefusal says why a request may not use the private steps
 // (host checks, notification setup, managed updates and moves), or returns
 // "" when it may. Sign-in only checks the Origin header, so an operator who
@@ -38,6 +40,12 @@ func (e *settingsEndpoints) privateReviewRefusal(r *http.Request) string {
 	trustedPeer := ipInPrefixes(peer, e.trustedProxies)
 	if trustedPeer {
 		forwarded := r.Header.Values("X-Forwarded-For")
+		// Docker's port forwarding delivers the loopback port (an SSH tunnel,
+		// say) from the gateway, which may be the trusted proxy. No forwarding
+		// header and a loopback Host means the proxy was not used at all.
+		if len(forwarded) == 0 && loopbackHost(r.Host) && len(r.Header.Values("Forwarded")) == 0 {
+			return loopbackWithTrustedProxies
+		}
 		if len(forwarded) != 1 {
 			return fmt.Sprintf("The trusted proxy at %s must send exactly one X-Forwarded-For header.", peer)
 		}
@@ -80,7 +88,7 @@ func (e *settingsEndpoints) privateReviewRefusal(r *http.Request) string {
 		return ""
 	}
 	if len(e.trustedProxies) > 0 && loopbackHost(r.Host) {
-		return "PABU_TRUSTED_PROXIES is set, so the loopback Compose port is not accepted for this step. Open the dashboard through your HTTPS proxy, or remove PABU_TRUSTED_PROXIES."
+		return loopbackWithTrustedProxies
 	}
 	return "Open the dashboard over HTTPS, or at a loopback address on the controller's own machine."
 }
