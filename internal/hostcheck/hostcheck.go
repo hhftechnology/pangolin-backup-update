@@ -120,8 +120,15 @@ elif [ -n "$R" ] && $R test -f "$db"; then v db sudo
 elif [ -e "$db" ]; then v db unreadable
 else v db missing; fi
 if [ -f "$db" ] || { [ -n "$R" ] && $R test -f "$db"; }; then
-  if $R python3 -I -c 'import sqlite3,sys; c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True); c.execute("select count(*) from sqlite_master").fetchone()' "$db" >/dev/null 2>&1; then v db_open ok
-  elif $R python3 -I -c 'import sqlite3' >/dev/null 2>&1; then v db_open bad; fi
+  # ok, busy (locked by a writer for a while) or bad (not a database it can read).
+  db_open=$($R python3 -I -c 'import sqlite3,sys
+try:
+  c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True,timeout=3); c.execute("select count(*) from sqlite_master").fetchone(); print("ok")
+except sqlite3.OperationalError as e:
+  print("busy" if "locked" in str(e) or "busy" in str(e) else "bad")
+except Exception:
+  print("bad")' "$db" 2>/dev/null) || db_open=
+  case $db_open in ok|busy|bad) v db_open "$db_open";; esac
 fi
 cfg="$d/config/config.yml"
 if $R test -L "$cfg"; then v config_file link
@@ -563,10 +570,17 @@ func Evaluate(f Facts, user string) Result {
 	}
 	// Only a database the SSH user can read is called damaged; an unreadable
 	// one keeps its access diagnostic and the helper fix.
-	if f["db_open"] == "bad" && db.OK {
+	switch {
+	case !db.OK:
+	case f["db_open"] == "bad":
 		db.OK = false
 		db.Detail = dir + "/config/db/db.sqlite is not a SQLite database the backup can open"
 		db.Fix = "Check that this Pangolin uses SQLite and that the file isn't damaged, then check again."
+	case f["db_open"] == "busy":
+		// A writer held the lock for the whole wait; the file itself may be fine.
+		db.OK = false
+		db.Detail = dir + "/config/db/db.sqlite stayed locked by another process, so it could not be read just now"
+		db.Fix = "Wait for Pangolin to finish what it is writing, then check again. If it stays locked, restart Pangolin."
 	}
 	write := Check{ID: "stack_write", Label: "Stack folder is writable", OK: f["stack_write"] == "ok" || f["stack_write"] == "sudo"}
 	if !write.OK {
