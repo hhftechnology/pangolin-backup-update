@@ -11,6 +11,9 @@ mode=$1 version=$2 lab=${PABU_LAB:-/lab}
 next="$version-next"
 setup="$lab/setup.sh"
 test ! -e /var/run/docker.sock
+# With no network, sudo's lookup of the container's own name can stall.
+name=$(cat /proc/sys/kernel/hostname)
+grep -qw "$name" /etc/hosts || printf '127.0.1.1 %s\n' "$name" >> /etc/hosts
 mkdir -p /opt/pangolin/config/db /run/sshd
 printf 'services:\n  pangolin:\n    image: alpine:3.23\n' > /opt/pangolin/docker-compose.yml
 printf 'app:\n  dashboard_url: https://pangolin.example\n' > /opt/pangolin/config/config.yml

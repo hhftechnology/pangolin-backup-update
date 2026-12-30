@@ -18,6 +18,14 @@ def done(ok, reason, message, version=""):
     sys.exit(0 if ok else 1)
 
 
+def crashed(kind, value, trace):
+    # Name the fixture's own failure in the installer's output.
+    done(False, "failed", f"fake check-host failed: {kind.__name__}: {value}")
+
+
+sys.excepthook = crashed
+
+
 scan = subprocess.run(["ssh-keyscan", "-T", "5", "-t", "ed25519", "-p", port, "127.0.0.1"],
                       capture_output=True, text=True).stdout.split()
 if len(scan) < 3:
@@ -33,10 +41,13 @@ try:
     key = os.path.join(work, "key")
     shutil.copyfile(key_path, key)
     os.chmod(key, 0o600)
-    r = subprocess.run(["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
-                        "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=" + known,
-                        "-p", port, user + "@127.0.0.1", "sudo -n /usr/local/libexec/pabu-host root version"],
-                       capture_output=True, text=True, timeout=20)
+    try:
+        r = subprocess.run(["ssh", "-i", key, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+                            "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=" + known,
+                            "-p", port, user + "@127.0.0.1", "sudo -n /usr/local/libexec/pabu-host root version"],
+                           capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        done(False, "timeout", f"SSH at {address} did not finish answering in time.")
 finally:
     shutil.rmtree(work)
 if r.returncode == 255:
