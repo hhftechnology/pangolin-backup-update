@@ -317,18 +317,30 @@ compose() { docker compose --env-file "$install_dir/empty.env" --project-directo
 compose config --quiet
 compose up -d
 # Pass authentication through curl's stdin (no secret in process args or stdout).
+# api ROUTE OUTPUT [curl options] writes the answer to OUTPUT. On a refusal it
+# sets api_error to the HTTP status and the controller's own reason.
 api() {
-  local route=$1; shift
-  printf 'user = "operator:%s"\n' "$(cat "$token_file")" | curl -q --config - --noproxy '*' --max-time 35 --silent --show-error --fail -H "Origin: $origin" -H 'Content-Type: application/json' "$@" "$origin/api/v1/$route"
+  local route=$1 out=$2 code; shift 2
+  api_error='the controller did not answer'
+  code=$(printf 'user = "operator:%s"\n' "$(cat "$token_file")" | curl -q --config - --noproxy 127.0.0.1 --max-time 35 --silent --show-error -o "$out" -w '%{http_code}' -H "Origin: $origin" -H 'Content-Type: application/json' "$@" "$origin/api/v1/$route") || return 1
+  [[ $code == 2[0-9][0-9] ]] && return 0
+  api_error="HTTP $code: $(python3 -I - "$out" <<'PY'
+import json,sys
+try: reason=str(json.load(open(sys.argv[1],encoding='utf-8')).get('error',''))
+except (OSError,ValueError,AttributeError): reason=''
+print(''.join(c for c in reason if c.isprintable())[:300] or 'no reason given')
+PY
+)"
+  return 1
 }
 ready=0
 for ((i=0;i<40;i++)); do
-  if api overview > "$work/overview" 2>/dev/null; then ready=1; break; fi
+  if api overview "$work/overview" 2>/dev/null; then ready=1; break; fi
   sleep 1
 done
 (( ready )) || die 'Controller is not ready. Check Compose status; no existing state was deleted.'
 python3 -I -c 'import json,sys; assert json.load(open(sys.argv[1]))["version"]==sys.argv[2]' "$work/overview" "$version" || die 'Running controller version differs.'
-api hosts > "$work/hosts.json"
+api hosts "$work/hosts.json" || die "Could not list saved hosts ($api_error)."
 python3 -I - "$source_ip" "$ssh_port" "$fingerprint" "$stack" <<'PY' > "$work/host.json"
 import json,sys
 ip,port,fp,stack=sys.argv[1:]
@@ -339,21 +351,21 @@ import json,sys
 hosts=json.load(open(sys.argv[1]))['hosts']; desired=json.load(open(sys.argv[2]))
 matching=[h for h in hosts if h.get('credentialRef')=='quickstart']
 if not matching:
-    if hosts: sys.exit('An existing inventory is present; refusing automatic changes.')
+    if hosts: sys.exit('Setup stopped: an existing inventory is present; refusing automatic changes.')
     print('new')
 elif len(matching)==1 and all(matching[0].get(k)==v for k,v in desired.items()):
     print(matching[0]['id'])
-else: sys.exit('Saved host differs; refusing to overwrite it.')
+else: sys.exit('Setup stopped: the saved host differs; refusing to overwrite it.')
 PY
 )
 if [[ $existing == new ]]; then
-  api hosts -X POST --data-binary "@$work/host.json" > "$work/saved.json"
+  api hosts "$work/saved.json" -X POST --data-binary "@$work/host.json" || die "The controller did not save the Pangolin host ($api_error)."
 else
   python3 -I -c 'import json,sys; print(json.dumps(next(h for h in json.load(open(sys.argv[1]))["hosts"] if h["id"]==int(sys.argv[2]))))' "$work/hosts.json" "$existing" > "$work/saved.json"
 fi
 host_id=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$work/saved.json")
 python3 -I -c 'import json,sys; print(json.dumps({"revision":json.load(open(sys.argv[1]))["revision"],"privateKey":""}))' "$work/saved.json" > "$work/check.json"
-api "hosts/$host_id/prerequisites" -X POST --data-binary "@$work/check.json" > "$work/report.json" || die 'Could not verify the pinned SSH host. Check the address, port, verified fingerprint, and whether the controller Docker network can reach SSH. Do not open SSH broadly or disable your firewall.'
+api "hosts/$host_id/prerequisites" "$work/report.json" -X POST --data-binary "@$work/check.json" || die "Could not verify the pinned SSH host ($api_error). Check the address, port, verified fingerprint, and whether the controller Docker network can reach SSH. Do not open SSH broadly or disable your firewall."
 python3 -I - "$work/report.json" <<'PY'
 import json,sys
 report=json.load(open(sys.argv[1]))
