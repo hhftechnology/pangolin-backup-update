@@ -106,6 +106,8 @@ case $mode in
     [[ $(head -1 "$marker") == "$version" ]] || fail 'refused upgrade advanced the host release record'
     cat /tmp/compose-before > "$dir/compose.yml"
     expect_refused 'Cannot upgrade' --upgrade --version v9.9.9 --yes
+    # A host renamed in the dashboard is still the installed host.
+    python3 -I -c 'import json,sys; p=sys.argv[1]; h=json.load(open(p)); h[0]["name"]="Production"; open(p,"w").write(json.dumps(h))' "$fake/hosts.json"
     expect_ok --upgrade --version "$next" "${upgraded[@]}" --yes
     grep -Fq "Upgraded from $version to $next" <<< "$out" || fail 'no upgrade summary'
     cmp -s "$next_dir/$helper_file" "$target" || fail 'helper not replaced'
