@@ -48,7 +48,7 @@ grep '  ./setup_backup_update_manager.sh$' SHA256SUMS.txt | sha256sum -c -
 sudo bash setup_backup_update_manager.sh --version vX.Y.Z
 ```
 
-If your Pangolin folder or SSH port is different, add --stack /srv/pangolin or --ssh-port 2222. Docker with Compose v2, curl, OpenSSL, an existing SSH server, Python 3 with SQLite, sudo, OpenSSH tools and standard Debian/Ubuntu utilities must already be installed. To check your options without changing anything, add --check-options; it needs no sudo. The guided path is for a fresh controller; it refuses to overwrite an existing pabu identity or helper. For upgrades and other installations, use the manual setup below.
+If your Pangolin folder or SSH port is different, add --stack /srv/pangolin or --ssh-port 2222. Docker with Compose v2, curl, OpenSSL, an existing SSH server, Python 3 with SQLite, sudo, OpenSSH tools and standard Debian/Ubuntu utilities must already be installed. To check your options without changing anything, add --check-options; it needs no sudo. The guided path is for a fresh controller; it refuses to overwrite an existing pabu identity or helper. To upgrade a guided install, see **Upgrade a guided install** below. For installations made another way, use the manual setup below.
 
 **Separate controller (recommended for surviving loss of the Pangolin VPS):**
 
@@ -62,7 +62,15 @@ The installer keeps the controller bound to http://127.0.0.1:8088 (or the port y
 
 **Finish in the dashboard:** open Settings → Backups & schedule. The installed host is already selected and the mounted SSH key is available without uploading it. Download and verify the private recovery key, save it offline, choose a schedule, activate capture and then run the first backup. Check that the archive is sealed and copy it off the controller. This deliberate recovery-key step is not automated.
 
-The installer preserves its exact setup on a rerun, refuses changed enrollment or existing files, and never rotates private credentials or deletes archives. If interrupted or prerequisites fail, fix the reported problem and run the same command again; do not delete the controller volume or existing keys. For a different source, version, or access scheme, use the manual configuration instructions rather than rerunning with different flags.
+The installer preserves its exact setup on a rerun, refuses changed enrollment or existing files, and never rotates private credentials or deletes archives. If interrupted or prerequisites fail, fix the reported problem and run the same command again; do not delete the controller volume or existing keys. For a different source or access scheme, use the manual configuration instructions rather than rerunning with different flags.
+
+**Upgrade a guided install:** download and verify the newer release's **setup_backup_update_manager.sh** as above, then run it with --upgrade and the new version. Add --install-dir if you chose a different folder; every other setting is read from the saved installation, and options that would change it are refused.
+
+```sh
+sudo bash setup_backup_update_manager.sh --upgrade --version vX.Y.Z
+```
+
+On the same machine this replaces pabu-host with the new release's checksum-verified helper and then the controller image, in that order. With a separate controller, it prints the command to run on the Pangolin VPS first (the same script with --enroll --upgrade --version vX.Y.Z) and waits for you to press Enter before switching the controller. Both checks from the install run again: the sudo policy and database read on the VPS, and the controller's version and backup prerequisites. Keys, the operator password, the pinned fingerprint, the sudo rule, the schedule and archives are kept. A hand-edited compose.yml, an older version, or a release on one side and a dev build on the other is refused before anything changes. If an upgrade stops partway, fix the reported problem and run the same command again. A newer controller may update its database, so going back to the earlier release is not supported.
 
 ### Manual installation
 
