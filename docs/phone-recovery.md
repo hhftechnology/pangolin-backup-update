@@ -18,11 +18,21 @@ Use [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) to pr
 
    Substitute your host's real tailnet hostname. If Serve uses a nonstandard HTTPS port, include it in the origin. Leave Compose's published binding at `127.0.0.1`; don't attach a public reverse-proxy route.
 
-   Serve is a TLS proxy in front of the controller, so the controller must also trust it, as in [HTTPS in front](../README.md#open-the-dashboard-from-another-computer). Print the preview's Compose network gateway, the address the controller sees Serve at, then start the preview again with both settings, using the address it printed:
+   Serve is a TLS proxy in front of the controller, so the controller must also trust it, as in [HTTPS in front](../README.md#open-the-dashboard-from-another-computer). Print the preview's Compose network gateway, the address the controller sees Serve at:
 
    ```sh
    docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$(docker compose -f compose.example.yml ps -q controller)"
-   PABU_PUBLIC_ORIGIN=https://backup-controller.example.ts.net PABU_TRUSTED_PROXIES=172.18.0.1 docker compose -f compose.example.yml up --build -d
+   ```
+
+   Then save both settings in `.env` beside `compose.example.yml`, using the address it printed, so every later Compose command keeps them, and start the preview again:
+
+   ```sh
+   PABU_PUBLIC_ORIGIN=https://backup-controller.example.ts.net
+   PABU_TRUSTED_PROXIES=172.18.0.1
+   ```
+
+   ```sh
+   docker compose -f compose.example.yml up --build -d
    ```
 
    Without `PABU_TRUSTED_PROXIES`, sign-in works but host checks, notification setup and managed updates are refused, and the controller logs a warning at startup.
