@@ -71,8 +71,9 @@ else
 fi
 # Every option is checked before root access, the confirmation prompt or any change.
 command -v python3 >/dev/null || die 'Install python3 first.'
-python3 -I - "$stack" "$install_dir" "$port" "$ssh_port" <<'PY' || die 'Invalid options; nothing was changed.'
+python3 -I - "$upgrade" "$stack" "$install_dir" "$port" "$ssh_port" <<'PY' || die 'Invalid options; nothing was changed.'
 import re,sys
+upgrade=sys.argv.pop(1)=='1'
 for p in sys.argv[1:3]:
     if len(p)>200 or not re.fullmatch(r'(/[A-Za-z0-9._-]+){2,}',p) or any(x in ('.','..') or x.startswith('-') for x in p.split('/')[1:]):
         sys.exit('Use normalized absolute stack and installation paths.')
@@ -81,7 +82,8 @@ for p in sys.argv[3:]:
         sys.exit('Ports must be plain integers from 1 to 65535.')
 if not sys.argv[2].startswith(("/opt/","/srv/")):
     sys.exit("Install the controller under /opt or /srv.")
-if sys.argv[1] == sys.argv[2] or sys.argv[2].startswith(sys.argv[1]+'/') or sys.argv[1].startswith(sys.argv[2]+'/'):
+# An upgrade checks the overlap once it has read the saved Pangolin folder.
+if not upgrade and (sys.argv[1] == sys.argv[2] or sys.argv[2].startswith(sys.argv[1]+'/') or sys.argv[1].startswith(sys.argv[2]+'/')):
     sys.exit('Dashboard installation must be separate from the Pangolin folder.')
 PY
 if [[ -z $artifact_dir ]]; then
@@ -211,6 +213,7 @@ if (( upgrade )); then
     read_saved "$install_dir/plan" 7
     mode=${saved[0]} old_version=${saved[1]} old_image=${saved[2]} stack=${saved[3]} ssh_port=${saved[4]} port=${saved[5]} source_ip=${saved[6]}
     [[ $mode == same-host || $mode == controller ]] || die "$install_dir/plan is not a record this script wrote; nothing was changed."
+    [[ $stack != "$install_dir" && $install_dir != "$stack"/* && $stack != "$install_dir"/* ]] || die 'Dashboard installation must be separate from the Pangolin folder.'
   fi
   check_upgrade "$old_version" "$version"
   say "Plan: upgrade the $mode installation from $old_version to $version; existing stack $stack."
