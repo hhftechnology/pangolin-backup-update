@@ -223,9 +223,13 @@ case $mode in
     printf '# operator edit\n' >> "$dir/compose.yml"
     watched=("$dir/compose.yml" "$dir/plan" "$dir/enrollment")
     before=$(state "${watched[@]}")
-    tty_refused 'compose.yml was changed after the first run' "$vps"$'\n' --controller --source-ip 10.0.0.6 --ssh-port 22 --version "$version" "${release[@]}" --yes
+    tty_refused 'compose.yml was changed after an earlier run' "$vps"$'\n' --controller --source-ip 10.0.0.6 --ssh-port 22 --version "$version" "${release[@]}" --yes
     [[ $(state "${watched[@]}") == "$before" ]] || fail 'refused rerun changed the installation'
     cp -p /tmp/compose.yml "$dir/compose.yml"
+    # A rerun that saved a corrected address, then stopped at a malformed
+    # fingerprint before rewriting Compose, can still be finished.
+    tty_refused 'Enter the verified SHA256 host fingerprint' $'not-a-fingerprint\n' --controller --source-ip 10.0.0.9 --ssh-port 22 --version "$version" "${release[@]}" --yes
+    if [[ $(sed -n 7p "$dir/plan") != 10.0.0.9 ]] || ! cmp -s /tmp/compose.yml "$dir/compose.yml"; then fail 'expected the saved plan and an untouched Compose file'; fi
     # ... and the rerun asks again, so the right one can be entered, with a
     # corrected address too, since nothing has been verified yet.
     ctl=(--controller --source-ip 10.0.0.6 --ssh-port 22 --version "$version" "${release[@]}" --yes)
