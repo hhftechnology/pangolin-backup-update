@@ -25,7 +25,7 @@ import (
 )
 
 func command(ctx context.Context, args []string, out io.Writer) error {
-	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, verify-staged-https, verify-route-parity, probe-staged-pangolin, boot-rescue, check-upstream, service-inventory, discover-updates, plan-update, recheck-update, rehearse-sqlite-update, prepare-https-rescue, rehearse-https-rescue, stage-enrolled-rescue, serve-enrolled-rescue, verify-enrolled-rescue, operator-token, healthcheck, check-config, or doctor"
+	const usage = "expected archive, stage-pangolin-sqlite, host-preflight, check-host, verify-staged-https, verify-route-parity, probe-staged-pangolin, boot-rescue, check-upstream, service-inventory, discover-updates, plan-update, recheck-update, rehearse-sqlite-update, prepare-https-rescue, rehearse-https-rescue, stage-enrolled-rescue, serve-enrolled-rescue, verify-enrolled-rescue, operator-token, healthcheck, check-config, or doctor"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -51,6 +51,8 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 		return archiveCommand(ctx, args[1:], out)
 	case "stage-pangolin-sqlite":
 		return stagePangolinSQLite(ctx, args[1:], out)
+	case "check-host":
+		return checkHost(ctx, args[1:], out)
 	case "host-preflight":
 		return hostPreflight(ctx, args[1:], out)
 	case "verify-route-parity":
