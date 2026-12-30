@@ -193,11 +193,18 @@ print(json.dumps({'name':project,'services':{'controller':svc},'volumes':{'contr
 PY
 }
 # Upgrades: only the image may differ, so a hand-edited Compose file is refused.
+# A file that is ours but names a third image is left by an upgrade to that
+# image that stopped before the plan was saved; that one is named instead.
 check_upgrade_compose() {
+  local found
   render_compose "$old_image" > "$work/compose-before.yml"
   render_compose "$image" > "$work/compose.yml"
-  cmp -s "$work/compose-before.yml" "$install_dir/compose.yml" || cmp -s "$work/compose.yml" "$install_dir/compose.yml" ||
-    die "$install_dir/compose.yml was changed after installation; nothing was replaced. Upgrade it by hand."
+  cmp -s "$work/compose-before.yml" "$install_dir/compose.yml" || cmp -s "$work/compose.yml" "$install_dir/compose.yml" && return 0
+  found=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["services"]["controller"]["image"])' "$install_dir/compose.yml" 2>/dev/null) || found=
+  if [[ $found =~ ^[a-zA-Z0-9][a-zA-Z0-9._/@:-]+$ ]] && render_compose "$found" > "$work/compose-found.yml" && cmp -s "$work/compose-found.yml" "$install_dir/compose.yml"; then
+    die "$install_dir/compose.yml already runs $found, so an earlier --upgrade to that release stopped partway; nothing was replaced. Run that upgrade again first, then upgrade to $version."
+  fi
+  die "$install_dir/compose.yml was changed after installation; nothing was replaced. Upgrade it by hand."
 }
 # check_host: sign in from the controller's Docker network with the pinned
 # fingerprint and the controller key, and compare pabu-host's release with
@@ -356,7 +363,9 @@ enroll() {
   if (( upgrade )); then
     # The VPS must hold this script's enrollment for the same stack and key.
     read_saved "$marker_dir/plan" 3
-    [[ ${saved[1]} == "$stack" && ${saved[2]} == "$public_key" && ( ${saved[0]} == "$old_version" || ${saved[0]} == "$version" ) ]] || die 'The enrollment on this VPS differs from this installation; nothing was replaced.'
+    [[ ${saved[1]} == "$stack" && ${saved[2]} == "$public_key" ]] || die 'The enrollment on this VPS differs from this installation; nothing was replaced.'
+    [[ ${saved[0]} == "$old_version" || ${saved[0]} == "$version" ]] ||
+      die "pabu-host on this VPS is already at ${saved[0]}, so an earlier --upgrade to that release stopped partway; nothing was replaced. Run that upgrade again first, then upgrade to $version."
   elif [[ ! -e $marker_dir/plan ]]; then
     host_collision
     install -d -o root -g root -m 0755 "$marker_dir"
