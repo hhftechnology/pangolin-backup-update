@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ApiError, isRecord, isValidDateStamp, isValidSha256, isValidStageId, parseProblem, signInOriginMessage } from '../api'
+import { ApiError, isRecord, isValidDateStamp, isValidSha256, isValidStageId, MAX_PROBLEM_LENGTH, parseProblem, signInOriginMessage } from '../api'
 
 describe('api helpers', () => {
   it('validates stage IDs, date stamps, and sha256 digests', () => {
@@ -35,6 +35,16 @@ describe('api helpers', () => {
     expect(parsed.message).toBe('Host profile modified elsewhere')
     expect(parsed.reason).toBe('revision_conflict')
     expect(parsed.expectedOrigin).toBe('https://backup.example.test')
+  })
+
+  it('shows a long private-step refusal and falls back only past the limit', async () => {
+    const refusal = 'Check hosts from the private controller origin. The controller sees this request as http://' + 'a'.repeat(120) +
+      '.example.test, not https://' + 'a'.repeat(120) + '.example.test. Behind an HTTPS proxy, set PABU_TRUSTED_PROXIES to 172.18.0.1.'
+    expect(refusal.length).toBeGreaterThan(240)
+    const shown = await parseProblem(new Response(JSON.stringify({ error: refusal }), { status: 403 }), 'fallback')
+    expect(shown.message).toBe(refusal)
+    const tooLong = await parseProblem(new Response(JSON.stringify({ error: 'x'.repeat(MAX_PROBLEM_LENGTH + 1) }), { status: 403 }), 'fallback')
+    expect(tooLong.message).toBe('fallback')
   })
 
   it('explains a sign-in refused for the page address', () => {
