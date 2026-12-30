@@ -12,6 +12,12 @@ import (
 // docker that reports Compose version and config.
 func probeLayout(t *testing.T, files []string, config string) Facts {
 	t.Helper()
+	return probeLayoutWith(t, files, config, nil)
+}
+
+// probeLayoutWith runs prepare on the fake Pangolin folder before the probe.
+func probeLayoutWith(t *testing.T, files []string, config string, prepare func(stack string)) Facts {
+	t.Helper()
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no POSIX shell")
@@ -47,6 +53,9 @@ esac`
 		if err := os.WriteFile(filepath.Join(stack, name), []byte("services: {}\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if prepare != nil {
+		prepare(stack)
 	}
 	config = strings.ReplaceAll(config, "STACK", stack)
 	if err := os.WriteFile(filepath.Join(dir, "compose-config.json"), []byte(config), 0o600); err != nil {

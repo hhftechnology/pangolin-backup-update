@@ -13,6 +13,7 @@ setup="$lab/setup.sh"
 test ! -e /var/run/docker.sock
 mkdir -p /opt/pangolin/config/db /run/sshd
 printf 'services:\n  pangolin:\n    image: alpine:3.23\n' > /opt/pangolin/docker-compose.yml
+printf 'app:\n  dashboard_url: https://pangolin.example\n' > /opt/pangolin/config/config.yml
 python3 -I -c 'import sqlite3; d=sqlite3.connect("/opt/pangolin/config/db/db.sqlite"); d.execute("create table if not exists marker (x int)"); d.commit(); d.close()'
 ssh-keygen -A >/dev/null
 case $(uname -m) in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; esac
@@ -62,6 +63,22 @@ case $mode in
     expect_refused 'Unexpected effective sudo policy' --enroll --public-key "$pub" --version "$version" "${release[@]}" --yes
     test ! -e /var/lib/pabu-quickstart-host/home/.ssh/authorized_keys
     echo 'PASS: extra global sudo grant refused before key authorization';;
+  incomplete)
+    # A stack without the files a backup copies is refused before any change.
+    mv /opt/pangolin/config/config.yml /tmp/config.yml
+    expect_refused '/opt/pangolin/config/config.yml was not found' --enroll --public-key "$pub" --version "$version" "${release[@]}" --yes
+    ln -s /tmp/config.yml /opt/pangolin/config/config.yml
+    expect_refused '/opt/pangolin/config/config.yml is a symbolic link' --enroll --public-key "$pub" --version "$version" "${release[@]}" --yes
+    rm /opt/pangolin/config/config.yml
+    printf 'not a database\n' > /tmp/garbage
+    cp /opt/pangolin/config/db/db.sqlite /tmp/db.sqlite
+    cp /tmp/garbage /opt/pangolin/config/db/db.sqlite
+    cp /tmp/config.yml /opt/pangolin/config/config.yml
+    expect_refused 'Restricted helper did not open the Pangolin database' --enroll --public-key "$pub" --version "$version" "${release[@]}" --yes
+    test ! -e /var/lib/pabu-quickstart-host/home/.ssh/authorized_keys || fail 'key authorized for a damaged database'
+    cp /tmp/db.sqlite /opt/pangolin/config/db/db.sqlite
+    expect_ok --enroll --public-key "$pub" --version "$version" "${release[@]}" --yes
+    echo 'PASS: missing or linked config.yml and a damaged database refused; corrected rerun enrolled';;
   existing)
     useradd pabu
     expect_refused 'existing pabu account/helper' --enroll --public-key "$pub" --version "$version" "${release[@]}" --yes
