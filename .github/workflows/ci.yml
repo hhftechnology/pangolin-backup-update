@@ -57,6 +57,7 @@ jobs:
         run: |
           set -euo pipefail
           test -f ui/pnpm-lock.yaml
+          bash .github/scripts/check-tracked-artifacts.sh
           legacy=$(git ls-files -- ':(glob)**/package-lock.json' ':(glob)**/npm-shrinkwrap.json' ':(glob)**/yarn.lock' ':(glob)**/bun.lock' ':(glob)**/bun.lockb')
           test -z "$legacy" || { printf 'Unexpected lockfiles:\n%s\n' "$legacy"; exit 1; }
           if git grep -nIE '(^|[[:space:];&|`])n(pm|px)[[:space:]]' -- .github/workflows Dockerfile README.md docs; then
