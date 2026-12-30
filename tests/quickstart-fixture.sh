@@ -112,7 +112,27 @@ case $mode in
     useradd pabu
     expect_refused 'existing pabu account/helper' --enroll --public-key "$pub" --version "$version" "${release[@]}" --yes
     test ! -e "$target"
-    echo 'PASS: existing account not adopted';;
+    # A same-host install refuses the account before it creates the controller
+    # folder or any credential (plan, operator password, SSH key).
+    make_next
+    fake_setup
+    dir=/opt/pangolin-backup-quickstart
+    expect_refused 'existing pabu account/helper' --version "$version" "${release[@]}" --yes
+    [[ ! -e $dir && ! -e $marker && ! -e $target ]] || fail 'refused install left a folder, marker or helper'
+    made=$(find / -xdev \( -name operator_token -o -name 'ssh-key' -o -name 'ssh-key.pub' \) -print 2>/dev/null || true)
+    [[ -z $made ]] || fail "refused install generated credentials: $made"
+    # A helper left by another installation is refused the same way.
+    userdel pabu
+    install -D -m 0755 /bin/true "$target"
+    expect_refused 'existing pabu account/helper' --version "$version" "${release[@]}" --yes
+    [[ ! -e $dir ]] || fail 'refused install created the controller folder'
+    # Pending files from an earlier run of this script are kept, not removed.
+    install -d -m 0700 "$dir"
+    printf 'pending\n' > "$dir/operator_token"
+    before=$(sha256sum "$dir/operator_token")
+    expect_refused 'existing pabu account/helper' --version "$version" "${release[@]}" --yes
+    [[ $(sha256sum "$dir/operator_token") == "$before" && $(find "$dir" -mindepth 1 | wc -l) == 1 ]] || fail 'refusal changed pending controller state'
+    echo 'PASS: existing account or helper refused before any controller folder or credential';;
   enroll-upgrade)
     make_next
     expect_refused 'No installation made by this script' --enroll --upgrade --version "$next" "${upgraded[@]}" --yes
