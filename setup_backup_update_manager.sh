@@ -261,6 +261,18 @@ PY
   (cd "$work" && sha256sum --strict -c checksum)
   helper="$work/$file"
 }
+# Backups copy these three files, so a stack without any of them is refused
+# before anything is installed, not by the first backup.
+check_stack() {
+  local need
+  root_path "$stack"
+  [[ ! -L $stack/config && ! -L $stack/config/db ]] || die 'Database path must not contain symbolic links.'
+  for need in docker-compose.yml config/config.yml config/db/db.sqlite; do
+    [[ ! -L $stack/$need ]] || die "$stack/$need is a symbolic link; backups copy only real files. Expected a standard SQLite Pangolin stack."
+    [[ -f $stack/$need ]] || die "$stack/$need was not found. Expected a standard SQLite Pangolin stack (docker-compose.yml, config/config.yml and config/db/db.sqlite)."
+  done
+  root_path "$stack/docker-compose.yml"
+}
 # Upgrades: refuse unless the file is exactly what this script installed.
 same_file() {
   root_path "$2"
@@ -289,10 +301,7 @@ enroll() {
   local marker_dir=/var/lib/pabu-quickstart-host home=/var/lib/pabu-quickstart-host/home
   local target=/usr/local/libexec/pabu-host config=/etc/pabu-host/root.json rule=/etc/sudoers.d/pangolin-backup
   for cmd in useradd getent visudo runuser sudo passwd id; do command -v "$cmd" >/dev/null || die "Install $cmd first."; done
-  root_path "$stack"
-  [[ -f $stack/docker-compose.yml && ! -L $stack/docker-compose.yml && -f $stack/config/db/db.sqlite ]] || die 'Expected a standard SQLite Pangolin stack (docker-compose.yml and config/db/db.sqlite).'
-  root_path "$stack/docker-compose.yml"
-  [[ ! -L $stack/config && ! -L $stack/config/db && ! -L $stack/config/db/db.sqlite ]] || die 'Database path must not contain symbolic links.'
+  check_stack
   [[ -f /etc/ssh/ssh_host_ed25519_key.pub ]] || die 'Existing SSH Ed25519 host key is required.'
   validate_public_key "$public_key"
   fetch_helper
@@ -369,6 +378,7 @@ if [[ $mode == enroll ]]; then
   say 'Return to the waiting controller setup and paste this fingerprint.'
   exit 0
 fi
+[[ $mode != same-host ]] || check_stack
 for cmd in docker curl openssl; do command -v "$cmd" >/dev/null || die "Install $cmd first."; done
 docker() { command docker --host unix:///var/run/docker.sock "$@"; }
 unset DOCKER_HOST DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
