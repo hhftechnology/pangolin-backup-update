@@ -93,12 +93,17 @@ case $mode in
     expect_refused 'No installation made by this script' --upgrade --version "$next" "${upgraded[@]}" --yes
     expect_ok --version "$version" "${release[@]}" --yes
     grep -Fq 'Pinned SSH and backup prerequisites verified.' <<< "$out" || fail 'install did not verify prerequisites'
+    # Plain docker compose commands in the folder must find the installed project.
+    python3 -I -c 'import json,sys; assert json.load(open(sys.argv[1]))["name"].startswith("pabu-quickstart-")' "$dir/compose.yml" || fail 'compose.yml has no project name'
     expect_ok --version "$version" "${release[@]}" --yes
     before=$(sha256sum "$dir/ssh-key" "$dir/operator_token" "$dir/enrollment" /var/lib/pabu-quickstart-host/home/.ssh/authorized_keys)
     cp -p "$dir/plan" /tmp/plan-before
     cp -p "$dir/compose.yml" /tmp/compose-before
     sed -i 's/unless-stopped/always/' "$dir/compose.yml"
     expect_refused 'was changed after installation' --upgrade --version "$next" "${upgraded[@]}" --yes
+    # Refused before anything changed: pabu-host and its release record stay on the installed release.
+    cmp -s "$lab/artifacts/$helper_file" "$target" || fail 'refused upgrade replaced pabu-host'
+    [[ $(head -1 "$marker") == "$version" ]] || fail 'refused upgrade advanced the host release record'
     cat /tmp/compose-before > "$dir/compose.yml"
     expect_refused 'Cannot upgrade' --upgrade --version v9.9.9 --yes
     expect_ok --upgrade --version "$next" "${upgraded[@]}" --yes

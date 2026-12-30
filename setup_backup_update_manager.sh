@@ -178,6 +178,25 @@ elif not (old.startswith('dev-') and new.startswith('dev-')):
     sys.exit(f'Cannot upgrade {old} to {new}; upgrade a release to a release, or a dev build to a dev build.')
 PY
 }
+# JSON is valid YAML. Python serializes all operator input rather than interpolating it into shell or YAML syntax.
+render_compose() {
+  python3 -I - "$1" "$project" "$origin" "$port" "$install_dir" "$source_ip" "$ssh_port" "$fingerprint" <<'PY'
+import ipaddress,json,sys
+image,project,origin,port,dir,ip,ssh_port,fp=sys.argv[1:]
+a=ipaddress.ip_address(ip)
+endpoint=f'[{a}]:{ssh_port}' if a.version==6 else f'{a}:{ssh_port}'
+enrollment={'quickstart':{'address':endpoint,'sshUser':'pabu','hostKeyFingerprint':fp}}
+svc={'image':image,'user':'65532:65532','read_only':True,'cap_drop':['ALL'],'security_opt':['no-new-privileges:true'],'stop_grace_period':'30s','tmpfs':['/tmp:mode=1700,size=128m,noexec,nosuid,nodev'],'environment':{'PABU_LISTEN':':8080','PABU_ALLOW_PRIVATE_BIND':'1','PABU_PUBLIC_ORIGIN':origin,'PABU_OPERATOR_TOKEN_FILE':'/run/secrets/operator_token','PABU_SSH_ENROLLMENTS':json.dumps(enrollment,separators=(',',':'))},'volumes':['controller_state:/data',dir+'/operator_token:/run/secrets/operator_token:ro',dir+'/ssh-key:/run/secrets/quickstart:ro'],'ports':['127.0.0.1:'+port+':8080'],'restart':'unless-stopped'}
+print(json.dumps({'name':project,'services':{'controller':svc},'volumes':{'controller_state':None}},indent=2))
+PY
+}
+# Upgrades: only the image may differ, so a hand-edited Compose file is refused.
+check_upgrade_compose() {
+  render_compose "$old_image" > "$work/compose-before.yml"
+  render_compose "$image" > "$work/compose.yml"
+  cmp -s "$work/compose-before.yml" "$install_dir/compose.yml" || cmp -s "$work/compose.yml" "$install_dir/compose.yml" ||
+    die "$install_dir/compose.yml was changed after installation; nothing was replaced. Upgrade it by hand."
+}
 marker=/var/lib/pabu-quickstart-host/plan
 # Confirm before creating any account, privilege or persistent state.
 root_path /run/pabu-quickstart.lock
@@ -343,6 +362,14 @@ fi
 printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$mode" "$version" "$image" "$stack" "$ssh_port" "$port" "$source_ip" > "$work/plan"
 # An upgrade records the new release only after the new controller passed its checks.
 (( upgrade )) || write_once "$work/plan" "$install_dir/plan" 600 0
+origin="http://127.0.0.1:$port"
+if (( upgrade )); then
+  # Check the saved Compose file before anything is replaced, pabu-host included.
+  [[ -f $install_dir/enrollment ]] || die 'This installation has no saved enrollment; finish the guided install first.'
+  root_path "$install_dir/enrollment"
+  fingerprint=$(cat "$install_dir/enrollment")
+  check_upgrade_compose
+fi
 # Never overwrite a private key or regenerate a lost credential for existing state.
 key="$install_dir/ssh-key"
 if [[ ! -e $key ]]; then
@@ -382,7 +409,6 @@ fi
 [[ $fingerprint =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || die 'Enter the verified SHA256 host fingerprint.'
 printf '%s\n' "$fingerprint" > "$work/enrollment"
 write_once "$work/enrollment" "$install_dir/enrollment" 600 0
-origin="http://127.0.0.1:$port"
 token_file="$install_dir/operator_token"
 if [[ ! -e $token_file ]]; then
   [[ ! -e $install_dir/compose.yml ]] || die 'Existing operator credential is missing; restore it first.'
@@ -392,24 +418,9 @@ else
   root_path "$token_file"
 fi
 if ! [[ $(stat -c '%a:%u:%g' "$token_file") == 640:0:65532 && $(wc -c < "$token_file") == 65 ]] || ! grep -Eq '^[0-9a-f]{64}$' "$token_file"; then die 'Invalid existing operator credential.'; fi
-# JSON is valid YAML. Python serializes all operator input rather than interpolating it into shell or YAML syntax.
-render_compose() {
-  python3 -I - "$1" "$origin" "$port" "$install_dir" "$source_ip" "$ssh_port" "$fingerprint" <<'PY'
-import ipaddress,json,sys
-image,origin,port,dir,ip,ssh_port,fp=sys.argv[1:]
-a=ipaddress.ip_address(ip)
-endpoint=f'[{a}]:{ssh_port}' if a.version==6 else f'{a}:{ssh_port}'
-enrollment={'quickstart':{'address':endpoint,'sshUser':'pabu','hostKeyFingerprint':fp}}
-svc={'image':image,'user':'65532:65532','read_only':True,'cap_drop':['ALL'],'security_opt':['no-new-privileges:true'],'stop_grace_period':'30s','tmpfs':['/tmp:mode=1700,size=128m,noexec,nosuid,nodev'],'environment':{'PABU_LISTEN':':8080','PABU_ALLOW_PRIVATE_BIND':'1','PABU_PUBLIC_ORIGIN':origin,'PABU_OPERATOR_TOKEN_FILE':'/run/secrets/operator_token','PABU_SSH_ENROLLMENTS':json.dumps(enrollment,separators=(',',':'))},'volumes':['controller_state:/data',dir+'/operator_token:/run/secrets/operator_token:ro',dir+'/ssh-key:/run/secrets/quickstart:ro'],'ports':['127.0.0.1:'+port+':8080'],'restart':'unless-stopped'}
-print(json.dumps({'services':{'controller':svc},'volumes':{'controller_state':None}},indent=2))
-PY
-}
 render_compose "$image" > "$work/compose.yml"
 if (( upgrade )); then
-  # Only the image may differ: refuse a Compose file someone edited by hand.
-  render_compose "$old_image" > "$work/compose-before.yml"
-  cmp -s "$work/compose-before.yml" "$install_dir/compose.yml" || cmp -s "$work/compose.yml" "$install_dir/compose.yml" ||
-    die "$install_dir/compose.yml was changed after installation; nothing was replaced. Upgrade it by hand."
+  check_upgrade_compose
   replace_file "$work/compose.yml" "$install_dir/compose.yml" 600 0
 else
   write_once "$work/compose.yml" "$install_dir/compose.yml" 600 0
