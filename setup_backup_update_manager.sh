@@ -361,7 +361,15 @@ enroll() {
   [[ $(getent passwd pabu | cut -d: -f6-7) == "$home:/bin/sh" && $(id -u pabu) != 0 && $(id -G pabu) == "$(id -g pabu)" ]] || die 'Existing account does not match the restricted installer identity.'
   [[ $(passwd -S pabu | awk '{print $2}') == L ]] || die 'The dedicated account must be password locked.'
   root_path "$home"; root_path "$home/.ssh"
-  (( upgrade )) || install -d -o root -g root -m 0755 "$home" "$home/.ssh"
+  if (( upgrade )); then
+    # sshd reads authorized_keys as pabu, so both folders must stay as a fresh
+    # install made them; a tightened folder would lock the controller out.
+    for dir in "$home" "$home/.ssh"; do
+      [[ -d $dir && ! -L $dir && $(stat -c '%a:%u:%g' "$dir") == 755:0:0 ]] || die "$dir must be a folder with mode 0755 owned by root, as the installer made it; nothing was replaced."
+    done
+  else
+    install -d -o root -g root -m 0755 "$home" "$home/.ssh"
+  fi
   printf 'restrict %s\n' "$public_key" > "$work/authorized_keys"
 
   python3 -I -c 'import json,sys; print(json.dumps({"stacks":[sys.argv[1]]},separators=(",",":")))' "$stack" > "$work/root.json"

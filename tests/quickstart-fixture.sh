@@ -137,6 +137,12 @@ case $mode in
     printf '{"stacks":["/opt/pangolin","/srv/other"]}\n' > /etc/pabu-host/root.json
     refused_unchanged 'Existing file differs: /etc/pabu-host/root.json' --enroll --upgrade --version "$next" "${upgraded[@]}" --yes
     cp -p /tmp/root.json /etc/pabu-host/root.json
+    chmod 0700 /var/lib/pabu-quickstart-host/home/.ssh
+    refused_unchanged '/var/lib/pabu-quickstart-host/home/.ssh must be a folder with mode 0755' --enroll --upgrade --version "$next" "${upgraded[@]}" --yes
+    chmod 0755 /var/lib/pabu-quickstart-host/home/.ssh
+    chmod 0700 /var/lib/pabu-quickstart-host/home
+    refused_unchanged '/var/lib/pabu-quickstart-host/home must be a folder with mode 0755' --enroll --upgrade --version "$next" "${upgraded[@]}" --yes
+    chmod 0755 /var/lib/pabu-quickstart-host/home
     expect_ok --enroll --upgrade --version "$next" "${upgraded[@]}" --yes
     cmp -s "$next_dir/$helper_file" "$target" || fail 'helper not replaced after the refusals were fixed'
     echo 'PASS: source helper upgraded in place; key, sudo rule and folder list kept; refusals changed nothing';;
