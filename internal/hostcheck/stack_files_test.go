@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -79,20 +80,26 @@ func TestEvaluateRefusesStackWithoutConfigFile(t *testing.T) {
 	if !Evaluate(ready, "pabu").Features[Backups].Ready {
 		t.Fatalf("an older probe without the config fact must not block: %+v", Evaluate(ready, "pabu").Features[Backups])
 	}
+	// Start from facts where every feature is ready, so each one's refusal
+	// below comes from its own config check and nothing else.
+	all := good()
+	all["config_file"] = "ok"
+	for _, name := range []string{Backups, Upgrades, MigrationSource} {
+		if f := Evaluate(all, "pabu").Features[name]; !f.Ready {
+			t.Fatalf("%s not ready with every fact good: %v", name, missing(f))
+		}
+	}
 	for value, detail := range map[string]string{
 		"missing": "config/config.yml was not found",
 		"link":    "is a symbolic link",
 		"other":   "is not a regular file",
 	} {
-		f := Facts{}
-		for k, v := range ready {
-			f[k] = v
-		}
+		f := good()
 		f["config_file"] = value
 		r := Evaluate(f, "pabu")
 		for _, name := range []string{Backups, Upgrades, MigrationSource} {
-			if r.Features[name].Ready {
-				t.Fatalf("%s ready with config_file=%s", name, value)
+			if r.Features[name].Ready || !slices.Contains(missing(r.Features[name]), "config_file") {
+				t.Fatalf("%s with config_file=%s: missing %v", name, value, missing(r.Features[name]))
 			}
 		}
 		var found bool
