@@ -31,15 +31,41 @@ expect_refused() {
   if [[ $rc == 0 ]] || ! grep -Fq -- "$want" <<< "$out"; then fail "expected refusal '$want': $*"; fi
 }
 release=(--local-artifacts "$lab/artifacts" --image pabu-test:dev)
-# A second dev release whose helper differs by a few appended bytes, which a
-# static Go binary ignores, so the replacement is visible and still runs.
+# A second dev release: the same helper source built to report $next.
 make_next() {
-  next_dir=$(mktemp -d)
-  cp "$lab/artifacts/$helper_file" "$next_dir/"
-  printf '\n# next release\n' >> "$next_dir/$helper_file"
-  (cd "$next_dir" && sha256sum "./$helper_file" > SHA256SUMS.txt)
+  next_dir=$lab/artifacts/next
+  [[ -f $next_dir/$helper_file && -f $next_dir/SHA256SUMS.txt ]] || fail "no helper built as $next in $next_dir"
   upgraded=(--local-artifacts "$next_dir" --image pabu-test:next)
 }
+# Docker and the controller API are test doubles; SSH is the real sshd.
+fake=/run/pabu-fake
+fake_setup() {
+  mkdir -p "$fake/images" "$fake/helpers"
+  install -d /usr/local/lib/pabu-fake
+  install -m 0755 "$lab/fake/docker" /usr/local/lib/pabu-fake/docker
+  install -m 0644 "$lab/fake/controller.py" "$lab/fake/check_host.py" /usr/local/lib/pabu-fake/
+  ln -sf /usr/local/lib/pabu-fake/docker /usr/local/bin/docker
+  printf '%s\n' "$version" > "$fake/images/pabu-test_dev"
+  printf '%s\n' "$next" > "$fake/images/pabu-test_next"
+  sha256sum < "$lab/artifacts/$helper_file" | cut -d' ' -f1 > "$fake/helpers/$version"
+  sha256sum < "$next_dir/$helper_file" | cut -d' ' -f1 > "$fake/helpers/$next"
+  /usr/sbin/sshd
+  trap 'kill "$(cat /run/pabu-fake/server.pid 2>/dev/null)" 2>/dev/null || true; stop_sshd' EXIT
+}
+stop_sshd() {
+  local pid
+  pid=$(cat /run/sshd.pid 2>/dev/null) || return 0
+  kill "$pid" 2>/dev/null || true
+  while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done
+  rm -f /run/sshd.pid
+}
+# run_tty INPUT ARGS: the installer in a terminal, as an operator types INPUT.
+run_tty() {
+  local input=$1; shift
+  set +e; out=$(printf '%s' "$input" | script -qec "$(printf '%q ' bash "$setup" "$@")" /dev/null 2>&1); rc=$?; set -e
+}
+tty_ok() { local want=$1; shift; run_tty "$@"; if [[ $rc != 0 ]] || ! grep -Fq -- "$want" <<< "$out"; then fail "expected '$want'"; fi; }
+tty_refused() { local want=$1; shift; run_tty "$@"; if [[ $rc == 0 ]] || ! grep -Fq -- "$want" <<< "$out"; then fail "expected refusal '$want'"; fi; }
 probe() { [[ $(runuser -u pabu -- sudo -n "$target" root sqlite-probe /opt/pangolin) == ready ]] || fail 'helper probe failed'; }
 # A refused upgrade must leave every installed piece exactly as it was.
 state() { sha256sum "$target" "$marker" "$@" 2>/dev/null; [[ ! -f /run/pabu-fake/running-image ]] || cat /run/pabu-fake/running-image; }
@@ -113,21 +139,17 @@ case $mode in
     echo 'PASS: source helper upgraded in place; key, sudo rule and folder list kept; refusals changed nothing';;
   same-host-upgrade)
     make_next
-    fake=/run/pabu-fake
-    mkdir -p "$fake/images" "$fake/helpers"
-    install -d /usr/local/lib/pabu-fake
-    install -m 0755 "$lab/fake/docker" /usr/local/lib/pabu-fake/docker
-    install -m 0644 "$lab/fake/controller.py" /usr/local/lib/pabu-fake/controller.py
-    ln -sf /usr/local/lib/pabu-fake/docker /usr/local/bin/docker
-    printf '%s\n' "$version" > "$fake/images/pabu-test_dev"
-    printf '%s\n' "$next" > "$fake/images/pabu-test_next"
-    sha256sum < "$lab/artifacts/$helper_file" | cut -d' ' -f1 > "$fake/helpers/$version"
-    sha256sum < "$next_dir/$helper_file" | cut -d' ' -f1 > "$fake/helpers/$next"
-    trap 'kill "$(cat /run/pabu-fake/server.pid 2>/dev/null)" 2>/dev/null || true' EXIT
+    fake_setup
     dir=/opt/pangolin-backup-quickstart
     expect_refused 'No installation made by this script' --upgrade --version "$next" "${upgraded[@]}" --yes
+    # SSH the controller's network can't reach is named, with what to allow.
+    stop_sshd
+    expect_refused 'could not reach SSH at 172.17.0.1:22. A host firewall may drop SSH from Docker networks. Allow only 172.18.0.0/16 to port 22' --version "$version" "${release[@]}" --yes
+    [[ ! -e $dir/verified ]] || fail 'unreachable host recorded as verified'
+    /usr/sbin/sshd
     expect_ok --version "$version" "${release[@]}" --yes
     grep -Fq 'Pinned SSH and backup prerequisites verified.' <<< "$out" || fail 'install did not verify prerequisites'
+    [[ $(cat "$dir/verified") == "$(cat "$dir/enrollment")" ]] || fail 'pinned check not recorded'
     # Plain docker compose commands in the folder must find the installed project.
     python3 -I -c 'import json,sys; assert json.load(open(sys.argv[1]))["name"].startswith("pabu-quickstart-")' "$dir/compose.yml" || fail 'compose.yml has no project name'
     expect_ok --version "$version" "${release[@]}" --yes
@@ -170,5 +192,43 @@ case $mode in
     expect_ok --version "$next" "${upgraded[@]}" --yes
     expect_refused 'Existing file differs' --version "$version" "${release[@]}" --yes
     echo 'PASS: same-host install, rerun, refusals and resumable upgrade kept keys and settings';;
+  controller)
+    # Separate controller and VPS share this container; SSH between them is real.
+    make_next
+    fake_setup
+    dir=/opt/pangolin-backup-quickstart
+    vps=$(ssh-keygen -E sha256 -lf /etc/ssh/ssh_host_ed25519_key.pub | awk '{print $2}')
+    ssh-keygen -qt ed25519 -N '' -f /tmp/other-host
+    other=$(ssh-keygen -E sha256 -lf /tmp/other-host.pub | awk '{print $2}')
+    ctl=(--controller --source-ip 10.0.0.5 --ssh-port 22 --version "$version" "${release[@]}" --yes)
+    # Without a terminal it stops before the fingerprint, with its key made.
+    expect_refused 'requires an interactive terminal' "${ctl[@]}"
+    pub=$(awk '{print $1" "$2}' "$dir/ssh-key.pub")
+    expect_ok --enroll --public-key "$pub" --version "$version" "${release[@]}" --yes
+    grep -Fq "Verified host fingerprint: $vps" <<< "$out" || fail 'VPS did not print its fingerprint'
+    # QS-02: a wrong but well-formed fingerprint is refused before the host is saved ...
+    tty_refused 'has a different host key' "$other"$'\n' "${ctl[@]}"
+    [[ ! -e $dir/verified && $(cat "$fake/hosts.json" 2>/dev/null || echo '[]') == '[]' ]] || fail 'wrong fingerprint saved as verified'
+    # ... and the rerun asks again, so the right one can be entered, with a
+    # corrected address too, since nothing has been verified yet.
+    ctl=(--controller --source-ip 10.0.0.6 --ssh-port 22 --version "$version" "${release[@]}" --yes)
+    tty_ok 'has not been verified yet' "$vps"$'\n' "${ctl[@]}"
+    if [[ $(sed -n 7p "$dir/plan") != 10.0.0.6 ]] || ! grep -Fq '10.0.0.6:22' "$dir/compose.yml"; then fail 'corrected address not recorded'; fi
+    [[ $(cat "$dir/verified") == "$vps" && $(cat "$dir/enrollment") == "$vps" ]] || fail 'corrected fingerprint not recorded'
+    if ! grep -Fq "$vps" "$dir/compose.yml" || grep -Fq "$other" "$dir/compose.yml"; then fail 'Compose kept the wrong fingerprint'; fi
+    # Once verified, a rerun neither asks again nor accepts another address.
+    expect_ok "${ctl[@]}"
+    if grep -Fq 'has not been verified' <<< "$out"; then fail 'verified fingerprint asked again'; fi
+    expect_refused 'Existing file differs' --controller --source-ip 10.0.0.7 --ssh-port 22 --version "$version" "${release[@]}" --yes
+    # QS-03: pressing Enter before the VPS is upgraded is refused before the switch.
+    watched=("$dir/compose.yml" "$dir/plan" "$dir/enrollment" "$dir/verified")
+    up=(--upgrade --version "$next" "${upgraded[@]}" --yes)
+    before=$(state "${watched[@]}")
+    tty_refused "pabu-host on that VPS is $version, not $next" $'\n' "${up[@]}"
+    [[ $(state "${watched[@]}") == "$before" && $(cat "$fake/running-image") == pabu-test:dev ]] || fail 'refused upgrade changed the controller'
+    expect_ok --enroll --upgrade --version "$next" "${upgraded[@]}" --yes
+    tty_ok "Upgraded from $version to $next" $'\n' "${up[@]}"
+    [[ $(sed -n 2p "$dir/plan") == "$next" && $(cat "$fake/running-image") == pabu-test:next ]] || fail 'controller not switched'
+    echo 'PASS: wrong fingerprint refused and corrected on rerun; upgrade waits for the VPS helper release';;
   *) echo "Unknown mode $mode" >&2; exit 2;;
 esac
