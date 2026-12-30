@@ -15,7 +15,26 @@ case "${1:-}" in
     v=$(image_version "$3"); [[ -n $v ]] || { echo "No such image: $3" >&2; exit 1; }
     printf '%s\n' "$v";;
   network)
-    case $2 in inspect) echo 172.17.0.1;; ls) :;; *) exit 1;; esac;;
+    case $2 in
+      inspect) if [[ $* == *Subnet* ]]; then echo 172.18.0.0/16; else echo 172.17.0.1; fi;;
+      # Only a started project has a network, which check-host joins.
+      ls) if [[ $* == *--format* && -s $state/compose.json ]]; then echo pabu-fake_default; fi;;
+      *) exit 1;;
+    esac;;
+  run)
+    # Only the controller image's check-host, with the controller key mounted.
+    shift
+    key=''
+    while (($#)); do
+      case $1 in
+        --volume) key=${2%%:/run/secrets/quickstart:ro}; shift 2;;
+        --network|--user|--cap-drop|--security-opt) shift 2;;
+        check-host) shift; break;;
+        *) shift;;
+      esac
+    done
+    [[ -n $key ]] || exit 1
+    exec python3 -I "$(dirname "$(readlink -f "$0")")/check_host.py" "$key" "$@";;
   ps|volume) :;;
   compose)
     shift
@@ -35,7 +54,7 @@ open(sys.argv[2]+'/compose.json','w').write(json.dumps(c))
 PY
           if [[ ! -s $state/server.pid ]] || ! kill -0 "$(cat "$state/server.pid")" 2>/dev/null; then
             # Do not inherit the installer's lock descriptor.
-            python3 -I "$(dirname "$(readlink -f "$0")")/controller.py" "$state" > "$state/server.log" 2>&1 9>&- &
+            setsid python3 -I "$(dirname "$(readlink -f "$0")")/controller.py" "$state" < /dev/null > "$state/server.log" 2>&1 9>&- &
             echo $! > "$state/server.pid"
           fi
           exit 0;;

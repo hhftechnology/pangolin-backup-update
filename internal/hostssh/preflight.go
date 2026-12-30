@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -30,9 +31,11 @@ const (
 var (
 	ErrConfig     = errors.New("invalid SSH preflight configuration")
 	ErrConnection = errors.New("SSH connection or authentication failed")
-	ErrHostKey    = errors.New("SSH server host key does not match the enrolled fingerprint")
-	ErrSession    = errors.New("SSH preflight helper failed")
-	ErrResponse   = errors.New("invalid SSH preflight report")
+	// ErrUnreachable is an ErrConnection where no TCP connection opened.
+	ErrUnreachable = fmt.Errorf("%w: the SSH port could not be reached", ErrConnection)
+	ErrHostKey     = errors.New("SSH server host key does not match the enrolled fingerprint")
+	ErrSession     = errors.New("SSH preflight helper failed")
+	ErrResponse    = errors.New("invalid SSH preflight report")
 )
 
 // Config must be populated using the enrolled host's server-side settings.
@@ -64,13 +67,23 @@ type Report struct {
 // structured output. Server stderr and transport diagnostics are deliberately
 // not included in the error (they can contain secrets or untrusted text).
 func Preflight(ctx context.Context, cfg Config) (Report, error) {
+	out, err := run(ctx, cfg, Command)
+	if err != nil {
+		return Report{}, err
+	}
+	return readReport(out)
+}
+
+// run opens a connection pinned to cfg's host key, runs one fixed command and
+// returns its bounded standard output.
+func run(ctx context.Context, cfg Config, command string) ([]byte, error) {
 	address, err := netip.ParseAddrPort(cfg.Address)
 	if err != nil || address.Port() == 0 || address.Addr().Zone() != "" ||
 		address.Addr().Is4In6() || address.Addr().IsUnspecified() || address.Addr().IsLinkLocalUnicast() ||
 		address.Addr().IsMulticast() || !ValidUser(cfg.User) || !ValidFingerprint(cfg.HostKeyFingerprint) ||
 		len(cfg.PrivateKey) == 0 || len(cfg.PrivateKey) > maxPrivateKey ||
 		cfg.Timeout < 0 || cfg.Timeout > maxTimeout {
-		return Report{}, ErrConfig
+		return nil, ErrConfig
 	}
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 10 * time.Second
@@ -78,12 +91,12 @@ func Preflight(ctx context.Context, cfg Config) (Report, error) {
 	ctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return Report{}, err
+		return nil, err
 	}
 
 	signer, err := ssh.ParsePrivateKey(cfg.PrivateKey)
 	if err != nil {
-		return Report{}, ErrConfig
+		return nil, ErrConfig
 	}
 	var dialer net.Dialer
 	deadline, _ := ctx.Deadline() // WithTimeout always establishes a deadline.
@@ -93,11 +106,13 @@ func Preflight(ctx context.Context, cfg Config) (Report, error) {
 			stop()
 		}
 	}()
+	reached := false
 	dial := func() (net.Conn, error) {
 		raw, err := dialer.DialContext(ctx, "tcp", address.String())
 		if err != nil {
 			return nil, err
 		}
+		reached = true
 		stops = append(stops, context.AfterFunc(ctx, func() { _ = raw.Close() }))
 		if err := raw.SetDeadline(deadline); err != nil {
 			_ = raw.Close()
@@ -114,14 +129,22 @@ func Preflight(ctx context.Context, cfg Config) (Report, error) {
 	raw, client, err := Handshake(dial, address.String(), clientConfig, cfg.HostKeyFingerprint)
 	if err != nil {
 		if errors.Is(err, ErrHostKey) {
-			return Report{}, ErrHostKey
+			return nil, ErrHostKey
 		}
-		return Report{}, resultError(ctx, err, ErrConnection)
+		if !reached {
+			// No TCP connection opened: a timeout here is still a port the
+			// controller can't reach, so keep both answers.
+			if err := resultError(ctx, err, ErrUnreachable); !errors.Is(err, ErrUnreachable) {
+				return nil, errors.Join(ErrUnreachable, err)
+			}
+			return nil, ErrUnreachable
+		}
+		return nil, resultError(ctx, err, ErrConnection)
 	}
 	defer func() { _ = client.Close() }()
 	session, err := client.NewSession()
 	if err != nil {
-		return Report{}, resultError(ctx, err, ErrSession)
+		return nil, resultError(ctx, err, ErrSession)
 	}
 	// No deferred graceful channel shutdown: closing the owning transport
 	// closes the session on every path, including timeout and output overflow.
@@ -132,17 +155,17 @@ func Preflight(ctx context.Context, cfg Config) (Report, error) {
 	abort := func() { overflow.Store(true); _ = raw.Close() }
 	session.Stdout = &boundedOutput{dst: &out, abort: abort, used: &used}
 	session.Stderr = &boundedOutput{abort: abort, used: &used}
-	err = session.Run(Command)
+	err = session.Run(command)
 	if overflow.Load() {
-		return Report{}, ErrResponse
+		return nil, ErrResponse
 	}
 	if err != nil {
-		return Report{}, resultError(ctx, err, ErrSession)
+		return nil, resultError(ctx, err, ErrSession)
 	}
 	if err := ctx.Err(); err != nil {
-		return Report{}, err
+		return nil, err
 	}
-	return readReport(out.Bytes())
+	return out.Bytes(), nil
 }
 
 func resultError(ctx context.Context, cause, kind error) error {

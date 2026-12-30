@@ -203,12 +203,19 @@ jobs:
         run: |
           set -euo pipefail
           # Root inside a throwaway container with no network: the safe
-          # enrollment, an extra sudo grant, an existing pabu account, and the
-          # same-host install and upgrade against Docker and controller doubles.
+          # enrollment, an extra sudo grant, an existing pabu account, an
+          # incomplete stack, and the same-host and separate-controller install
+          # and upgrade against Docker and controller doubles, with real SSH.
           lab=$(mktemp -d)
           trap 'rm -rf -- "$lab"' EXIT
-          cp "$RUNNER_TEMP/pabu-host-amd64" "$lab/pabu-host-linux-amd64"
+          # The installer checks the helper's reported release, so build it
+          # as this dev release and as the next one the upgrade cases use.
+          v="dev-${GITHUB_SHA::12}"
+          mkdir -p "$lab/next"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -ldflags="-s -w -X main.version=$v" -o "$lab/pabu-host-linux-amd64" ./cmd/pabu-host
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -ldflags="-s -w -X main.version=$v-next" -o "$lab/next/pabu-host-linux-amd64" ./cmd/pabu-host
           (cd "$lab" && sha256sum ./pabu-host-linux-amd64 > SHA256SUMS.txt)
+          (cd "$lab/next" && sha256sum ./pabu-host-linux-amd64 > SHA256SUMS.txt)
           for base in \
             docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 \
             docker.io/library/ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09; do
@@ -221,7 +228,7 @@ jobs:
            && rm -rf /var/lib/apt/lists/*
           DOCKERFILE
             echo "Installer fixture on $base"
-            bash tests/quickstart-enrollment-smoke.sh pabu-quickstart-lab:ci "$lab" "dev-${GITHUB_SHA::12}"
+            bash tests/quickstart-enrollment-smoke.sh pabu-quickstart-lab:ci "$lab" "$v"
           done
 
       - name: Package verified images and Linux downloads

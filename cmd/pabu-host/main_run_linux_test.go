@@ -40,3 +40,16 @@ func TestRunAnswersOnlyTheFixedRequest(t *testing.T) {
 		t.Fatalf("self-check without enrollment exited %d: %s", code, errs.String())
 	}
 }
+
+func TestRootVersionPrintsOnlyTheRelease(t *testing.T) {
+	var out, errs bytes.Buffer
+	if code := run([]string{"root", "version"}, "", &out, &errs); code != 0 || out.String() != version+"\n" || errs.Len() != 0 {
+		t.Fatalf("root version exited %d: %q %q", code, out.String(), errs.String())
+	}
+	// Anything after it is an ordinary helper request, never the version.
+	out.Reset()
+	errs.Reset()
+	if code := run([]string{"root", "version", "/opt/pangolin"}, "", &out, &errs); code == 0 || out.Len() != 0 {
+		t.Fatalf("root version with an argument exited %d: %q", code, out.String())
+	}
+}
