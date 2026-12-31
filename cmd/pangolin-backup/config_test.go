@@ -158,3 +158,22 @@ func TestReadOnlyStartsReadOnly(t *testing.T) {
 		t.Fatalf("read-only controller accepted a settings change: %d", put.StatusCode)
 	}
 }
+
+func TestHTTPSOriginWithoutProxyWarning(t *testing.T) {
+	for _, tc := range []struct {
+		origin  string
+		proxies int
+		warn    bool
+	}{
+		{"https://192.168.1.10:8443", 0, true},
+		{" HTTPS://backup.example.ts.net", 0, true},
+		{"https://192.168.1.10:8443", 1, false},
+		{"http://127.0.0.1:8088", 0, false},
+		{"", 0, false},
+	} {
+		got := httpsOriginWithoutProxyWarning(tc.origin, tc.proxies)
+		if (got != "") != tc.warn || tc.warn && !strings.Contains(got, "PABU_TRUSTED_PROXIES") {
+			t.Errorf("origin %q with %d proxies: warning %q", tc.origin, tc.proxies, got)
+		}
+	}
+}

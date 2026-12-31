@@ -107,6 +107,14 @@ func (m *Managed) checkSource(parent context.Context, in workerChange) (*remoteS
 	if in.PrivateKey == "" && m.config.Backup != nil && m.config.Backup.Host == h {
 		in.PrivateKey = m.config.Backup.PrivateKey
 	}
+	if in.PrivateKey == "" && h.CredentialRef != "" {
+		mounted, err := mountedHostKey(h, m.enrollments, m.opts.Inventory.SSHSecretDirectory)
+		if err != nil {
+			return nil, errors.New("could not read the mounted SSH key for this enrollment")
+		}
+		defer clear(mounted)
+		in.PrivateKey = string(mounted)
+	}
 	if _, err := ssh.ParsePrivateKey([]byte(in.PrivateKey)); err != nil {
 		return nil, errors.New("choose a valid, unencrypted SSH private key for this VPS")
 	}

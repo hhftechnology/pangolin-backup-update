@@ -17,6 +17,25 @@ Use [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) to pr
    ```
 
    Substitute your host's real tailnet hostname. If Serve uses a nonstandard HTTPS port, include it in the origin. Leave Compose's published binding at `127.0.0.1`; don't attach a public reverse-proxy route.
+
+   Serve is a TLS proxy in front of the controller, so the controller must also trust it, as in [HTTPS in front](../README.md#open-the-dashboard-from-another-computer). Print the preview's Compose network gateway, the address the controller sees Serve at:
+
+   ```sh
+   docker inspect --format '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}' "$(docker compose -f compose.example.yml ps -q controller)"
+   ```
+
+   Then save both settings in `.env` beside `compose.example.yml`, using the address it printed, so every later Compose command keeps them, and start the preview again:
+
+   ```sh
+   PABU_PUBLIC_ORIGIN=https://backup-controller.example.ts.net
+   PABU_TRUSTED_PROXIES=172.18.0.1
+   ```
+
+   ```sh
+   docker compose -f compose.example.yml up --build -d
+   ```
+
+   Without `PABU_TRUSTED_PROXIES`, sign-in works but host checks, notification setup and managed updates are refused, and the controller logs a warning at startup.
 3. On the phone, join the tailnet, open the exact HTTPS URL, and sign in as `operator`. Verify Settings can save. Repeat from outside the tailnet and verify it is not reachable. Check this path *before* an outage.
 
 For a destination VPS not yet enrolled, the operator must first be able to initialize it from the provider's mobile console or an approved cloud-init image. The controller will not take a root password or silently accept a new SSH fingerprint. Initial enrollment and the trusted host-key check are explicit boundaries. After enrollment the phone should be sufficient to run the migration.

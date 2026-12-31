@@ -59,6 +59,7 @@ func TestCommandsRefuseIncompleteArguments(t *testing.T) {
 		"rehearse https rescue":  {[]string{"rehearse-https-rescue", "--bad"}, ""},
 		"service inventory":      {[]string{"service-inventory", "--bad"}, ""},
 		"host preflight":         {[]string{"host-preflight", "--bad"}, ""},
+		"check host":             {[]string{"check-host", "--bad"}, "use check-host"},
 		"check upstream":         {[]string{"check-upstream", "--bad"}, ""},
 	}
 	for name, c := range cases {

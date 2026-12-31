@@ -5,3 +5,5 @@
 /.secrets/
 /data/
 /coverage.out
+__pycache__/
+*.tsbuildinfo

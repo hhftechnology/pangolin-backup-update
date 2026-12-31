@@ -3,7 +3,7 @@ import { ApiError, isRecord, parseProblem } from './api'
 import { readHostChecks, type HostCheck } from './host-checks'
 import { HostPrerequisites } from './HostPrerequisites'
 import { Banner } from './yads/components/Banner'
-import { readInventory, type Host } from './hosts-dns-api'
+import { readInventory, usesMountedKey, type Host, type Inventory } from './hosts-dns-api'
 import { Button } from './yads/components/Button'
 import { Card } from './yads/components/Card'
 import { Field } from './yads/components/Field'
@@ -61,6 +61,7 @@ export function ManagedUpgrade() {
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [checks, setChecks] = useState<HostCheck[]>([])
+  const [mounted, setMounted] = useState<Pick<Inventory, 'mountedKeyHosts'>>()
   const busy = sending || status?.state === 'running'
   const host = hosts.find(h => h.id === selected)
   const phrase = host && target ? 'UPDATE ' + host.ip + ' TO ' + target : ''
@@ -68,7 +69,9 @@ export function ManagedUpgrade() {
   useEffect(() => {
     const controller = new AbortController()
     readInventory(controller.signal).then(data => {
-      if (!controller.signal.aborted) setHosts(data.hosts.filter(h => h.role !== 'destination' && h.revision))
+      if (controller.signal.aborted) return
+      setHosts(data.hosts.filter(h => h.role !== 'destination' && h.revision))
+      setMounted(data)
     }).catch(() => { if (!controller.signal.aborted) setError('Could not load saved hosts.') })
     readHostChecks(controller.signal).then(list => { if (!controller.signal.aborted) setChecks(list) }, () => undefined)
     return () => controller.abort()
@@ -143,7 +146,8 @@ export function ManagedUpgrade() {
         </Field>
         {host && <>
           <Text className="wrap-anywhere">Verify {host.sshUser}@{host.ip} on port {host.sshPort} with fingerprint {host.hostKeyFingerprint}</Text>
-          <HostPrerequisites host={host} features={['upgrades']} disabled={busy} report={checks.find(c => c.hostId === host.id)}
+          <HostPrerequisites host={host} features={['upgrades']} disabled={busy}
+            mountedKey={usesMountedKey(mounted, host)} report={checks.find(c => c.hostId === host.id)}
             onChecked={next => setChecks(list => [...list.filter(c => c.hostId !== next.hostId), next])} />
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Current Pangolin version" description="Type the version running now. The update stops before any change if the running container does not match."><Input required disabled={busy} name="currentVersion" value={installed} maxLength={63}

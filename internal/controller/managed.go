@@ -331,8 +331,11 @@ type workerChange struct {
 
 func (e *settingsEndpoints) changeWorker(w http.ResponseWriter, r *http.Request) {
 	m := e.managed
-	if r.Context().Value(exclusiveRequest{}) != m || !e.acceptsPrivateNotificationSetup(r) {
+	if r.Context().Value(exclusiveRequest{}) != m {
 		problem(w, 403, "Use the private HTTPS controller origin or direct loopback.")
+		return
+	}
+	if e.refusePrivate(w, r, "Use the private HTTPS controller origin or direct loopback") {
 		return
 	}
 	d := m.opts.Inventory.NotificationDrafts

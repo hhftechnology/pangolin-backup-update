@@ -200,11 +200,11 @@ func (e *inventoryEndpoints) listHostChecks(w http.ResponseWriter, r *http.Reque
 	respondJSON(w, http.StatusOK, map[string]any{"checks": views})
 }
 
-// checkHostPrerequisites probes one saved host with a one-time key or, for
-// the enrolled backup source, the stored backup key. It changes nothing.
+// checkHostPrerequisites probes one saved host with a one-time key, the stored
+// backup key for the unchanged backup source, or the operator-mounted key of a
+// matching enrollment, in that order. It changes nothing.
 func (e *inventoryEndpoints) checkHostPrerequisites(w http.ResponseWriter, r *http.Request) {
-	if !e.settings.acceptsPrivateNotificationSetup(r) {
-		problem(w, http.StatusForbidden, "Check hosts from the private controller origin")
+	if e.settings.refusePrivate(w, r, "Check hosts from the private controller origin") {
 		return
 	}
 	id, ok := requestID(w, r)
@@ -236,6 +236,19 @@ func (e *inventoryEndpoints) checkHostPrerequisites(w http.ResponseWriter, r *ht
 	in.PrivateKey = ""
 	if key == "" {
 		key = e.storedKeyFor(h)
+	}
+	if key == "" && h.CredentialRef != "" {
+		mounted, err := mountedHostKey(h, e.enrollments, e.secretDirectory)
+		switch {
+		case errors.Is(err, errNoMountedEnrollment):
+			problem(w, http.StatusConflict, "This VPS names a mounted SSH key, but its address, SSH user or fingerprint does not match that enrollment. Choose a key for this check or fix the enrollment")
+			return
+		case err != nil:
+			problem(w, http.StatusServiceUnavailable, "Could not read the mounted SSH key for this enrollment")
+			return
+		}
+		defer clear(mounted)
+		key = string(mounted)
 	}
 	if key == "" {
 		problem(w, http.StatusBadRequest, "Choose the SSH private key for this VPS. It is used once and not stored")

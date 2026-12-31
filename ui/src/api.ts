@@ -30,9 +30,12 @@ export class ApiError extends Error {
   }
 }
 
+/** The longest controller error shown as-is; the controller keeps its own messages within it (maxProblemMessage). */
+export const MAX_PROBLEM_LENGTH = 600
+
 export async function parseProblem(response: Response, fallback: string): Promise<ApiError> {
   const raw: unknown = await response.json().catch(() => null)
-  const msg = isRecord(raw) && typeof raw.error === 'string' && raw.error.length > 0 && raw.error.length <= 240
+  const msg = isRecord(raw) && typeof raw.error === 'string' && raw.error.length > 0 && raw.error.length <= MAX_PROBLEM_LENGTH
     ? raw.error
     : fallback
   const reason = isRecord(raw) && typeof raw.reason === 'string' ? raw.reason : undefined

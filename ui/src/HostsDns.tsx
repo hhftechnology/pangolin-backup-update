@@ -19,7 +19,7 @@ import { Skeleton } from './yads/components/Skeleton'
 import { Link } from './yads/components/Link'
 import { Heading, Text } from './yads/components/Text'
 import {
-  InventoryError, addressProblem, exactDomain, exportInventoryJson, literalAddress, observationRecent, observeDNS, observeHost, observeProvider, readInventory, removeInventory, storeDomain, storeHost,
+  InventoryError, addressProblem, exactDomain, exportInventoryJson, literalAddress, observationRecent, observeDNS, observeHost, observeProvider, readInventory, removeInventory, storeDomain, storeHost, usesMountedKey,
   type DNSObservation, type Domain, type DomainValues, type Host, type HostPreflight, type HostRole, type HostValues, type Inventory, type PersistedObservation, type Provider, type ProviderObservation, type RecordType,
 } from './hosts-dns-api'
 
@@ -530,13 +530,14 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
             const linked = data.domains.filter(domain => domain.hostId === host.id).length
             const preflight = hostResults[host.id]
             const persistedHostObs = latestObservation(data.hostObservations, 'preflight', host.id)
-            const enrolled = Boolean(host.credentialRef) && data.credentialRefs.includes(host.credentialRef)
+            const enrolled = usesMountedKey(data, host)
+            const enrollmentChanged = !enrolled && Boolean(host.credentialRef)
             const probing = checking?.resource === 'hosts' && checking.id === host.id
             return <li key={host.id}><Card padding={4} className="gap-3 sm:p-6">
               <div className="flex flex-wrap items-center gap-2">
                 <Heading level={4} size="base" className="wrap-anywhere">{host.name}</Heading>
                 {data.localHost && host.ip === data.localHost && <Badge color="blue">This machine</Badge>}
-                <Badge>{roleLabel(host.role)}</Badge><Badge>{!enrolled ? 'Not enrolled' : preflight ? observationRecent(preflight.observedAt, now) ? 'SSH observed' : 'SSH check not current' : persistedHostObs?.fresh ? 'SSH check saved' : 'SSH not checked'}</Badge>
+                <Badge>{roleLabel(host.role)}</Badge><Badge>{enrollmentChanged ? 'Enrollment changed' : !enrolled ? 'Not enrolled' : preflight ? observationRecent(preflight.observedAt, now) ? 'SSH observed' : 'SSH check not current' : persistedHostObs?.fresh ? 'SSH check saved' : 'SSH not checked'}</Badge>
               </div>
               <Text color="subtle" className="wrap-anywhere">{host.sshUser}@{host.ip.includes(':') ? '[' + host.ip + ']' : host.ip}:{host.sshPort} · Pangolin folder {host.stackPath || '/opt/pangolin'}</Text>
               <Text color="subtle" className="wrap-anywhere">{data.serviceIpv4?.[host.id]
@@ -563,12 +564,14 @@ export function HostsDns({ section, readOnly = false }: { section?: 'vps' | 'dom
               {host.id === backupHostId && <Banner type="info" title="Backups use this VPS">
                 Changing its address, SSH port, user or fingerprint pauses backups until you confirm them again in Settings, Backups &amp; schedule.
               </Banner>}
-              <HostPrerequisites host={host} report={hostChecks.data?.find(c => c.hostId === host.id)} savedKey={host.id === backupHostId}
+              <HostPrerequisites host={host} report={hostChecks.data?.find(c => c.hostId === host.id)} savedKey={host.id === backupHostId} mountedKey={enrolled}
                 disabled={busy || locked} onChecked={rememberCheck}
                 onUseFolder={folder => void mutate(() => storeHost({ name: host.name, role: host.role, ip: host.ip, sshPort: host.sshPort, sshUser: host.sshUser,
                   hostKeyFingerprint: host.hostKeyFingerprint, credentialRef: host.credentialRef, stackPath: folder,
                   ...(host.revision ? { expectedRevision: host.revision } : {}) }, host.id), 'Pangolin folder saved. Check prerequisites again.')} />
-              {!enrolled && <Text size="sm" color="subtle">Assign a mounted SSH credential in Edit before running SSH preflight.</Text>}
+              {!enrolled && <Text size="sm" color="subtle">{enrollmentChanged
+                ? 'This VPS no longer matches its SSH enrollment ' + host.credentialRef + '. Check its address, port, SSH user and fingerprint in Edit, or supply a key where you use it.'
+                : 'Assign a mounted SSH credential in Edit before running SSH preflight.'}</Text>}
               {linked > 0 && <Text size="sm" color="subtle">Move or remove the {linked === 1 ? 'linked domain' : 'linked domains'} before removing this VPS.</Text>}
               <div className="flex flex-wrap gap-2">
                 <Button type="button" appearance="secondary" disabled={locked} aria-label={'Edit ' + host.name} onClick={event => open(event, { kind: 'host', record: host })}>Edit</Button>
