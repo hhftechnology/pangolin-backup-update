@@ -252,7 +252,7 @@ export function SelectiveUpdatePreview() {
       }
       if (controller.signal.aborted) return
       const response = await apiFetch('/api/v1/update-plan', {
-        method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store',
+        method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]),
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ inventory: inventoryData, targets: targetData }),

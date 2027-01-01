@@ -74,6 +74,33 @@ test('validates and downloads an active stream after the preverification deadlin
   assert.equal(body.locked, false)
 })
 
+test('posts the download in cors mode so the browser sends the page origin', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  // On a no-referrer page any other mode makes the browser send Origin: null,
+  // which the controller refuses as a cross-site request.
+  const bytes = new Uint8Array([3])
+  let request
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    request = { url, init }
+    return response(bytes, bytes.length)
+  })
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  t.after(() => {
+    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument)
+    else delete globalThis.document
+  })
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: { createElement: () => ({ click() {}, remove() {} }), body: { append() {} } },
+  })
+  t.mock.method(URL, 'createObjectURL', () => 'blob:fake')
+  await downloadEncryptedBackup(entry(bytes), new AbortController().signal)
+  assert.equal(request.url, '/api/v1/staged-archives/backup-1/export')
+  assert.equal(request.init.method, 'POST')
+  assert.ok(request.init.mode === undefined || request.init.mode === 'cors', `mode was ${request.init.mode}`)
+  assert.equal(request.init.redirect, 'error')
+})
+
 test('aborts a controller that never sends response headers', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   t.mock.method(globalThis, 'fetch', async (_url, { signal }) => new Promise((_, reject) => {
