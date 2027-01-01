@@ -110,14 +110,22 @@ The installer keeps the controller bound to http://127.0.0.1:8088 (or the port y
    sudo install -m 0600 -o "$(id -u)" -g "$(id -g)" /opt/pangolin-backup-quickstart/ssh-key "$HOME/.pabu-upgrade-key"
    ```
 
-   If your browser runs on a different Linux or macOS computer, transfer the copy over your existing authenticated SSH connection, after creating a private local folder:
+   If your browser runs on a different Linux or macOS computer, transfer the copy over your existing authenticated SSH connection into a private local folder. On a later update this reuses the folder, but only if it is a real directory you own, and sets it back to owner-only first:
 
    ```sh
-   mkdir -m 700 ~/pabu-upgrade-private &&
-   scp YOUR_USER@YOUR_VPS:~/.pabu-upgrade-key ~/pabu-upgrade-private/
+   private_dir="$HOME/pabu-upgrade-private"
+   if [ -e "$private_dir" ] || [ -L "$private_dir" ]; then
+     [ -d "$private_dir" ] && [ ! -L "$private_dir" ] && [ -O "$private_dir" ] && chmod 700 "$private_dir"
+   else
+     mkdir -m 700 "$private_dir"
+   fi &&
+   test ! -e "$private_dir/.pabu-upgrade-key" &&
+   scp YOUR_USER@YOUR_VPS:~/.pabu-upgrade-key "$private_dir/"
    ```
 
-   Choose the temporary key file in the update form. The controller uses it in memory for this operation. Remove the temporary copy from both computers after submission (`rm -f "$HOME/.pabu-upgrade-key"` on the controller and `rm -f ~/pabu-upgrade-private/.pabu-upgrade-key` on the browser computer). Windows users can use their trusted SSH/SFTP client and an owner-only local folder instead. Never display or share the key, or loosen the original guided key's permissions.
+   If it stops without copying, `~/pabu-upgrade-private` is not a folder you own, or a key from an earlier update is still in it: remove that key, or move the path aside, and run it again.
+
+   Choose the temporary key file in the update form. The controller uses it in memory for this operation. Remove the temporary copy from both computers after submission: `rm -f "$HOME/.pabu-upgrade-key"` on the controller, and `rm -f "$HOME/pabu-upgrade-private/.pabu-upgrade-key" && rmdir "$HOME/pabu-upgrade-private"` on the browser computer. Windows users can use their trusted SSH/SFTP client and an owner-only local folder instead. Never display or share the key, or loosen the original guided key's permissions.
 4. Type the exact confirmation shown by the form and choose **Back up and update Pangolin**. Wait for the result. It takes a verified private on-host snapshot before replacing the Pangolin container, but the off-host encrypted archive is still essential.
 5. Verify the new running image and health using the Pangolin stack’s normal Compose files (for example `sudo docker compose --project-directory /opt/pangolin ps`, which reads the normal Compose file and override), and check your actual routes, sign-in and important data. A failed preflight means nothing was shut down; fix the reported cause rather than bypassing it. Recheck the installed release in the dashboard. Gerbil, Traefik and CrowdSec are not updated by this action.
 
