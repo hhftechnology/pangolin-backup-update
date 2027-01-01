@@ -5,6 +5,12 @@
   <p><a href="#install-in-5-minutes">Install</a> · <a href="#first-time-setup">First-time setup</a> · <a href="#restore-a-backup">Restore</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="https://github.com/hhftechnology/pangolin-backup-update/releases">Releases</a> · <a href="https://forum.hhf.technology/">Community</a></p>
 </div>
 
+**Watch: install, configure backups and update Pangolin on the same VPS**
+
+https://github.com/user-attachments/assets/57695420-2f18-406a-911a-5fc825c24c33
+
+*Live Ubuntu lab recording (17:10). The released v1.1.0 installer reached readiness in 87 seconds with the checksum-verified script already downloaded and the controller image cached. The dashboard captures a sealed encrypted backup and updates the running Pangolin stack from 1.28.2 to 1.29.1. The first attempt safely refuses a stale Compose override in the copied lab fixture; after correcting it and creating a fresh backup, the retry succeeds. The final running container, SQLite integrity and existing user/domain counts, and HTTPS response were independently verified. Private credential-handling steps are omitted. This is not a migration or restore demonstration.*
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/overview.webp">
   <img src="docs/screenshots/light/overview.webp" alt="The Pangolin Backup & Move dashboard">
@@ -36,17 +42,31 @@ You never copy scripts to your servers. The dashboard connects over SSH and does
 
 For a fresh Debian or Ubuntu controller installation, the guided installer takes care of the restricted SSH account, the release-matched helper, the controller key, the host fingerprint, and the initial prerequisite check. It does not replace the existing Pangolin installation or enable updates, migration, or scheduled backups.
 
-After a release that includes the installer is published, download **setup_backup_update_manager.sh** and **SHA256SUMS.txt** from that exact release's [release downloads](https://github.com/hhftechnology/pangolin-backup-update/releases). Verify the installer against its published checksum before running it, and review it. Replace vX.Y.Z with the exact release tag. From the directory with both downloads:
+Use the guided install on a fresh controller. These commands use released **v1.1.0**. For another version, replace the release tag in both download URLs and the installer command with the same exact tag from [Releases](https://github.com/hhftechnology/pangolin-backup-update/releases).
+
+**Same machine (existing Pangolin VPS):** First check that your Pangolin services are running:
 
 ```sh
+sudo docker compose -f /opt/pangolin/docker-compose.yml ps
+```
+
+Download the installer and checksum file:
+
+```sh
+mkdir -p ~/pabu-install
+cd ~/pabu-install
+curl -fL -O https://github.com/hhftechnology/pangolin-backup-update/releases/download/v1.1.0/setup_backup_update_manager.sh
+curl -fL -O https://github.com/hhftechnology/pangolin-backup-update/releases/download/v1.1.0/SHA256SUMS.txt
 grep '  ./setup_backup_update_manager.sh$' SHA256SUMS.txt | sha256sum -c -
 ```
 
-**Same machine (existing Pangolin VPS):**
+Continue only if the checksum says `setup_backup_update_manager.sh: OK`. Review the installer, then run:
 
 ```sh
-sudo bash setup_backup_update_manager.sh --version vX.Y.Z
+sudo bash setup_backup_update_manager.sh --version v1.1.0
 ```
+
+Review the setup summary and type `yes` when prompted. The installer starts the controller and reports whether the SSH and backup prerequisite checks passed.
 
 If your Pangolin folder or SSH port is different, add --stack /srv/pangolin or --ssh-port 2222. The Pangolin folder must hold docker-compose.yml, config/config.yml and config/db/db.sqlite as real files, because backups copy them; the installer names any that is missing before it installs anything. Docker with Compose v2, curl, OpenSSL, an existing SSH server, Python 3 with SQLite, sudo, OpenSSH tools and standard Debian/Ubuntu utilities must already be installed. To check your options without changing anything, add --check-options; it needs no sudo. The guided path is for a fresh controller; it refuses to overwrite an existing pabu identity or helper. To upgrade a guided install, see **Upgrade a guided install** below. For installations made another way, use the manual setup below.
 
@@ -60,7 +80,46 @@ The controller generates a dedicated public key and shows the source enrollment 
 
 The installer keeps the controller bound to http://127.0.0.1:8088 (or the port you choose). Use an SSH tunnel from another computer. If a host firewall or SSH listen address stops the installer's SSH check, it says so. With --same-host, it names the controller's Docker network subnet: allow only that subnet on the SSH port, or run again with --source-ip set to an address of the VPS the network can reach, or use a separate controller. With a separate controller, SSH reaches the VPS from the controller machine's own address, not its Docker subnet, so allow that address on the SSH port. Do not disable the firewall or widen the SSH allowlist indiscriminately. It prints the local command to retrieve the operator password, not the password itself. You can configure private HTTPS separately using the instructions below; do not expose the plain HTTP port or trust arbitrary proxies.
 
-**Finish in the dashboard:** open Settings → Backups & schedule. The installed host is already selected and the mounted SSH key is available without uploading it. Download and verify the private recovery key, save it offline, choose a schedule, activate capture and then run the first backup. Check that the archive is sealed and copy it off the controller. This deliberate recovery-key step is not automated.
+**Finish in the dashboard (guided install):**
+
+1. On the controller, retrieve the operator password in a private terminal. Never post or record it:
+
+   ```sh
+   sudo cat /opt/pangolin-backup-quickstart/operator_token
+   ```
+
+2. If your browser runs on another computer, open a terminal **on that computer** and leave this SSH tunnel running. Replace `YOUR_USER` and `YOUR_VPS` with your normal SSH login and controller address:
+
+   ```sh
+   ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8088:127.0.0.1:8088 YOUR_USER@YOUR_VPS
+   ```
+
+   Open [http://127.0.0.1:8088](http://127.0.0.1:8088) and sign in with the operator password. Keep the dashboard loopback-only; you do not need to expose port 8088 publicly.
+3. Open **Settings → Backups & schedule**. The enrolled host and mounted SSH key are ready for selection; no upload is needed for this check. Choose the host and confirm its prerequisite check passes.
+4. Download the new private recovery key, save it offline in a safe place, and select the downloaded file to verify it. Confirm you stored the key safely. Choose a daily schedule and timezone, then review the settings and choose **Verify and activate**.
+5. Open **Backups → Review stack backup → Capture and encrypt stack**. Wait for a sealed archive and use **Download encrypted copy** to keep an off-host copy. Keep the recovery key separately; a sealed archive alone is not a tested restore.
+
+**Update Pangolin on the same VPS (v1.1.0):**
+
+1. Keep a verified recovery point and an off-host encrypted archive. Plan downtime and read the official release notes. In **Updates**, enter the version actually running (verify it from the host’s Compose status, not just a previously entered value) and choose **Check for update**.
+2. Choose **Update a VPS**, select your enrolled host and make sure the Pangolin update prerequisite check says ready. Enter the current and latest stable target versions.
+3. Select a one-time, unencrypted SSH private key authorized for that host. In v1.1.0 this update form requires the upload even when the guided key is mounted for prerequisite checks. Use your own authorized key, or make an owner-only temporary copy of the guided key **on the controller**, from your normal SSH account:
+
+   ```sh
+   test ! -e "$HOME/.pabu-upgrade-key" &&
+   sudo install -m 0600 -o "$(id -u)" -g "$(id -g)" /opt/pangolin-backup-quickstart/ssh-key "$HOME/.pabu-upgrade-key"
+   ```
+
+   If your browser runs on a different Linux or macOS computer, transfer the copy over your existing authenticated SSH connection, after creating a private local folder:
+
+   ```sh
+   mkdir -m 700 ~/pabu-upgrade-private &&
+   scp YOUR_USER@YOUR_VPS:~/.pabu-upgrade-key ~/pabu-upgrade-private/
+   ```
+
+   Choose the temporary key file in the update form. The controller uses it in memory for this operation. Remove the temporary copy from both computers after submission (`rm -f "$HOME/.pabu-upgrade-key"` on the controller and `rm -f ~/pabu-upgrade-private/.pabu-upgrade-key` on the browser computer). Windows users can use their trusted SSH/SFTP client and an owner-only local folder instead. Never display or share the key, or loosen the original guided key's permissions.
+4. Type the exact confirmation shown by the form and choose **Back up and update Pangolin**. Wait for the result. It takes a verified private on-host snapshot before replacing the Pangolin container, but the off-host encrypted archive is still essential.
+5. Verify the new running image and health using the Pangolin stack’s normal Compose files (for example `sudo docker compose --project-directory /opt/pangolin ps`, which reads the normal Compose file and override), and check your actual routes, sign-in and important data. A failed preflight means nothing was shut down; fix the reported cause rather than bypassing it. Recheck the installed release in the dashboard. Gerbil, Traefik and CrowdSec are not updated by this action.
 
 The installer preserves its exact setup on a rerun, refuses changed enrollment or existing files, and never rotates private credentials or deletes archives. Until its pinned SSH check has passed once, a rerun may correct the fingerprint, --source-ip or --ssh-port; after that, those are refused too. If interrupted or prerequisites fail, fix the reported problem and run the same command again; do not delete the controller volume or existing keys. For a different source or access scheme, use the manual configuration instructions rather than rerunning with different flags.
 
@@ -150,7 +209,7 @@ Follow these steps once. **Overview** always shows what is left to do.
 
 <img src="docs/screenshots/readme/02-overview-first-run.png" alt="Overview on a new install, showing the setup steps" width="800">
 
-Running Pangolin on the same machine as the dashboard? Follow the same steps on that machine. Wherever a step says "on the VPS", use that machine, and use `localhost` in place of `YOUR_VPS_IP` in step 2.
+Used the guided installer? The restricted login, helper, key and host enrollment are already configured. Skip the manual enrollment steps below and use **Finish in the dashboard** above. For manual same-machine enrollment, run any server commands on that machine and choose **This machine** in the dashboard; use the address it fills in, not `localhost`.
 
 ### Step 1: Create a login for the dashboard on your VPS
 
@@ -265,7 +324,7 @@ Open **Notifications** to send alerts to an HTTPS webhook. Pick the format first
 
 ### Update Pangolin
 
-Open **Updates** and turn on release checks to see when a new Pangolin version is out. To install it, choose **Update a VPS**, enter the current and new versions, select your SSH key and confirm. The dashboard checks the server and takes a backup on the VPS before it stops Pangolin. Expect a few minutes of downtime.
+Open **Updates** and turn on release checks to see when a new Pangolin version is out. To install it, choose **Update a VPS**, enter the current and new versions, select your SSH key and confirm. The dashboard checks the server and pulls the target image before stopping Pangolin, then verifies a private on-host safety snapshot before replacing the container. Keep an off-host encrypted backup. Expect a few minutes of downtime.
 
 <img src="docs/screenshots/readme/07-update.png" alt="Update a VPS form with example current and target versions before confirmation" width="800">
 
