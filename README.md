@@ -60,7 +60,7 @@ curl -fL -O https://github.com/hhftechnology/pangolin-backup-update/releases/dow
 grep '  ./setup_backup_update_manager.sh$' SHA256SUMS.txt | sha256sum -c -
 ```
 
-Continue only if the checksum says `setup_backup_update_manager.sh: OK`. Review the installer, then run:
+Continue only if the checksum prints exactly `./setup_backup_update_manager.sh: OK`. Review the installer, then run:
 
 ```sh
 sudo bash setup_backup_update_manager.sh --version v1.1.0
