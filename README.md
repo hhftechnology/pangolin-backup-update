@@ -97,7 +97,7 @@ The installer keeps the controller bound to http://127.0.0.1:8088 (or the port y
    Open [http://127.0.0.1:8088](http://127.0.0.1:8088) and sign in with the operator password. Keep the dashboard loopback-only; you do not need to expose port 8088 publicly.
 3. Open **Settings → Backups & schedule**. The enrolled host and mounted SSH key are ready for selection; no upload is needed for this check. Choose the host and confirm its prerequisite check passes.
 4. Download the new private recovery key, save it offline in a safe place, and select the downloaded file to verify it. Confirm you stored the key safely. Choose a daily schedule and timezone, then review the settings and choose **Verify and activate**.
-5. Open **Backups → Review stack backup → Capture and encrypt stack**. Wait for a sealed archive and use **Download archive** to keep an off-host copy. Keep the recovery key separately; a sealed archive alone is not a tested restore.
+5. Open **Backups → Review stack backup → Capture and encrypt stack**. Wait for a sealed archive and use **Download encrypted copy** to keep an off-host copy. Keep the recovery key separately; a sealed archive alone is not a tested restore.
 
 **Update Pangolin on the same VPS (v1.1.0):**
 
@@ -324,7 +324,7 @@ Open **Notifications** to send alerts to an HTTPS webhook. Pick the format first
 
 ### Update Pangolin
 
-Open **Updates** and turn on release checks to see when a new Pangolin version is out. To install it, choose **Update a VPS**, enter the current and new versions, select your SSH key and confirm. The dashboard checks the server and takes a backup on the VPS before it stops Pangolin. Expect a few minutes of downtime.
+Open **Updates** and turn on release checks to see when a new Pangolin version is out. To install it, choose **Update a VPS**, enter the current and new versions, select your SSH key and confirm. The dashboard checks the server and pulls the target image before stopping Pangolin, then verifies a private on-host safety snapshot before replacing the container. Keep an off-host encrypted backup. Expect a few minutes of downtime.
 
 <img src="docs/screenshots/readme/07-update.png" alt="Update a VPS form with example current and target versions before confirmation" width="800">
 
