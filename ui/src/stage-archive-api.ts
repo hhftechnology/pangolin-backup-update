@@ -309,7 +309,9 @@ export async function downloadEncryptedBackup(
       credentials: 'same-origin',
       cache: 'no-store',
       redirect: 'error',
-      mode: 'same-origin',
+      // Keep the default "cors" mode. The page is served with
+      // Referrer-Policy: no-referrer, and browsers then send "Origin: null"
+      // on a POST in any other mode, which the controller refuses.
       headers: { 'Content-Type': 'application/json', Accept: 'application/octet-stream' },
       body: JSON.stringify({ ciphertextSHA256: entry.ciphertextSHA256 }),
       signal: AbortSignal.any([signal, headers.signal]),
