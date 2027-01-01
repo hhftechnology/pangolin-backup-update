@@ -5,6 +5,14 @@
   <p><a href="#install-in-5-minutes">Install</a> · <a href="#first-time-setup">First-time setup</a> · <a href="#restore-a-backup">Restore</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="https://github.com/hhftechnology/pangolin-backup-update/releases">Releases</a> · <a href="https://forum.hhf.technology/">Community</a></p>
 </div>
 
+**Watch the v1.1.0 guided install (real VPS, full 5:52 terminal session)**
+
+https://github.com/user-attachments/assets/e03d1f64-7b94-49b1-9908-ad7a40aa2ba8
+
+[Open the full-resolution video](https://github.com/user-attachments/assets/e03d1f64-7b94-49b1-9908-ad7a40aa2ba8) · [Install instructions](#install-in-5-minutes)
+
+*Recorded on Ubuntu 24.04 with Docker already installed and a stopped, disposable Pangolin SQLite stack. From starting the download to dashboard HTTP 200: 4m 08s, including an interrupted confirmation prompt and retry; the successful installer run itself took 1m 10s. Docker container health was verified afterward. Setup times vary; recovery-key activation and the first backup are not shown.*
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark/overview.webp">
   <img src="docs/screenshots/light/overview.webp" alt="The Pangolin Backup & Move dashboard">
